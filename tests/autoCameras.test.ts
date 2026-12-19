@@ -124,5 +124,5 @@ describe("autoCameraScript", () => {
     // Several orbit shots across the routine.
     const orbitLines = outLines.filter(line => line === "camera orbit");
     expect(orbitLines.length).toBeGreaterThanOrEqual(3);
-  }, 15000);
+  });
 });
