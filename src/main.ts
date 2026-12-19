@@ -40,7 +40,7 @@ import { validateSiteswap } from "./core/validateSiteswap";
 import { JugglingRenderer } from "./scene/JugglingRenderer";
 import { AdaptiveResolution } from "./scene/renderSizing";
 import { isCrowdDensity, isLocation, LOCATION_IDS, LOCATION_LABELS, type CrowdDensity, type LocationId } from "./scene/locations";
-import { setOutsideColumnWidth, setPatternScale, setCrossingSpacing, setDwellAdjustment, setReleaseWidth, setCatchWidth, runningThrowStyle, USUAL_FIT } from "./simulation/trajectory";
+import { setOutsideColumnWidth, setPatternScale, setCrossingSpacing, setDwellAdjustment, setReleaseWidth, setCatchWidth, setMillsDepth, liveFit, runningThrowStyle, USUAL_FIT } from "./simulation/trajectory";
 import { Vector3 } from "three";
 import type { CameraView } from "./scene/JugglingRenderer";
 import { defaultTempoForSiteswap, saveCustomSettings, getCustomSettings, exportCustomTempos, importCustomTempos, canonicalRotation } from "./simulation/defaultTempo";
@@ -1831,6 +1831,8 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
       applySlider("pattern-width", "15");
       applyPatternFit(parsedPatterns);
     }
+    setMillsDepth(undefined);
+    if (throwStyle === "millsMess" && parsedPatterns.length === 1 && !isFiveUp) applyMillsDepth(firstParsed);
     // The sliders leave throws already made alone, but a new pattern opens with props in the
     // air, and those still had the last pattern's width and competence.
     renderer.setPatternScale(Number(settingValue("pattern-scale")) / 100, -Infinity);
@@ -1982,6 +1984,8 @@ propColorInput.addEventListener("input", () => {
 
 document.querySelector<HTMLSelectElement>("#throw-style")!.addEventListener("change", event => {
   const style = (event.target as HTMLSelectElement).value as ThrowStyle;
+  // Switching away keeps the depth, which the throws still in the air were made with.
+  if (style === "millsMess" && currentPattern && !loadedTurnPreset) applyMillsDepth(currentPattern);
   renderer.setThrowStyle(style, clock.beat);
   applyStyleDefaultTempo(style);
   applyStyleDefaultPatternWidth(style);
@@ -2811,6 +2815,14 @@ function applyPatternFit(patterns: ParsedSiteswap[]): void {
   applySlider("release-width", String(Math.round(fit.releaseWidth * 100)));
   applySlider("crossing-spacing", String(Math.round(fit.crossingSpacing * 1000)));
   applySlider("dwell-adjustment", String(Math.round(fit.dwell * 100)));
+  if (perfect && Number(competence.value) >= 95) setRoutineCompetence(100);
+}
+
+/** Moves a Mills Mess that collides into deeper lanes, or on to perfect throws, as applyPatternFit does. */
+function applyMillsDepth(pattern: ParsedSiteswap): void {
+  const { fit, perfect } = patternFit(pattern, { ...liveFit(), millsDepth: undefined },
+    Number(competence.value) === 100 ? [1] : CHECKED_COMPETENCES, "millsMess");
+  setMillsDepth(fit.millsDepth);
   if (perfect && Number(competence.value) >= 95) setRoutineCompetence(100);
 }
 
@@ -5302,6 +5314,7 @@ async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act
     applySlider("release-width", "22");
     applySlider("crossing-spacing", "10");
     applySlider("dwell-adjustment", "0");
+    setMillsDepth(undefined);
   }
   // Taken after the prop change, which loads a pattern of its own and would
   // otherwise look like a newer play taking over.

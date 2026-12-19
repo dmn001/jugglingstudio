@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { PatternFit, Hand, ThrowEvent, ThrowStyle } from "../core/types";
+import type { MillsDepth, PatternFit, Hand, ThrowEvent, ThrowStyle } from "../core/types";
 import {
   DEFAULT_DWELL_BEATS,
   EARTH_GRAVITY_METRES_PER_SECOND_SQUARED,
@@ -33,15 +33,18 @@ export let releaseWidth = 0.22;
 export let catchWidth = 0.65;
 export function setReleaseWidth(w: number) { releaseWidth = w; }
 export function setCatchWidth(w: number) { catchWidth = w; }
+/** Set for a pattern whose Mills Mess collides in its usual lanes (see patternFit). */
+let millsDepth: MillsDepth | undefined;
+export function setMillsDepth(depth: MillsDepth | undefined) { millsDepth = depth; }
 /** The sliders' defaults. */
 export const USUAL_FIT: Readonly<PatternFit> = {
   patternScale: 0.82, catchWidth: 0.65, releaseWidth: 0.22, crossingSpacing: 0.010, dwell: 0,
 };
 export function liveFit(): PatternFit {
-  return { patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment };
+  return { patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment, millsDepth };
 }
 export function setLiveFit(fit: PatternFit): void {
-  ({ patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment } = fit);
+  ({ patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment, millsDepth } = fit);
 }
 /**
  * The catch width, in centimetres, a pattern starts with on the Catch width slider. Balls
@@ -2006,11 +2009,15 @@ function millsMessOffsets(role: MillsMessRole, isClub: boolean): { dy: number; d
  * In 5+ Mills Mess, consecutive throws from alternating hands share the same side column
  * and would otherwise cross in Z near the apex; separating left-hand and right-hand arcs
  * into shallow parallel depth lanes (just like synchronous crossing pairs) keeps them clear.
+ * Two throws of one hand can meet as well: in 7 the first lands on its own side and the next,
+ * two beats later, crosses past it near the top. A pattern like that has a MillsDepth, which
+ * gives each beat of the wave a lane of its own.
  */
 function millsMessHandLaneDepth(event: ThrowEvent): number {
-  if (event.value < 5) return 0;
-  const lane = currentPropType === "club" ? 0.075 : 0.06;
-  return event.sourceHand === "left" ? -lane : lane;
+  const depth = event.fit ? event.fit.millsDepth : millsDepth;
+  if (event.value < 5 && !depth) return 0;
+  const lane = (currentPropType === "club" ? 0.075 : 0.06) * (depth?.handLanes ?? 1);
+  return (event.sourceHand === "left" ? -lane : lane) + (depth?.slots[millsMessRole(event.beat, event.sourceHand).slot] ?? 0);
 }
 
 export function isMillsMessThrow(event: ThrowEvent | undefined): boolean {

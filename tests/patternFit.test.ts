@@ -84,4 +84,34 @@ describe("settings for siteswaps that collide", () => {
       expect(buildRoutineScript(`${line}\ne ball\ne`).schedule.events.some(event => event.perfect), line).toBe(false);
     }
   }, 60000);
+
+  it("moves only a Mills Mess that collides into deeper lanes", () => {
+    for (const prop of ["ball", "club", "ring"] as const) {
+      for (const [source, clear] of [["3", true], ["5", true], ["441", true], ["6", prop === "club"], ["8", false], ["7", prop !== "club"]] as const) {
+        const pattern = parseSiteswap(source);
+        const usual = usualFit(source, prop);
+        const { fit, perfect } = patternFit(pattern, usual, CHECKED_COMPETENCES, "millsMess");
+        expect(perfect, `${prop} ${source}`).toBe(false);
+        if (clear) {
+          expect(fit, `${prop} ${source}`).toBe(usual);
+          continue;
+        }
+        const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values, "millsMess");
+        expect({ ...fit, millsDepth: undefined }, `${prop} ${source}`).toEqual({ ...usual, millsDepth: undefined });
+        setLiveFit(usual);
+        expect(isClear(pattern, CHECKED_COMPETENCES, secondsPerBeat, "millsMess"), `${prop} ${source} before`).toBe(false);
+        setLiveFit(fit);
+        expect(isClear(pattern, CHECKED_COMPETENCES, secondsPerBeat, "millsMess"), `${prop} ${source} after`).toBe(true);
+        setLiveFit(USUAL_FIT);
+      }
+    }
+  }, 60000);
+
+  it("gives a routine's Mills Mess lines a depth of their own", () => {
+    const script = "9 ball\n9\n9 mills mess\n9 normal throws";
+    expect(collidingLines(script)).toEqual([]);
+    const { schedule } = buildRoutineScript(script);
+    expect(schedule.events.some(event => event.style === "millsMess" && event.fit?.millsDepth)).toBe(true);
+    expect(schedule.events.some(event => event.style === "standard" && event.fit)).toBe(false);
+  }, 60000);
 });

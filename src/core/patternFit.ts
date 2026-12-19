@@ -1,5 +1,5 @@
 import { buildSchedule } from "./buildSchedule";
-import type { ParsedSiteswap, PatternFit } from "./types";
+import type { MillsDepth, ParsedSiteswap, PatternFit, ThrowStyle } from "./types";
 import { findFlightCollision } from "../simulation/collisions";
 import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
 import { isHoldEvent, liveFit, setLiveFit, USUAL_FIT } from "../simulation/trajectory";
@@ -12,6 +12,7 @@ export function isClear(
   pattern: ParsedSiteswap,
   competences: readonly number[],
   secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values),
+  style?: ThrowStyle,
 ): boolean {
   for (const competence of competences) {
     const schedule = buildSchedule(pattern, { durationBeats: 180 });
@@ -19,6 +20,7 @@ export function isClear(
     for (const event of schedule.events) {
       event.competence = competence;
       event.patternBallCount = schedule.ballCount;
+      if (style !== undefined) event.style = event.nextStyle = style;
       if (!isHoldEvent(event) && event.beat >= 0) event.throwIndex = throwIndex++;
     }
     if (findFlightCollision(schedule, 0, 160, secondsPerBeat, false)) return false;
@@ -52,6 +54,19 @@ function presetFits(pattern: ParsedSiteswap): PatternFit[] {
 }
 
 /**
+ * The same for Mills Mess, whose throws meet at any width but have room in front of each other.
+ * None moves a throw back, which put the hands in the torso. Chosen from 192 depths over 31
+ * siteswaps with each prop, for clear arms as well as props, and checked on 60 others.
+ */
+const MILLS_DEPTHS: readonly MillsDepth[] = [
+  { handLanes: 0.5, slots: [0.08, 0.08, 0] },
+  { handLanes: 1.5, slots: [0.04, 0.04, 0.08] },
+  { handLanes: 1.5, slots: [0, 0, 0.08] },
+  { handLanes: 1, slots: [0.08, 0.12, 0] },
+  { handLanes: 1.5, slots: [0.12, 0, 0] },
+];
+
+/**
  * The settings a pattern is juggled at: `usual` itself whenever that is clear, and
  * otherwise the first preset that is. A pattern nothing clears at every competence given is
  * `perfect` when something clears it at perfect throws, which it then needs. One that
@@ -61,16 +76,19 @@ export function patternFit(
   pattern: ParsedSiteswap,
   usual: PatternFit,
   competences: readonly number[] = CHECKED_COMPETENCES,
+  style: "standard" | "millsMess" = "standard",
 ): { fit: PatternFit; perfect: boolean } {
   const saved = liveFit();
   try {
     setLiveFit(usual);
     // The default tempo follows the dwell, and a preset does not change the tempo.
-    const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values);
-    const fits = [usual, ...presetFits(pattern)];
+    const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values, style);
+    const fits = [usual, ...(style === "millsMess"
+      ? MILLS_DEPTHS.map(millsDepth => ({ ...usual, millsDepth }))
+      : presetFits(pattern))];
     const clearing = (levels: readonly number[]) => fits.find(fit => {
       setLiveFit(fit);
-      return isClear(pattern, levels, secondsPerBeat);
+      return isClear(pattern, levels, secondsPerBeat, style);
     });
     const fit = clearing(competences);
     if (fit !== undefined) return { fit, perfect: false };

@@ -110,6 +110,16 @@ export type PatternFit = {
   releaseWidth: number;
   crossingSpacing: number;
   dwell: number;
+  /** Only for a Mills Mess that collides with its usual lanes. */
+  millsDepth?: MillsDepth;
+};
+
+/** How far forward or back Mills Mess arcs are moved to pass in front of each other. */
+export type MillsDepth = {
+  /** Times the usual distance between the two hands' arcs. */
+  handLanes: number;
+  /** Metres forward for a throw on each beat of the three-beat wave (see millsMessRole). */
+  slots: readonly [number, number, number];
 };
 
 export type Schedule = {

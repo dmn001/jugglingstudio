@@ -1002,12 +1002,13 @@ function lineFits(script: string, competences: readonly number[], allowPerfect: 
   const bySource = new Map<string, LineFit>();
   const fits = new Map<number, LineFit>();
   for (const segment of parseScript(script).segments) {
-    if (segment.kind !== "pattern" || segment.style !== "standard") continue;
-    let line = bySource.get(segment.pattern.source);
+    if (segment.kind !== "pattern" || (segment.style !== "standard" && segment.style !== "millsMess")) continue;
+    const key = `${segment.style} ${segment.pattern.source}`;
+    let line = bySource.get(key);
     if (line === undefined) {
-      const { fit, perfect } = patternFit(segment.pattern, usual, competences);
+      const { fit, perfect } = patternFit(segment.pattern, usual, competences, segment.style);
       line = { fit: fit === usual ? undefined : fit, perfect: perfect && allowPerfect };
-      bySource.set(segment.pattern.source, line);
+      bySource.set(key, line);
     }
     if (line.fit !== undefined || line.perfect) fits.set(segment.lineIndex, line);
   }
