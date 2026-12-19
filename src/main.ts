@@ -884,6 +884,9 @@ sidebarThemeToggle.addEventListener("click", () => {
   }
 });
 
+/** Set when a routine link opens the Routine section, so that is not remembered as the viewer's choice. */
+let routineOpenedByLink = false;
+
 // Each sidebar section remembers whether it was left open or closed.
 for (const section of document.querySelectorAll<HTMLDetailsElement>("details[data-section]")) {
   const key = `juggling.section.${section.dataset.section}`;
@@ -894,6 +897,10 @@ for (const section of document.querySelectorAll<HTMLDetailsElement>("details[dat
     // The markup's own default stands when storage is unavailable.
   }
   section.addEventListener("toggle", () => {
+    if (section.dataset.section === "routine" && routineOpenedByLink) {
+      routineOpenedByLink = false;
+      return;
+    }
     try {
       localStorage.setItem(key, section.open ? "open" : "closed");
     } catch {
@@ -4172,11 +4179,23 @@ async function shareRoutine(): Promise<void> {
 
 document.querySelector<HTMLButtonElement>("#routine-share")!.addEventListener("click", () => void shareRoutine());
 
+/** Opens the Routine section at its script, for a routine link. Not on a phone, where the sidebar covers the stage. */
+function showRoutineSection(): void {
+  if (sidebarCoversStage.matches) return;
+  const section = document.querySelector<HTMLDetailsElement>('details[data-section="routine"]')!;
+  if (!section.open) {
+    routineOpenedByLink = true;
+    section.open = true;
+  }
+  routineEditor.scrollIntoView({ block: "center" });
+}
+
 /**
  * Plays a routine from a link. It is not saved, and the viewer's own draft stays stored until
  * they edit this one, so opening a link by itself loses nothing.
  */
 function openSharedRoutine(shared: SharedRoutine | "damaged"): void {
+  showRoutineSection();
   if (shared === "damaged") {
     showRoutineMessage("This link's routine could not be read. Part of the link may be missing.", "error");
     return;
