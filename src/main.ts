@@ -20,6 +20,7 @@ import { applyRoutineAutocomplete, routineAutocompleteSuggestions, routineClickS
 import { readSharedRoutine, sharedRoutineHash, type SharedRoutine } from "./core/sharedRoutine";
 import { isRoutineLineWrong, propCountAbove, routineWords } from "./core/routineWords";
 import { patternCatchWidthCm, routineCatchWidthCm } from "./core/patternCatchWidth";
+import { CHECKED_COMPETENCES, patternFit } from "./core/patternFit";
 import { trickEntriesAt, type TrickEntry } from "./core/routineTrickList";
 import {
   copyNameFor,
@@ -39,7 +40,7 @@ import { validateSiteswap } from "./core/validateSiteswap";
 import { JugglingRenderer } from "./scene/JugglingRenderer";
 import { AdaptiveResolution } from "./scene/renderSizing";
 import { isCrowdDensity, isLocation, LOCATION_IDS, LOCATION_LABELS, type CrowdDensity, type LocationId } from "./scene/locations";
-import { setOutsideColumnWidth, setPatternScale, setCrossingSpacing, setDwellAdjustment, setReleaseWidth, setCatchWidth, runningThrowStyle } from "./simulation/trajectory";
+import { setOutsideColumnWidth, setPatternScale, setCrossingSpacing, setDwellAdjustment, setReleaseWidth, setCatchWidth, runningThrowStyle, USUAL_FIT } from "./simulation/trajectory";
 import { Vector3 } from "three";
 import type { CameraView } from "./scene/JugglingRenderer";
 import { defaultTempoForSiteswap, saveCustomSettings, getCustomSettings, exportCustomTempos, importCustomTempos, canonicalRotation } from "./simulation/defaultTempo";
@@ -1192,13 +1193,14 @@ renderer.onPickupComplete = () => {
 };
 
 /**
- * After any drop the skill goes back to the usual 95 %: a low setting is for seeing a drop, not
- * one that sticks, so the run after the pick-up is clean. A routine's own competence line
- * still applies when it restarts.
+ * After any drop a skill below the usual 95 % goes back up to it: a low setting is for seeing a
+ * drop, not one that sticks. A higher one stays, since some patterns collide even at 100 %.
+ * A routine's own competence line still applies when it restarts.
  */
 function resetCompetenceAfterDrop(): void {
+  const chosen = competenceBeforeRoutine ?? Number(competence.value);
   competenceBeforeRoutine = undefined;
-  showCompetence(95);
+  showCompetence(Math.max(chosen, 95));
 }
 
 renderer.onDrop = () => {
@@ -1793,6 +1795,8 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
       ? `${firstParsed.synchronousPairs.length} pair${firstParsed.synchronousPairs.length === 1 ? "" : "s"}`
       : String(firstParsed.values.length);
     collectThrowsOutput.value = String(requiredCatches);
+    // The default tempo follows the dwell, so the last pattern's must not carry over.
+    applySlider("dwell-adjustment", "0");
     const patternTempo = schedule.fiveUp360?.tempo ?? defaultTempoForSiteswap(firstParsed.values, throwStyle);
     tempo.disabled = isFiveUp;
     const turnInfo = document.querySelector<HTMLElement>("#turn-info")!;
@@ -1824,13 +1828,13 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
         : PATTERN_WIDTH_PERCENT;
       lastDefaultPatternWidth = defaultWidth;
       applySlider("pattern-scale", String(defaultWidth));
-      applySlider("crossing-spacing", "10");
-      applySlider("dwell-adjustment", "0");
-      applySlider("release-width", "22");
-      // The count's own width, or the narrowest clear one for a pattern that needs more room.
-      applySlider("catch-width", String(Math.max(...parsedPatterns.map(pattern => patternCatchWidthCm(pattern, currentProp())))));
       applySlider("pattern-width", "15");
+      applyPatternFit(parsedPatterns);
     }
+    // The sliders leave throws already made alone, but a new pattern opens with props in the
+    // air, and those still had the last pattern's width and competence.
+    renderer.setPatternScale(Number(settingValue("pattern-scale")) / 100, -Infinity);
+    renderer.setCompetence(Number(competence.value) / 100, -Infinity);
 
     message.textContent = isFiveUp
       ? `${propAwareText(schedule.fiveUp360!.label)} · right-hand launch → turn → catch and continue`
@@ -2786,6 +2790,30 @@ const applySlider = (id: string, val: string) => {
   if (el) { el.value = val; el.dispatchEvent(new Event("input")); }
 };
 
+/**
+ * Puts the sliders where a pattern juggles clear: its usual settings, with the count's own
+ * catch width or the narrowest clear one, or a preset for a pattern that still collides.
+ * One that only perfect throws clear is played at 100 % until another pattern loads, unless
+ * the slider is set below the usual 95 %. Chained patterns share the widest catch any needs.
+ */
+function applyPatternFit(patterns: ParsedSiteswap[]): void {
+  const width = Math.max(...patterns.map(pattern => patternCatchWidthCm(pattern, currentProp())));
+  const usual = { ...USUAL_FIT, catchWidth: width / 100 };
+  const style = document.querySelector<HTMLSelectElement>("#throw-style")!.value;
+  const { fit, perfect } = patterns.length === 1 && style === "standard"
+    ? patternFit(patterns[0], usual, Number(competence.value) === 100 ? [1] : CHECKED_COMPETENCES)
+    : { fit: usual, perfect: false };
+  if (fit !== usual) {
+    lastDefaultPatternWidth = Math.round(fit.patternScale * 100);
+    applySlider("pattern-scale", String(lastDefaultPatternWidth));
+  }
+  applySlider("catch-width", String(Math.round(fit.catchWidth * 100)));
+  applySlider("release-width", String(Math.round(fit.releaseWidth * 100)));
+  applySlider("crossing-spacing", String(Math.round(fit.crossingSpacing * 1000)));
+  applySlider("dwell-adjustment", String(Math.round(fit.dwell * 100)));
+  if (perfect && Number(competence.value) >= 95) setRoutineCompetence(100);
+}
+
 const resetSettingsBtn = document.querySelector("#reset-settings");
 if (resetSettingsBtn) {
   resetSettingsBtn.addEventListener("click", () => {
@@ -2795,11 +2823,8 @@ if (resetSettingsBtn) {
       : PATTERN_WIDTH_PERCENT;
     lastDefaultPatternWidth = defaultWidth;
     applySlider("pattern-scale", String(defaultWidth));
-    applySlider("crossing-spacing", "10");
-    applySlider("dwell-adjustment", "0");
-    applySlider("release-width", "22");
-    applySlider("catch-width", String(currentPattern ? patternCatchWidthCm(currentPattern, currentProp()) : 65));
     applySlider("pattern-width", "15"); // outside column width
+    if (currentPattern) applyPatternFit([currentPattern]);
     message.textContent = "Sliders reset to defaults.";
     message.className = "message success";
   });
@@ -5270,7 +5295,14 @@ async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act
   // that pattern; a routine is set up for its own lines instead, before the build, which is
   // checked at the width it will be juggled at.
   const routineWidth = routineCatchWidthCm(script, currentProp());
-  if (routineWidth !== undefined) applySlider("catch-width", String(routineWidth));
+  if (routineWidth !== undefined) {
+    applySlider("catch-width", String(routineWidth));
+    // Any preset that pattern needed is not the routine's: a line that needs one carries it
+    // on its own throws.
+    applySlider("release-width", "22");
+    applySlider("crossing-spacing", "10");
+    applySlider("dwell-adjustment", "0");
+  }
   // Taken after the prop change, which loads a pattern of its own and would
   // otherwise look like a newer play taking over.
   const token = ++routinePlayToken;

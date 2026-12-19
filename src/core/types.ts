@@ -95,6 +95,21 @@ export type ThrowEvent = {
   synchronous?: boolean;
   depthOffset?: number;
   patternScale?: number;
+  /** A routine line's own settings, where its siteswap collides at the live ones. */
+  fit?: PatternFit;
+  /** The fit of this prop's next throw, which the hand carries it to. */
+  nextFit?: PatternFit;
+  /** Thrown without error: the routine line's siteswap only juggles clear at perfect throws. */
+  perfect?: true;
+};
+
+/** The slider settings that place a pattern's throws and catches, in metres and beats. */
+export type PatternFit = {
+  patternScale: number;
+  catchWidth: number;
+  releaseWidth: number;
+  crossingSpacing: number;
+  dwell: number;
 };
 
 export type Schedule = {

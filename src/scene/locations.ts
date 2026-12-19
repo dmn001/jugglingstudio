@@ -11,7 +11,7 @@ import {
 } from "../simulation/clubSwing";
 import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
 import {
-  catchWidth,
+  liveFit,
   currentPropType,
   defaultCatchWidthCm,
   eventAtBeat,
@@ -20,7 +20,8 @@ import {
   sampleHandTarget,
   sampleOneThrowPalmTurn,
   sampleThrow,
-  setCatchWidth,
+  setLiveFit,
+  USUAL_FIT,
   setPropType,
   throwContactBeat,
   throwReleaseBeat,
@@ -5402,9 +5403,9 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     const { schedule } = entry.track;
     const secondsAt = (beat: number): number => (beat - entry.beat) * spb;
     const previousSetProp = currentPropType;
-    const previousCatchWidth = catchWidth;
+    const previousFit = liveFit();
     setPropType(cfg.prop);
-    setCatchWidth(defaultCatchWidthCm(cfg.prop, actor.schedule.ballCount) / 100);
+    setLiveFit({ ...USUAL_FIT, catchWidth: defaultCatchWidthCm(cfg.prop, actor.schedule.ballCount) / 100 });
 
     // How it starts: a throw of their own that goes wrong, the next real throw from here; or,
     // knocked, straight away.
@@ -5663,7 +5664,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     const turnAt = at;
     const duration = turnAt + GYM_TURN_BACK + GYM_RESTART;
     setPropType(previousSetProp);
-    setCatchWidth(previousCatchWidth);
+    setLiveFit(previousFit);
 
     return {
       actor: actorIndex, start, entry, home, homeYaw: root.yaw, walkBeat, releaseAt, hitAt, bad, hit, hitEvent,
@@ -6045,7 +6046,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
   const update = (beat: number, mainSecondsPerBeat = 60 / 130, environmentSeconds?: number): void => {
     const timeSeconds = environmentSeconds ?? beat * mainSecondsPerBeat;
     const prevProp = currentPropType;
-    const prevCatchW = catchWidth;
+    const previousFit = liveFit();
     pendingSounds = [];
     // Only a small step forward makes a sound: a seek or a restart is silent.
     const stepped = timeSeconds > lastTime && timeSeconds - lastTime < 0.5;
@@ -6058,7 +6059,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       for (const [actorIndex, actor] of actors.entries()) {
         const { cfg, schedule } = actor;
         setPropType(cfg.prop);
-        setCatchWidth(defaultCatchWidthCm(cfg.prop, schedule.ballCount) / 100);
+        setLiveFit({ ...USUAL_FIT, catchWidth: defaultCatchWidthCm(cfg.prop, schedule.ballCount) / 100 });
 
         const plans = plansByActor[actorIndex];
         // A drop's falls are let go once it is well past, and simulated again if it is seen again.
@@ -6087,7 +6088,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       for (const sync of syncs) sync();
     } finally {
       setPropType(prevProp);
-      setCatchWidth(prevCatchW);
+      setLiveFit(previousFit);
       lastTime = timeSeconds;
     }
   };

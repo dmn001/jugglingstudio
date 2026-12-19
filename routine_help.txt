@@ -435,8 +435,7 @@ WHAT EACH LINE DOES
   the other legal bridges for that join and uses the first that flies clean.
 * The camera dollies smoothly between sections instead of jumping to the new zoom.
 * After a drop the juggler walks over, picks the prop up and comes back, and the
-  routine starts again from the top. The competence slider goes back to 95%, unless the
-  routine sets its own.
+  routine starts again from the top.
 
 
 EXAMPLES

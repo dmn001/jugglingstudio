@@ -1,19 +1,19 @@
 import * as THREE from "three";
-import type { Hand, ThrowEvent, ThrowStyle } from "../core/types";
+import type { PatternFit, Hand, ThrowEvent, ThrowStyle } from "../core/types";
 import {
   DEFAULT_DWELL_BEATS,
   EARTH_GRAVITY_METRES_PER_SECOND_SQUARED,
 } from "./physicalModel";
 
-function getReleaseX(hand: Hand): number {
-  return hand === "left" ? releaseWidth : -releaseWidth;
+function getReleaseX(hand: Hand, width = releaseWidth): number {
+  return hand === "left" ? width : -width;
 }
 
 // Receive outside the throwing column, then scoop inward during dwell. Four
 // extra centimetres gives the pattern breathing room without nearing the
 // anatomical reach limit, including the deterministic deviation on 9s.
-function getCatchX(hand: Hand): number {
-  return hand === "left" ? catchWidth : -catchWidth;
+function getCatchX(hand: Hand, width = catchWidth): number {
+  return hand === "left" ? width : -width;
 }
 
 export const HAND_Y = 1.17;
@@ -33,6 +33,16 @@ export let releaseWidth = 0.22;
 export let catchWidth = 0.65;
 export function setReleaseWidth(w: number) { releaseWidth = w; }
 export function setCatchWidth(w: number) { catchWidth = w; }
+/** The sliders' defaults. */
+export const USUAL_FIT: Readonly<PatternFit> = {
+  patternScale: 0.82, catchWidth: 0.65, releaseWidth: 0.22, crossingSpacing: 0.010, dwell: 0,
+};
+export function liveFit(): PatternFit {
+  return { patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment };
+}
+export function setLiveFit(fit: PatternFit): void {
+  ({ patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment } = fit);
+}
 /**
  * The catch width, in centimetres, a pattern starts with on the Catch width slider. Balls
  * of up to four are caught at 42 cm, closer in than the clubs' 65 cm, which looked far
@@ -251,12 +261,13 @@ export function eventReleasePosition(
     handPosition(event.sourceHand, target);
   } else {
     releasePosition(event.sourceHand, target);
+    target.x = getReleaseX(event.sourceHand, event.fit?.releaseWidth);
     if (event.value > 3 && event.value % 2 !== 0) {
-      target.x += Math.sign(target.x) * (event.value - 3) * crossingSpacing;
+      target.x += Math.sign(target.x) * (event.value - 3) * (event.fit?.crossingSpacing ?? crossingSpacing);
     }
     if (isFountainThrow(event)) target.x -= Math.sign(target.x) * FOUNTAIN_RELEASE_INSET;
     if (event.outside && (event.style === undefined || event.style === "standard")) {
-      target.x = getCatchX(event.sourceHand);
+      target.x = getCatchX(event.sourceHand, event.fit?.catchWidth);
       if (event.sourceHand === event.destinationHand) {
         target.x += Math.sign(target.x) * outsideColumnWidth;
       }
@@ -323,7 +334,7 @@ export function eventReleasePosition(
     target.z += overheadLaneDepth(event);
     target.z = Math.max(target.z, overheadMinimumDepth());
   }
-  target.x *= event.patternScale ?? patternScale;
+  target.x *= event.fit?.patternScale ?? event.patternScale ?? patternScale;
   return target;
 }
 
@@ -347,14 +358,16 @@ export function eventCatchPosition(
     handPosition(event.destinationHand, target);
   } else {
     catchPosition(event.destinationHand, target);
+    target.x = getCatchX(event.destinationHand, event.fit?.catchWidth);
     if (event.value > 3 && event.value % 2 !== 0) {
-      target.x += Math.sign(target.x) * (event.value - 3) * crossingSpacing;
+      target.x += Math.sign(target.x) * (event.value - 3) * (event.fit?.crossingSpacing ?? crossingSpacing);
     }
     if (isFountainThrow(event)) target.x += Math.sign(target.x) * FOUNTAIN_CATCH_OUTSET;
     if (event.outside && event.sourceHand === event.destinationHand && (event.style === undefined || event.style === "standard")) {
-      target.x = getCatchX(event.destinationHand) + Math.sign(getCatchX(event.destinationHand)) * outsideColumnWidth;
+      target.x = getCatchX(event.destinationHand, event.fit?.catchWidth);
+      target.x += Math.sign(target.x) * outsideColumnWidth;
     } else if ((nextThrowCrossesOutside(event) || event.catchInside) && (event.style === undefined || event.style === "standard")) {
-      target.x = getReleaseX(event.destinationHand);
+      target.x = getReleaseX(event.destinationHand, event.fit?.releaseWidth);
     }
     // The catch is a little further out and forward than the release, so the
     // stroke carries the prop in and back before pressing it up again. A prop
@@ -405,7 +418,7 @@ export function eventCatchPosition(
     target.z += overheadLaneDepth(event);
     target.z = Math.max(target.z, overheadMinimumDepth());
   }
-  target.x *= event.patternScale ?? patternScale;
+  target.x *= event.fit?.patternScale ?? event.patternScale ?? patternScale;
   return target;
 }
 
@@ -476,7 +489,7 @@ function minimumJerk(progress: number): number {
   return 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5;
 }
 
-export function effectiveDwellBeats(throwValue: number): number {
+export function effectiveDwellBeats(throwValue: number, adjustment = dwellAdjustment): number {
   if (throwValue === 1) {
     // A 1 is a quick cross-body handoff, but still has visible flight.
     // It is thrown slightly early and caught relatively late in the beat.
@@ -488,7 +501,7 @@ export function effectiveDwellBeats(throwValue: number): number {
     // and a visibly higher apex at the same siteswap value and tempo.
     dwell -= 0.22;
   }
-  dwell += dwellAdjustment;
+  dwell += adjustment;
   return Math.max(0.1, dwell);
 }
 
@@ -500,7 +513,7 @@ export function isBallInHand(event: ThrowEvent, beat: number): boolean {
 
 /** The dwell for one event, honouring a schedule's per-event override. */
 export function eventDwellBeats(event: ThrowEvent): number {
-  return event.dwellBeats ?? effectiveDwellBeats(event.value);
+  return event.dwellBeats ?? effectiveDwellBeats(event.value, event.fit?.dwell);
 }
 
 export function isHoldEvent(event: ThrowEvent): boolean {
@@ -835,6 +848,7 @@ function followingThrow(event: ThrowEvent): ThrowEvent {
     competence: event.competence,
     synchronous: event.nextSynchronous ?? event.synchronous,
     depthOffset: event.nextDepthOffset ?? event.depthOffset,
+    fit: event.nextFit,
   };
 }
 

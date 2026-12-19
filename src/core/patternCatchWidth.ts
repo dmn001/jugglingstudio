@@ -1,14 +1,11 @@
-import { buildSchedule } from "./buildSchedule";
 import { routinePatterns } from "./buildRoutineScript";
+import { CHECKED_COMPETENCES, isClear } from "./patternFit";
 import type { ParsedSiteswap } from "./types";
 import { validateSiteswap } from "./validateSiteswap";
-import { findFlightCollision } from "../simulation/collisions";
-import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
 import {
   catchWidth,
   currentPropType,
   defaultCatchWidthCm,
-  isHoldEvent,
   setCatchWidth,
   setPropType,
 } from "../simulation/trajectory";
@@ -42,24 +39,10 @@ function clubPatternWidthCm(pattern: ParsedSiteswap): number | undefined {
   return undefined;
 }
 
-/**
- * Whether a pattern juggles clear of collisions at a catch width, at perfect throws and
- * at the app's default 95%, over the same 160 beats the preset tests check.
- */
+/** Whether a pattern juggles clear at a catch width, at perfect throws and at the default 95%. */
 function clearAt(pattern: ParsedSiteswap, cm: number): boolean {
   setCatchWidth(cm / 100);
-  const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values);
-  for (const competence of [1, 0.95]) {
-    const schedule = buildSchedule(pattern, { durationBeats: 180 });
-    let throwIndex = 0;
-    for (const event of schedule.events) {
-      event.competence = competence;
-      event.patternBallCount = schedule.ballCount;
-      if (!isHoldEvent(event) && event.beat >= 0) event.throwIndex = throwIndex++;
-    }
-    if (findFlightCollision(schedule, 0, 160, secondsPerBeat, false)) return false;
-  }
-  return true;
+  return isClear(pattern, CHECKED_COMPETENCES);
 }
 
 function preferredCatchWidthCm(pattern: ParsedSiteswap, prop: Prop): number {

@@ -1490,7 +1490,7 @@ export class JugglingRenderer {
     setMovementPauses(scheduledTurnStands(schedule));
     let index = 0;
     for (const event of schedule.events) {
-      if (event.beat > this.previousBeat) event.competence = this.competence;
+      if (event.beat > this.previousBeat) event.competence = this.competenceFor(event);
       event.patternBallCount = schedule.ballCount;
       if (!isHoldEvent(event) && event.beat >= 0) {
         event.throwIndex ??= index;
@@ -1564,7 +1564,7 @@ export class JugglingRenderer {
 
     let throwIndex = 0;
     for (const event of schedule.events) {
-      event.competence = this.competence;
+      event.competence = this.competenceFor(event);
       event.patternBallCount = schedule.ballCount;
       if (!isHoldEvent(event) && event.beat >= 0) event.throwIndex = throwIndex++;
     }
@@ -1775,6 +1775,14 @@ export class JugglingRenderer {
     this.reframe(true);
   }
 
+  /**
+   * The competence a throw is made at. A routine line that only juggles clear at perfect
+   * throws gets them, unless the setting is below the usual 95 %, which asks for mistakes.
+   */
+  private competenceFor(event: ThrowEvent): number {
+    return event.perfect && this.competence >= 0.95 ? 1 : this.competence;
+  }
+
   setCompetence(value: number, currentBeat: number = 0): void {
     this.mirror?.setCompetence(value, currentBeat); 
 
@@ -1782,7 +1790,7 @@ export class JugglingRenderer {
     if (this.schedule) {
       for (const event of this.schedule.events) {
         if (event.beat > currentBeat) {
-          event.competence = this.competence;
+          event.competence = this.competenceFor(event);
         }
       }
     }
@@ -1966,7 +1974,7 @@ export class JugglingRenderer {
     // stamped with whatever competence was set when they were last ahead of the playhead.
     // They take the current setting again, so a lower skill shows from the first throws.
     if (this.schedule && beat < this.previousBeat - 0.5) {
-      for (const event of this.schedule.events) event.competence = this.competence;
+      for (const event of this.schedule.events) event.competence = this.competenceFor(event);
     }
     this.previousBeat = beat;
 

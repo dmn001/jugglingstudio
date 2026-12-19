@@ -10,11 +10,12 @@ import {
   type TurnPreset,
 } from "./buildFiveUp360";
 import { parseSiteswap } from "./parseSiteswap";
+import { CHECKED_COMPETENCES, patternFit } from "./patternFit";
 import { validateSiteswap } from "./validateSiteswap";
 import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
-import { effectiveDwellBeats, eventReleasePosition, eventVelocity, isHoldEvent } from "../simulation/trajectory";
+import { effectiveDwellBeats, eventReleasePosition, eventVelocity, isHoldEvent, liveFit } from "../simulation/trajectory";
 import { findFlightCollision } from "../simulation/collisions";
-import type { Hand, ParsedSiteswap, Schedule, ThrowEvent, ThrowStyle } from "./types";
+import type { Hand, ParsedSiteswap, Schedule, PatternFit, ThrowEvent, ThrowStyle } from "./types";
 
 /**
  * One stretch of the routine timeline. Pattern regions carry the line's own
@@ -947,9 +948,77 @@ export function routinePatterns(script: string): ParsedSiteswap[] {
  * names its style and spin, and unstated styles carry on from the line before.
  */
 export function buildRoutineScript(script: string): RoutineScriptResult {
+  const usual = buildBridgedRoutine(script);
+  const competence = routineCompetence(script);
+  const competences = competence === 100 ? [1] : CHECKED_COMPETENCES;
+  if (collidingRegions(usual, competences).size === 0) return usual;
+  // Bridges only mend the joins. A line whose siteswap collides by itself is given
+  // settings of its own that clear it, and the other lines keep the usual ones.
+  const fits = lineFits(script, competences, competence === undefined);
+  const builds = fits.size > 0 ? [usual, buildBridgedRoutine(script, fits)] : [usual];
+  // Compared as they will play: the one that collides least, then the one that needs the
+  // fewest perfect throws.
+  const scored = builds.map(build => {
+    if (competence === undefined) perfectCollidingRegions(build);
+    return {
+      build,
+      colliding: collidingRegions(build, competences).size,
+      perfect: build.schedule.events.filter(event => event.perfect).length,
+    };
+  });
+  return scored.sort((a, b) => a.colliding - b.colliding || a.perfect - b.perfect)[0].build;
+}
+
+/**
+ * Gives perfect throws to the stretches of a routine that still collide at 95% but not at
+ * 100%, as where two lines meet. The props already in the air there need them too, which can
+ * reach into the stretch before, so it is checked again until nothing new collides.
+ */
+function perfectCollidingRegions(result: RoutineScriptResult): void {
+  const { schedule, regions } = result;
+  const done = collidingRegions(result, [1]);
+  for (;;) {
+    const colliding = [...collidingRegions(result, CHECKED_COMPETENCES)].filter(index => !done.has(index));
+    if (colliding.length === 0) return;
+    for (const index of colliding) {
+      done.add(index);
+      const { startBeat, endBeat } = regions[index];
+      for (const event of schedule.events) {
+        if (event.beat < endBeat && event.catchBeat > startBeat) event.perfect = true;
+      }
+    }
+  }
+}
+
+/** What a line whose siteswap collides by itself is juggled with instead. */
+type LineFit = { fit?: PatternFit; perfect: boolean };
+
+/**
+ * The lines that need settings of their own, by their line index in the script. Only a
+ * script that sets no competence lets a line have perfect throws the others do not.
+ */
+function lineFits(script: string, competences: readonly number[], allowPerfect: boolean): Map<number, LineFit> {
+  const usual = liveFit();
+  const bySource = new Map<string, LineFit>();
+  const fits = new Map<number, LineFit>();
+  for (const segment of parseScript(script).segments) {
+    if (segment.kind !== "pattern" || segment.style !== "standard") continue;
+    let line = bySource.get(segment.pattern.source);
+    if (line === undefined) {
+      const { fit, perfect } = patternFit(segment.pattern, usual, competences);
+      line = { fit: fit === usual ? undefined : fit, perfect: perfect && allowPerfect };
+      bySource.set(segment.pattern.source, line);
+    }
+    if (line.fit !== undefined || line.perfect) fits.set(segment.lineIndex, line);
+  }
+  return fits;
+}
+
+/** Builds a routine, trying other bridges wherever the first choice puts props through each other. */
+function buildBridgedRoutine(script: string, fits?: Map<number, LineFit>): RoutineScriptResult {
   // An empty list of choices is every join's own first choice, and asks the builders
   // to list each join's alternatives as well.
-  const first = buildRoutineAttempt(script, []);
+  const first = buildRoutineAttempt(script, [], fits);
   let attempt = first;
   let hit = routineCollision(attempt.result, 0);
   if (hit === undefined) return first.result;
@@ -992,7 +1061,7 @@ export function buildRoutineScript(script: string): RoutineScriptResult {
       choices[join] = 0;
     }
     try {
-      attempt = buildRoutineAttempt(script, choices);
+      attempt = buildRoutineAttempt(script, choices, fits);
     } catch {
       // An alternative that cannot be built (a turn with no room, say) is skipped.
       continue;
@@ -1002,7 +1071,7 @@ export function buildRoutineScript(script: string): RoutineScriptResult {
   if (hit === undefined && skipBefore === 0) return attempt.result;
   // Some collision could not be bridged away. Keep whichever build collides in fewer
   // lines, the builder's own choice when they tie.
-  return collidingRegions(attempt.result) < collidingRegions(first.result) ? attempt.result : first.result;
+  return collidingRegions(attempt.result).size < collidingRegions(first.result).size ? attempt.result : first.result;
 }
 
 /**
@@ -1033,16 +1102,17 @@ const MAX_BRIDGE_ATTEMPTS = 24;
 /**
  * Runs `check` at perfect throws and at the app's default 95% competence. A routine
  * whose throws reach 13 is only held to perfect throws: nobody juggles that high a
- * little off and stays clear. The events' own competence is put back afterwards.
+ * little off and stays clear, unless `levels` says otherwise. A line given perfect throws
+ * always has them. The events' own competence is put back afterwards.
  */
-function atCheckedCompetences(schedule: Schedule, check: (competence: number) => void): void {
+function atCheckedCompetences(schedule: Schedule, check: (competence: number) => void, levels?: readonly number[]): void {
   const tallest = Math.max(0, ...schedule.events.filter(event => Number.isFinite(event.catchBeat)).map(event => event.value));
-  const competences = tallest >= 13 ? [1] : [1, 0.95];
+  const competences = levels ?? (tallest >= 13 ? [1] : CHECKED_COMPETENCES);
   const saved = schedule.events.map(event => [event.competence, event.patternBallCount] as const);
   try {
     for (const competence of competences) {
       for (const event of schedule.events) {
-        event.competence = competence;
+        event.competence = event.perfect ? 1 : competence;
         event.patternBallCount = schedule.ballCount;
       }
       check(competence);
@@ -1075,8 +1145,8 @@ function routineCollision(result: RoutineScriptResult, fromBeat: number): number
   return first;
 }
 
-/** How many of a routine's lines have a collision in them. */
-function collidingRegions(result: RoutineScriptResult): number {
+/** Which of a routine's regions have a collision in them, by index. */
+function collidingRegions(result: RoutineScriptResult, competences?: readonly number[]): Set<number> {
   const { schedule, regions, totalBeats } = result;
   const colliding = new Set<number>();
   atCheckedCompetences(schedule, () => {
@@ -1085,11 +1155,11 @@ function collidingRegions(result: RoutineScriptResult): number {
       const end = Number.isFinite(region.endBeat) ? region.endBeat : totalBeats;
       if (findFlightCollision(schedule, region.startBeat, end, 60 / region.tempo, false)) colliding.add(index);
     });
-  });
-  return colliding.size;
+  }, competences);
+  return colliding;
 }
 
-function buildRoutineAttempt(script: string, bridgeChoices: number[]): {
+function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map<number, LineFit>): {
   result: RoutineScriptResult;
   /** Where each join's bridge begins, in the final timeline. */
   joinBeats: number[];
@@ -1370,6 +1440,9 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[]): {
     // Spin words belong to their line: a line that names none keeps auto spins,
     // which the Club spins selector can still override.
     event.spin = inside ? region.spin : undefined;
+    const own = inside ? fits?.get(region.lineIndex) : undefined;
+    if (own?.fit) event.fit = own.fit;
+    if (own?.perfect) event.perfect = true;
   }
   // The arm's carry reads nextStyle, so every ball has to know the style of its
   // own next throw: a club caught out of the turn's backcross up-throws is carried
@@ -1378,6 +1451,7 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[]): {
   for (const ballEvents of schedule.eventsByBall.values()) {
     for (let index = 0; index < ballEvents.length - 1; index += 1) {
       ballEvents[index].nextStyle = ballEvents[index + 1].style ?? "standard";
+      if (fits !== undefined) ballEvents[index].nextFit = ballEvents[index + 1].fit;
     }
   }
   // The outside column is a property of one pattern, so a line must not reach
