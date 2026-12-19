@@ -1,0 +1,517 @@
+ROUTINE SCRIPT HELP
+===================
+Juggling Studio · the routine editor reads a script of one command per line, top to
+bottom, and juggles it: each line juggles for a while in its own look, a turn line
+inserts a rotation between two lines, and `stop` collects the props at the end.
+
+Blank lines and # or // comments are ignored. Letters are base-36 throw values
+(a=10 ... z=35), the same as the siteswap box.
+
+
+THE SHORT VERSION
+-----------------
+    start
+    club
+    7
+    7 backcrosses
+    7 single spins
+    7 normal throws
+    stop
+
+    club            prop for the whole routine (a line with no siteswap is a setting)
+    7               a 7-club cascade, normal throws, 14 catches, auto spins
+    7 backcrosses   the same pattern thrown from behind the back
+    7 single spins  the same pattern again, one spin per club
+    7 normal throws back to front-facing throws, auto spins again
+
+The same routine written longhand is accepted too - both forms are legal:
+
+    start
+    7 club
+    7 club backcrosses
+    7 club single spins
+    7 club normal throws
+    stop
+
+
+LINE BY LINE
+------------
+start         Optional. Every routine opens standing still with all the props in
+              hand, so this is assumed whether you write it or not. An odd object
+              count puts the extra prop in the right hand (three clubs: two right,
+              one left), the first throw comes from the right, and the arms swing
+              down and up into it like any other throw.
+stop          Optional. Every routine ends by winding down and collecting every
+              prop, so this is assumed too. Anything below a `stop` line is ignored.
+
+<pattern>     Any asynchronous siteswap: 3, 51, 645, 97531, 7777700.
+              A line juggles `2 x objects` catches, then the next line begins.
+              Letters work: db97531 is a 7-object pattern.
+              Synchronous patterns work too: (6x,4), (6x,4)*, (8x,6)*, (4,2x)*,
+              and compound starred sequences like (4,2x)*(6x,4)* or (a,8) (a=10).
+              Crossing `x` notation is only used inside synchronous pairs; multiplex
+              `[...]`, passing `<...>`, and mixed `!` notation are not supported
+              (put synchronous and asynchronous patterns on separate routine lines).
+              A synchronous line throws both hands together on the beat, so it
+              shows half as many throw beats and needs the extra transition
+              throws described under WHAT EACH LINE DOES.
+
+shower / half shower
+              A named round pattern instead of its siteswap. An N-object shower is
+              (2N-1) then 1, and its half shower is (2N-3) then 3, so five objects
+              give 91 (shower) and 73 (half shower), and four give 71 and 53. A
+              named line starts on the right hand, the way the siteswap box
+              cold-starts a pattern, so the taller throw it writes first is the
+              right hand's; left writes the low throw first, which puts the taller
+              throw in the left hand (5 ball shower left is 19, 5 ball half shower
+              left is 37). At three objects the two heights meet at 3, so the
+              3 ball half shower is the cascade with one hand's throws going over
+              the top (the right's, or the left's with left). A shower line that
+              names neither left nor right keeps the side of the shower before it,
+              through a turn too, so 5 club shower left / 360 / 5 club shower stays
+              left-handed; right switches back. Without a
+              count the line keeps the object count the routine already has, so a
+              shower after a 5-club line is the 5-club shower.
+
+<pattern> <style> <spin>
+              A line can carry style and spin words as well, in any order:
+
+                  7 backcrosses single spins
+                  7 normal throws double spins
+                  5 overhead throws
+
+              Every word is optional; anything the line leaves out carries over
+              from the line before it (see STYLE and SPIN below).
+
+flats / singles / doubles / trebles / backcrosses / normal throws
+              A line that names only a look repeats the pattern in force for its own
+              run of catches, so a routine reads as sections instead of repeating
+              the siteswap:
+
+                  7 club
+                  flats
+                  singles
+                  doubles
+
+              That is a 7-club cascade for 14 catches flat, then 14 with single
+              spins, then 14 with double spins. A prop word on its own (club) is a
+              setting only: it adds no throws.
+
+              "normal" on its own is the exception: it means ordinary juggling
+              again, the base cascade for the routine's prop count, so a line can
+              step out of a synchronous or backcross section and back to normal:
+
+                  club
+                  5
+                  (6x,4)*
+                  normal        <- back to the 5-club cascade
+
+180 / 360 / 720 / turn
+              A turn on a line of its own, inserted between the lines around it.
+              It starts on the throw right after the previous line, so that line
+              still shows all of its catches, and the line after the turn shows
+              all of its own. The turn's high throws are thrown in the style that
+              is already running.
+              Accepted forms: 180, 360, 720, 5-up 180, 3-up 180, 5-up 360, 3 up 360
+              (or 3-up / 3up), n up 360, n-2 up 360 (or n - 2 up), 3-up 720,
+              5b-5up-180, 5b-5up-360, 2 stage 720 (also
+              two-stage 720 or staged 720) for the two-stage 720, or any line
+              containing the word turn. A 360 in a 7-object routine is a 7-up 360°
+              unless you ask for a lower one. Standalone 180, 360, and 720 are turn
+              commands (to juggle the 3-object siteswap 720 in a routine, write a
+              rotation such as 072 or 207); longer siteswaps containing those digits
+              (such as 720225 or 360225) are parsed as siteswaps.
+              A 180 is offered at both the full and the lowered (n-2) up count. It
+              turns half as far as a 360 and leaves the juggler facing the other
+              way. The props it throws before the turn are aimed at the hands on
+              the far side, so they fly a new arc and are caught once the juggler
+              has turned. The pattern carries on turned around until another turn
+              brings them back; a full 360 or 720 returns to facing front. The
+              Front camera looks at the juggler's face, whichever way they face.
+              A turn cannot be the first line.
+              A turn straight out of a shower or half shower is thrown out of the
+              shower itself, in two halves: the end of the shower line, then the
+              start of the line after. The shower runs as it is, then the hand
+              that throws the shower's tall throws (the right, or the left on a
+              "left" line) sends every up, each a little higher than its shower
+              throw and crossing as those do, while the other hand keeps passing
+              it the shower's own 1 (or 3 in a half shower). With the ups in the
+              air the juggler spins - empty-handed for a full up, holding one
+              prop in each hand otherwise - and the next line carries on, on the
+              same hand:
+
+                  5 club shower
+                  5 up 360
+                  5 club shower
+
+              is 9 1 9 1, then b 1 b 1 b 1 b 1 b - five 11s from the right hand,
+              the left passing its 1s across - then the spin, then 1 9 1 9 on.
+              3 up 360 throws three 11s and then holds one club in each hand.
+              The holds last as long as the spin needs, so the props in the air
+              fly that much higher. A 180 and the two-stage 720 keep the ordinary
+              turn.
+
+x3 / 3x
+              Any line can end with x3 or 3x to repeat it three times, so a run of
+              turns or sections does not have to be written out. The count may be
+              1 to 99, and either spelling works, attached or spaced:
+
+                  club
+                  5
+                  360 x10       <- ten 5-up 360s in a row
+                  stop
+
+              A repeated line is exactly what writing it that many times means, so a
+              repeated look repeats the pattern in force each time.
+
+club / clubs / ball / balls / ring / rings
+              A prop word selects that prop from its line on. On a line of its own it
+              is just a setting, which is the tidy way to write it:
+
+                  club          <- applies to every line below
+                  7
+                  7 backcrosses
+
+              If no prop word appears, the prop picker in the sidebar decides.
+              "objects" is accepted and means "whatever is selected".
+
+              A routine can change prop or number of objects part way through. The
+              juggler collects everything, then starts again with the new props:
+
+                  3 clubs
+                  5 clubs       <- collects three, starts again with five
+                  5 balls       <- collects the clubs, starts again with balls
+
+competence 100 / jc 100 / comp 100
+              The juggler competence for the whole routine, from 0 to 100, as the
+              Juggler competence slider sets it; jc and comp are shorthand, and a
+              % sign is optional. A setting only: it adds no throws. Very high
+              throws only stay clear at perfect throws, so a routine such as
+
+                  jc 100
+                  z club
+                  flats
+
+              juggles at 100% whatever the slider says. The slider shows the
+              routine's value while it plays and goes back to where it was when
+              another routine or a pattern loads; moving the slider during the
+              routine keeps your value instead.
+
+lawn / squash court / gym / conference room / beach / rooftop / studio
+              The location the routine is filmed in, as the Location picker sets
+              it. Also accepted: sports hall, ballroom, sunset beach,
+              black box, and any of these after location: (location: gym,
+              location squash, location conference, location roof).
+              A setting only: it adds no throws. It applies from the line below it
+              until another location line changes it, so written above the first
+              pattern it is the location for the whole routine, and written between
+              lines it moves the routine to a new venue as the next line starts:
+
+                  gym
+                  club
+                  5
+                  360
+                  conference room   <- from here on, the ballroom stage
+                  5 backcrosses
+                  stop
+
+              Lines above the first location line are filmed in the picker's own
+              location, and the picker goes back to it when another routine or a
+              pattern loads. An export follows the same changes.
+
+              A turn line can name a location too, to change venue during the turn:
+              the routine moves half way through the spin, while the props are up,
+              and every line below stays there until another location changes it.
+              "to" is optional:
+
+                  gym
+                  club
+                  5
+                  360 lawn               <- leaves the gym, lands on the lawn
+                  5
+                  5 up 360 to squash court
+                  5
+                  stop
+
+              A pattern line can name a location as well: see @ under camera, below.
+              The trick list shows the turn without the venue.
+
+camera <name> / cam <name>
+              The camera the routine is filmed from, on the stage and in an export. A
+              setting only: it adds no throws. Like a location line, it applies from
+              the line below it until another camera line changes it. `camera auto`
+              hands back to the view the stage was on, or to the export's own choice.
+              An export uses these lines while its Use script cameras box is ticked;
+              choosing another export camera unticks it.
+
+                  gym
+                  club
+                  camera wide
+                  5
+                  camera side left
+                  5 backcrosses
+                  360
+                  camera orbit
+                  5
+                  camera auto          <- the export's own camera again
+                  5
+                  stop
+
+              Views: front, back, side, three-quarter (or 3/4), wide, orbit,
+              orbit 2, pov (or first person), drone.
+              Angles: low front, high front, three-quarter left, three-quarter
+              right, side left, side right, behind left, behind right.
+              Spaces and hyphens are the same (side left, side-left), and a colon
+              is optional (camera: side). The cut is taken on the line's first
+              throw, or, if a turn is still in the air then, once its last catch
+              lands.
+
+              A pattern or turn line can name a camera too, after a comma, to cut
+              part way through it: half way through a pattern line, mid-spin in a
+              turn. The camera then holds for the lines below, as on its own line.
+              The comma is optional, but reads more easily:
+
+                  5 backcrosses, camera side left   <- cuts half way through
+                  360, cam orbit                    <- cuts mid-spin
+                  5                                 <- still on the orbit
+
+              A pattern line can name a location the same way, and either can
+              name the catch it is taken on with @, counted from the line's first
+              catch (a 5-club line has 10). Without @ it is half way through the
+              line. A turn always takes its own camera and location mid-spin.
+
+                  5, beach @4, camera side @8
+                  5, rooftop @1
+
+              A camera ends in a cut unless it says smooth: then the camera moves
+              to the new angle instead, swinging round the juggler, over a little
+              more than half a line - half the object count in catches on either
+              side of where the cut would be (3 + 3 for five clubs). Moving
+              cameras (orbit, orbit 2, pov, drone) still cut.
+
+                  camera front
+                  5
+                  5, camera side smooth @5
+                  5
+                  camera wide smooth
+
+              A location or camera on a line of its own still takes effect from
+              the start of the next line, so a tour of every venue from the side
+              needs no catch numbers at all:
+
+                  camera side
+                  gym
+                  5
+                  beach
+                  5
+                  rooftop
+                  5
+                  stop
+
+              Two buttons under the script box write camera lines for you:
+
+              Auto camera     writes automatic camera changes into the
+                              script as camera lines, one above each line it
+                              cuts on, so it can be edited from there. It
+                              replaces every camera already in the script, on
+                              a line of its own or at the end of a line, and
+                              asks first. Lines that do not juggle (club,
+                              gym, jc 100) are left where they are.
+              Smooth cameras  adds smooth to every camera, or takes it off
+                              again when every camera already has it. Orbit,
+                              orbit 2, pov and drone always cut, so they are
+                              left as they are.
+
+
+WRITING IN THE SCRIPT BOX
+-------------------------
+Type anything you like: the lists that open are only suggestions.
+
+  A new line      opens a menu of patterns, styles, turns, cameras and locations.
+                  Press the down arrow or click to choose; Enter still gives a new
+                  line and Esc closes the list.
+  Pop out         opens the script in a window you can move and resize. Playing the
+                  routine closes it.
+  Share           copies a link that opens the routine. The script is in the link itself.
+  Click a word    to swap it. Clicking the 5 in "5 clubs" changes how many clubs there
+                  are. Clicking 645 lists other popular 5-object siteswaps, and
+                  clicking x2 changes how many times the line repeats.
+  Colours         mark the words the app recognises. A wavy red line marks the ones
+                  it does not.
+
+
+STYLE
+-----
+backcross / backcrosses    released low and behind the spine, flying across the back
+overhead / overheads       cradled in front of the chest, driven up over the head
+                           (also: overhead throws)
+mills mess                 the crossed-arm weave (also: mills)
+body throws                under the body between the legs (also: alberts)
+reverse body throws        the same throws the other way round (also: treblas)
+normal / standard          front-facing throws (also: normal throws, standard throws)
+
+A line without a style word carries the previous style on, so this is a backcross
+360 followed by normal throws:
+
+    7 backcrosses
+    7 360
+    7 normal throws
+
+The first line of a routine is normal throws unless it says otherwise, whatever the
+throw-style picker in the sidebar is set to. Write the style you want.
+
+
+SPIN
+----
+Each of these can be written with or without the word spins, and in the plural:
+
+    auto / auto spins        how the value family spins (the default)
+    single / singles / single spins
+                             one spin per club
+    double / doubles / double spins
+                             two spins
+    triple / triples / treble(s) / triple spins
+                             three spins
+    quad / quads / quadruple(s) / four(s) / quad spins
+                             four spins
+    five / fives / quintuple(s) / five spins
+                             five spins
+    flat / flats / no spins / no spin
+                             no rotation at all
+
+Spin words belong to the line that carries them; the next line is back to auto
+unless it says otherwise. All three of these lines ask for the same thing:
+
+    3 club singles
+    3 club single
+    3 club single spins
+
+Auto spins follow the throw value: a 3 spins once, a 5 twice, a 7 three times, and
+so on, with two house rules - a 1 is flat, and in a five-object backcross every
+club wraps at least twice. If a line says nothing about spins, the Club spins
+picker in the sidebar overrides auto, and a spin word on a line overrides that
+picker.
+
+
+WHAT EACH LINE DOES
+-------------------
+* A line that names a style switches tempo, pattern width and stance with it at
+  its first beat: backcross lines run slower (a loftier throw), wider, and with the
+  hands waiting low; normal lines switch straight back.
+* Lines are joined with legal siteswap connections, so a routine can move between
+  patterns that do not share a state (bridge throws are added where needed).
+* Changing rhythm between an asynchronous line and a synchronous one is bridged
+  the same way: entering a synchronous line needs the left hand to start throwing
+  on the beat, which only a synchronous pair can arrange, so the routine inserts
+  those extra transition throws at the boundary automatically. A bridge keeps the
+  pair rhythm even and holds a prop that lands on the off-beat across one beat - the
+  half-beat delay a juggler uses - with no quick-pass 1s and no staggered odd throws,
+  and the synchronous line starts on the pair phase its bridge is ready for, so a
+  five-club cascade into (6x, 4)* uses the reference entry 6x 5 6x 1x: a crossing 6,
+  a 5, a crossing 6, then a held crossing 1, and hands the props back with the
+  hybrid-siteswap exit (7,4)(4,6x)(5,1x)!. The hands do
+  not land perfectly together at the change: the hand that was throwing alone leads and
+  the other catches up over the first pairs, so the first pair is a little apart and the
+  third is together. It stays at the patterns' own height and is the fewest throws at
+  that height, so a rhythm change never climbs a ladder of much higher throws - the
+  entry's crossing throws are the pair's own height and its 5 is the cascade's. A hand
+  only ever holds one object: where the cadence change re-times a hand to throw again
+  within a beat, the incoming throw's dwell tightens so the hand always releases its
+  prop before the next one reaches it (the opening holds and multiplex throws are the
+  exceptions, and multiplex is not in yet).
+* A turn (180 / 360 / 720) belongs to the asynchronous one-throw-per-beat timeline, so
+  it launches on a line boundary where the routine is throwing asynchronously again.
+  That is true before and after a synchronous line: a turn after one waits for the sync
+  section to hand back to asynchronous throws, and is then inserted the same way the
+  Run turn button inserts one into the same pattern.
+* Leaving a synchronous line uses the hybrid exit: on the last pair one hand
+  throws and the right hand holds a 1x, and the asynchronous throws start on the
+  very next beat. The pairs before it may throw odd values to land every prop on
+  the one-hand-per-beat grid: (8,6) into a 7 cascade is (8,7x)(8,7x)(7,1x)!.
+* Props are kept apart at each line boundary by giving the new line's throws their
+  own depth lane, so a transition such as 645 into 97531 flies clean.
+* Every join is checked in flight. If the first bridge found would put two props
+  through each other (at perfect throws or at the default 95%), the routine tries
+  the other legal bridges for that join and uses the first that flies clean.
+* The camera dollies smoothly between sections instead of jumping to the new zoom.
+* After a drop the juggler walks over, picks the prop up and comes back, and the
+  routine starts again from the top. The competence slider goes back to 95%, unless the
+  routine sets its own.
+
+
+EXAMPLES
+--------
+Seven clubs: a backcross line, a backcross 360, then normal throws.
+
+    start
+    club
+    7
+    7 backcrosses
+    7 360
+    7 normal throws
+    stop
+
+Three balls practising a transition, with one line of single spins.
+
+    start
+    ball
+    3
+    531
+    51 single spins
+    3
+    stop
+
+Five clubs with two turns and a collect. Note the longhand first line, which is
+legal too.
+
+    start
+    club
+    5 normal throws
+    645
+    5 360
+    5 backcrosses
+    5 720
+    5 normal throws single spins
+    stop
+
+Seven clubs moving into a synchronous section and back. The routine supplies the
+extra throws that change the rhythm at each boundary.
+
+    start
+    club
+    7
+    (8x,6)*
+    7
+    stop
+
+A turn runs before or after a synchronous line, so a 360 either side of the pairs is
+fine:
+
+    start
+    club
+    5
+    360
+    singles
+    (6x, 4)*
+    360
+    normal
+    stop
+
+
+WHEN SOMETHING IS WRONG
+-----------------------
+Each message names the line you can fix:
+
+    Unknown spin in routine: 3 club zero spins
+    Invalid pattern in routine: 7 backcrsses - The average throw is 17.91, not a whole number of balls. "backcrsses" reads as a word, not a siteswap: check the spelling before treating it as throws.
+    Turn cannot be the first item in a routine.
+    No standard patterns found in routine.
+
+The line a message blames is also marked with a red background in the script box,
+and the mark goes as soon as you edit the line. A pattern error that still has a
+word in the line says so: it is nearly always a misspelled style or setting
+(backcrosses, overhead throws, normal throws, single/double spins) rather than a
+siteswap of those letters.
+
+A routine needs at least one pattern line, a turn needs a line before it, and
+`stop` ends the script: anything below it is ignored.

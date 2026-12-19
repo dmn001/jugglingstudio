@@ -1,0 +1,37 @@
+{
+  "name": "juggling-studio",
+  "version": "0.2.1",
+  "license": "AGPL-3.0-or-later",
+  "author": "Dave Man",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "dev:https": "vite --host --mode https",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:fast": "vitest run --project fast",
+    "test:related": "vitest related --run",
+    "test:watch": "vitest --project fast",
+    "sweep": "vitest run -c vitest.sweep.config.ts",
+    "poses": "node scripts/poses.mjs",
+    "poses:update": "node scripts/poses.mjs --update"
+  },
+  "dependencies": {
+    "mediabunny": "^1.66.5",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.0",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

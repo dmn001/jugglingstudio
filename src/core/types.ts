@@ -1,0 +1,107 @@
+import type { FiveUp360 } from "./buildFiveUp360";
+export type ThrowStyle = "standard" | "backcross" | "overhead" | "millsMess" | "albert" | "trebla";
+export type Hand = "left" | "right";
+
+export type SynchronousThrow = {
+  value: number;
+  cross: boolean;
+};
+
+export type SynchronousPair = {
+  right: SynchronousThrow;
+  left: SynchronousThrow;
+};
+
+export type ParsedSiteswap = {
+  source: string;
+  values: number[];
+  synchronousPairs?: SynchronousPair[];
+  /**
+   * Positions in the pattern thrown to the outside column because of the hand that
+   * throws them rather than their value: the three-object half shower is 33 with one
+   * hand's throws over the top. Unset, the values decide (see outsideThrowValues).
+   */
+  outsideIndexes?: number[];
+};
+
+export type ValidationResult =
+  | { valid: true; ballCount: number; landingSlots: number[] }
+  | { valid: false; reason: string };
+
+export type ThrowEvent = {
+  style?: ThrowStyle;
+  nextStyle?: ThrowStyle;
+  /** A notated short hold, such as mixed async/sync 1x, that never leaves the hand. */
+  hold?: boolean;
+  /** A prop held before the routine began, so it can be thrown from settled hands. */
+  openingHold?: boolean;
+  /** Explicit spin count for this throw (club only); unset follows the selector. */
+  spin?: number;
+  /** Automatic outside release for the high side of a half-shower. */
+  outside?: boolean;
+  nextOutside?: boolean;
+  /**
+   * Thrown in a line whose throws all stay in their own hand (a fountain: 4, 6, 8, a6),
+   * which opens each hand's column a little (see isFountainThrow in trajectory.ts).
+   */
+  fountain?: boolean;
+  /** Caught on the inside because this hand has just thrown to the outside column. */
+  catchInside?: boolean;
+  beat: number;
+  value: number;
+  sourceHand: Hand;
+  destinationHand: Hand;
+  ballId: number;
+  catchBeat: number;
+  nextValue?: number;
+  nextCatchBeat?: number;
+  nextDestinationHand?: Hand;
+  cross?: boolean;
+  nextCross?: boolean;
+  nextHold?: boolean;
+  nextDepthOffset?: number;
+  nextSynchronous?: boolean;
+  /**
+   * How many beats before its nominal catch the hand takes the prop, overriding
+   * the value-based dwell. A cadence change can re-time a hand to throw again
+   * within a beat, and the ordinary dwell would then put the next prop in a hand
+   * that is still holding one.
+   */
+  dwellBeats?: number;
+  /**
+   * Beats the release is delayed by, on top of the throw's own timing. A cadence
+   * change does not land the hands perfectly together: the hand that has been
+   * throwing alone leads and the other catches up over the first pairs. Shifting
+   * only the release keeps both props landing on the beat, so the follower's throw
+   * just flies a little higher over a shorter arc.
+   */
+  staggerBeats?: number;
+  secondsPerBeat?: number;
+  /**
+   * The tempo of the routine line the throw belongs to, as the routine was built. A jump
+   * through the routine puts `secondsPerBeat` back to this rather than taking whatever tempo
+   * is playing where it lands, so the throws in the air there fly as they do in playback.
+   */
+  lineSecondsPerBeat?: number;
+  /** Zero-based physical throw count in the current run. */
+  throwIndex?: number;
+  /** Facing (yaw, radians) of the throw frame at release. */
+  yaw?: number;
+  /** Facing (yaw, radians) of the throw frame at the catch; defaults to `yaw`. */
+  catchYaw?: number;
+  /** Pattern size and skill are renderer annotations used by the error model. */
+  patternBallCount?: number;
+  competence?: number;
+  synchronous?: boolean;
+  depthOffset?: number;
+  patternScale?: number;
+};
+
+export type Schedule = {
+  fiveUp360?: FiveUp360;
+  turns?: FiveUp360[];
+  ballCount: number;
+  events: ThrowEvent[];
+  eventsByBall: Map<number, ThrowEvent[]>;
+  routineShift?: number;
+};

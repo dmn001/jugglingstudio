@@ -1,0 +1,239 @@
+import * as THREE from "three";
+import { ProceduralJuggler, type JugglerPoseHistory } from "./ProceduralJuggler";
+import { importedGroundLift, importedPropSettings, sampleImportedMotion, type ImportedClip } from "../simulation/importedMotion";
+import { Line2 } from "three/addons/lines/Line2.js";
+import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { PATH_LINE_WIDTH_PIXELS } from "./renderSizing";
+
+/** Imported choreography uses the same human rig as the procedural simulator. */
+export class ImportedPerformance {
+  readonly group = new THREE.Group();
+  // Large casts keep the first rig for POV; the rest share an instanced rig.
+  readonly jugglers: ProceduralJuggler[];
+  private readonly crowdRig?: ProceduralJuggler;
+  private readonly crowdParts: { source: THREE.Mesh; instances: THREE.InstancedMesh }[] = [];
+  private readonly crowdHistory: JugglerPoseHistory[] = [];
+  readonly bounds = new THREE.Box3();
+  /**
+   * Points in world space that a camera fit has to cover: one box per performer and
+   * one per prop track, not the cast's single bounding box, because a fit that reads
+   * each point's own depth has to know where each performer stands and where each
+   * prop flies.
+   */
+  readonly framingPoints: THREE.Vector3[] = [];
+  private readonly props: THREE.Object3D[];
+  private readonly paths: Line2[];
+  private labels: THREE.Sprite[] = [];
+  private readonly ballInstances?: THREE.InstancedMesh;
+  private readonly ballSlots = new Map<number, number>();
+  private readonly ballMatrix = new THREE.Matrix4();
+  private lastTime = 0;
+  private readonly groundClearance: number;
+
+  constructor(readonly clip: ImportedClip, groundContact = false) {
+    // JML bounce paths contact the ground at the tracked point. Our meshes
+    // are centred there, so lift props and hand contacts by their radius.
+    // A constant offset preserves velocities and the shape of each bounce.
+    this.groundClearance = groundContact
+      ? Math.max(0, ...clip.props.map((prop, index) => importedPropSettings(prop, index).radius))
+      : 0;
+    this.jugglers = clip.jugglers.slice(0, clip.jugglers.length > 8 ? 1 : undefined).map(() => {
+      const juggler = new ProceduralJuggler(); this.group.add(juggler.group); return juggler;
+    });
+    if (clip.jugglers.length > 8) {
+      this.crowdRig = new ProceduralJuggler();
+      const count = clip.jugglers.length - 1;
+      this.crowdHistory = Array.from({ length: count }, () => ({ gazeYaw: 0, gazePitch: 0 }));
+      this.crowdRig.group.traverse(source => {
+        if (!(source instanceof THREE.Mesh)) return;
+        // The bending shirt cannot be shared between performers; the crowd wears the rigid
+        // chest shirt the rig keeps for it instead.
+        if (source instanceof THREE.SkinnedMesh) return;
+        const instances = new THREE.InstancedMesh(source.geometry, source.material, count);
+        instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        instances.castShadow = source.castShadow;
+        instances.receiveShadow = source.receiveShadow;
+        instances.frustumCulled = false;
+        this.crowdParts.push({ source, instances });
+        this.group.add(instances);
+      });
+    }
+    const point = new THREE.Vector3();
+    const ballCount = clip.props.filter(prop => prop.type === "ball").length;
+    if (ballCount) {
+      this.ballInstances = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12),
+        new THREE.MeshStandardMaterial({ roughness: 0.8 }), ballCount);
+      this.ballInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.ballInstances.castShadow = true;
+      this.ballInstances.frustumCulled = false;
+      this.group.add(this.ballInstances);
+    }
+    this.props = clip.props.map((prop, index) => {
+      const { radius, colour } = importedPropSettings(prop, index);
+      let object: THREE.Object3D;
+      if (prop.type === "ball") {
+        const slot = this.ballSlots.size;
+        this.ballSlots.set(index, slot);
+        this.ballInstances!.setColorAt(slot, new THREE.Color(colour));
+        object = new THREE.Object3D();
+        object.scale.setScalar(radius);
+      } else if (prop.type === "image") {
+        const texture = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}jugglinglab/ball.png`);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        object = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
+        object.scale.setScalar(radius * 2);
+      } else {
+        const geometry = prop.type === "ring" ? new THREE.TorusGeometry(radius * 0.94, radius * 0.06, 8, 48)
+          : prop.type === "square" ? new THREE.BoxGeometry(radius * 2, radius * 2, 0.004)
+          : new THREE.SphereGeometry(radius, 16, 12);
+        object = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.8 }));
+        object.castShadow = true;
+      }
+      for (let i = 0; i < prop.positions.length; i += 3) this.bounds.expandByPoint(point.fromArray(prop.positions, i).add(new THREE.Vector3(0, this.groundClearance, 0)));
+      if (prop.type !== "ball") this.group.add(object);
+      return object;
+    });
+    this.paths = clip.props.map((prop, index) => {
+      const geometry = new LineGeometry();
+      geometry.setPositions(prop.positions);
+      // `linewidth` is missing from the @types/three declaration for
+      // LineMaterial, so the options are passed in as a variable.
+      const materialOptions = { color: importedPropSettings(prop, index).colour, linewidth: PATH_LINE_WIDTH_PIXELS, transparent: true, opacity: 0.45 };
+      const line = new Line2(geometry, new LineMaterial(materialOptions));
+      line.position.y = this.groundClearance;
+      line.visible = false;this.group.add(line);return line;
+    });
+    // A pattern's props can leave the performer boxes behind - a 7-ring pattern throws
+    // above the head and a 15-high pass reaches ten metres up - and the fit has to see
+    // them where they are thrown, so each prop contributes the corners of its own track.
+    // One box per prop, not the cast's single box: the corners of a cast-wide box pair
+    // one member's height with another's depth and zoom a wide ring out for points that
+    // never exist.
+    for (const prop of clip.props) {
+      const box = new THREE.Box3().setFromArray(prop.positions);
+      for (const x of [box.min.x, box.max.x])
+        for (const y of [box.min.y, box.max.y])
+          for (const z of [box.min.z, box.max.z])
+            this.framingPoints.push(new THREE.Vector3(x, y, z));
+    }
+    for (const roots of clip.jugglers) for (let i = 0; i < roots.length; i += 4) {
+      const root = point.fromArray(roots, i);
+      this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(-0.8, 0, -0.5)));
+      this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(0.8, 1.9, 0.5)));
+      // The same box, but kept apart per performer, so the camera can fit a deep
+      // cast at each performer's own depth (0.8/0.5 plus the bounds' 0.12 padding).
+      for (const dx of [-0.92, 0.92]) for (const dz of [-0.62, 0.62]) for (const dy of [0, 2.02])
+        this.framingPoints.push(root.clone().add(new THREE.Vector3(dx, dy, dz)));
+    }
+    this.group.position.y = importedGroundLift(clip, this.groundClearance);
+    this.bounds.translate(this.group.position);
+    this.bounds.expandByScalar(0.12);
+    for (const framingPoint of this.framingPoints) framingPoint.add(this.group.position);
+    this.update(0);
+  }
+
+  /** Where a point in the clip's own coordinates is drawn in the world. */
+  worldPoint(point: { x: number; y: number; z: number }, target = new THREE.Vector3()): THREE.Vector3 {
+    this.group.updateMatrixWorld();
+    return this.group.localToWorld(target.set(point.x, point.y + this.groundClearance, point.z));
+  }
+
+  update(seconds: number): void {
+    const frame = sampleImportedMotion(this.clip, seconds);
+    const previous = sampleImportedMotion(this.clip, seconds - 1 / 240);
+    for (const sample of [frame, previous]) {
+      for (const hand of sample.hands) hand.y += this.groundClearance;
+      for (const prop of sample.props) prop.position.y += this.groundClearance;
+    }
+    const dt = Math.min(Math.max(seconds - this.lastTime, 0), 0.1); this.lastTime = seconds;
+    const occupiedHands = new Set(frame.props.map(prop => prop.owner));
+    const gazeByRoot = new Map<string, THREE.Vector3>();
+    frame.roots.forEach((_, index) => {
+      const juggler = this.jugglers[index] ?? this.crowdRig!;
+      const history = this.crowdHistory[index - 1];
+      if (history) juggler.restorePoseHistory(history);
+      const root = frame.roots[index]; juggler.group.position.copy(root.position); juggler.group.rotation.set(0, root.yaw, 0);
+      const inverse = juggler.group.quaternion.clone().invert();
+      const local = (p: THREE.Vector3) => p.clone().sub(root.position).applyQuaternion(inverse);
+      const l = local(frame.hands[index * 2]), r = local(frame.hands[index * 2 + 1]);
+      const velocities = [0, 1].map(h => frame.hands[index * 2 + h].clone().sub(previous.hands[index * 2 + h]).multiplyScalar(240).applyQuaternion(inverse));
+      const grips = [0, 1].map(h => occupiedHands.has(index * 2 + h) ? 0.65 : 0.1);
+      const lowReach = THREE.MathUtils.clamp((0.85 - Math.min(l.y, r.y)) / 0.65, 0, 1);
+      // Ordinary throw scoops need only a small knee dip. Preserve the full
+      // bend for deep reaches so low catches remain reachable.
+      const bend = lowReach * (0.6 + 0.4 * lowReach);
+      juggler.update(l, r, velocities[0], velocities[1], grips[0], grips[1], 0, 0,
+        seconds * 2, this.clip.props.length, 0, 0, undefined, undefined, false, undefined, undefined, bend);
+      // Artwork often places hundreds of performers at the same root.
+      // Their gaze target is identical, so calculate it once per position.
+      const key = `${root.position.x},${root.position.y},${root.position.z}`;
+      let gaze = gazeByRoot.get(key);
+      if (!gaze) {
+        gaze = new THREE.Vector3(); let weight = 0;
+        for (const p of frame.props) {
+          const distance = p.position.distanceTo(root.position);
+          if (distance > 5) continue;
+          const w = Math.max(0.01, p.position.y - root.position.y) / (1 + distance);
+          gaze.addScaledVector(p.position, w); weight += w;
+        }
+        gaze = weight ? gaze.divideScalar(weight) : root.position.clone().add(new THREE.Vector3(0, 1.7, 2).applyQuaternion(juggler.group.quaternion));
+        gazeByRoot.set(key, gaze);
+      }
+      juggler.setGaze(local(gaze), seconds * 2, dt);
+      if (history) {
+        juggler.savePoseHistory(history);
+        // The template has no scene parent, so these matrices are in the
+        // imported group's space, including each performer's root motion.
+        juggler.group.updateMatrixWorld(true);
+        for (const part of this.crowdParts) part.instances.setMatrixAt(index - 1, part.source.matrixWorld);
+      }
+    });
+    for (const part of this.crowdParts) part.instances.instanceMatrix.needsUpdate = true;
+    this.props.forEach((prop, index) => {
+      prop.position.copy(frame.props[index].position);
+      if (this.clip.id === "b4d350df53240fa3") {
+        prop.position.z += 0.05;
+      }
+      const slot = this.ballSlots.get(index);
+      if (slot !== undefined) {
+        this.ballMatrix.makeScale(prop.scale.x, prop.scale.y, prop.scale.z).setPosition(prop.position);
+        this.ballInstances!.setMatrixAt(slot, this.ballMatrix);
+      }
+      const label = this.labels[index];
+      if (label) label.position.copy(prop.position).y += importedPropSettings(this.clip.props[index], index).radius + 0.06;
+    });
+    if (this.ballInstances) this.ballInstances.instanceMatrix.needsUpdate = true;
+  }
+
+  setPathsVisible(visible: boolean): void { this.paths.forEach(p => { p.visible = visible; }); }
+  setLabelsVisible(visible: boolean): void {
+    if (visible && !this.labels.length) this.createLabels();
+    this.labels.forEach(p => { p.visible = visible; });
+  }
+  private createLabels(): void {
+    this.labels = this.props.map((_, index) => {
+      const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 64;
+      const context = canvas.getContext("2d")!; context.font = "bold 36px sans-serif"; context.textAlign = "center";
+      context.fillStyle = "#111"; context.fillText(String(index + 1), 32, 45);
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }));
+      label.scale.set(0.11, 0.11, 1); label.position.y = importedPropSettings(this.clip.props[index], index).radius + 0.06;
+      label.visible = false; this.group.add(label); return label;
+    });
+  }
+  dispose(): void {
+    const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), textures = new Set<THREE.Texture>();
+    this.group.traverse(object => {
+      if (object instanceof THREE.InstancedMesh) object.dispose();
+      if (object instanceof THREE.Mesh || object instanceof THREE.Line) geometries.add(object.geometry);
+      if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Sprite) {
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          materials.add(material);
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
+        }
+      }
+    });
+    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
+    this.group.removeFromParent();
+  }
+}

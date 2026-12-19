@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/jkboyce/jugglinglab",
+  "revision": "4e957644feaca201f40a251c2bf8715bc6bb3d42",
+  "files": [
+    "patterns/Alanz_3BallBounce V 2Edit.jml",
+    "patterns/Alanz_Multiplex etcetera.jml",
+    "patterns/Alanz_Some Patterns Without 3's.jml",
+    "patterns/Alanz_Synchronous Favorites.jml",
+    "patterns/Are you God.jml",
+    "patterns/Omnikrabundi_FunWithJugglingLab.jml",
+    "patterns/README.md",
+    "patterns/README_patterns.txt",
+    "patterns/Roeland_7-Cascade Step by Step.jml",
+    "patterns/Roeland_Rolling Patterns.jml",
+    "patterns/arham_stupid jugging lab patterns.jml",
+    "patterns/basic_how to.jml",
+    "patterns/basic_passing.jml",
+    "patterns/basic_siteswaps.jml",
+    "patterns/basic_solo.jml",
+    "patterns/extra/Omnikrabundi_FaceAnimation.jml",
+    "patterns/hss_2JugglersAsymmetric.jml",
+    "patterns/hss_2JugglersSymmetric.jml",
+    "patterns/hss_2UnequalPassers.jml",
+    "patterns/hss_3JugglersAsymmetric.jml",
+    "patterns/hss_3JugglersSymmetric.jml",
+    "patterns/hss_PrechacWeaves.jml",
+    "patterns/hss_TwoHandedPatterns.jml",
+    "patterns/jboyce_Juggling Lab demo.jml",
+    "COPYING.txt"
+  ]
+}

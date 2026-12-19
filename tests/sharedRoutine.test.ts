@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { readSharedRoutine, sharedRoutineHash } from "../src/core/sharedRoutine";
+import shipped from "../src/routines.json";
+
+/** A link in the format Share first made. */
+const firstFormat = (data: unknown) =>
+  `#routine=${Buffer.from(JSON.stringify(data)).toString("base64url")}`;
+
+describe("routines shared in a link", () => {
+  it("are readable", () => {
+    expect(sharedRoutineHash({ script: "5 clubs\n645 backcrosses\n360 x2", prop: "club", location: "lawn" }))
+      .toBe("#r=5_clubs~645_backcrosses~360_x2");
+  });
+
+  it("come back exactly as they were sent", () => {
+    const scripts = [
+      "5 clubs\n\n(6x,4)*\n5, beach @8 # naïve 100% a_b~c & d=e + f?\n\\_ stop.",
+      "3 balls\n(4,2x)(2x,4),",
+      ...shipped.routines.map(routine => ([] as string[]).concat(routine.script).join("\n")),
+    ];
+    for (const script of scripts) {
+      const hash = sharedRoutineHash({ script, location: "gym" });
+      // What a browser does to an address must not change it, and chat apps trip over these.
+      expect(new URL(hash, "https://example.com/").hash).toBe(hash);
+      expect(hash).not.toMatch(/[()*!'\s]|[.,]$/);
+      expect(readSharedRoutine(hash)).toEqual({ script, location: "gym" });
+    }
+  });
+
+  it("name the prop only when the script does not, and the location only when it is not the lawn", () => {
+    expect(sharedRoutineHash({ script: "5\n645", prop: "ring", location: "beach" })).toBe("#r=5~645&prop=ring&location=beach");
+    expect(readSharedRoutine("#r=5~645&prop=ring&location=beach")).toEqual({ script: "5\n645", prop: "ring", location: "beach" });
+    // The first line plays with whatever the sidebar says, whatever comes later.
+    expect(sharedRoutineHash({ script: "5\n5 clubs", prop: "ball", location: "lawn" })).toContain("&prop=ball");
+  });
+
+  it("survive an editor that escapes underscores", () => {
+    expect(readSharedRoutine("#r=5\\_clubs~645%5C_backcrosses")).toEqual({ script: "5 clubs\n645 backcrosses", location: "lawn" });
+  });
+
+  it("still open in the first format", () => {
+    const old = { v: 1, name: "Café tour ★", script: "5 clubs\n(6x,4)*", prop: "club", location: "gym" };
+    const { v: _version, ...routine } = old;
+    expect(readSharedRoutine(firstFormat(old))).toEqual(routine);
+    expect(readSharedRoutine(firstFormat({ script: "5", prop: "chainsaw", location: 7 }))).toEqual({ script: "5", location: "lawn" });
+    expect(readSharedRoutine(firstFormat(old).slice(0, -9))).toBe("damaged");
+  });
+
+  it("tell a page with no routine from a damaged link", () => {
+    expect(readSharedRoutine("")).toBeUndefined();
+    expect(readSharedRoutine("#about")).toBeUndefined();
+    expect(readSharedRoutine("#r=")).toBe("damaged");
+    expect(readSharedRoutine("#r=5%2")).toBe("damaged");
+    expect(readSharedRoutine(firstFormat({ name: "no script" }))).toBe("damaged");
+  });
+});

@@ -1,0 +1,106 @@
+{
+  "format": "juggling.routines",
+  "version": 2,
+  "routines": [
+    {
+      "name": "3 ball basics",
+      "objects": 3,
+      "script": ["start", "3 ball", "423", "441", "531", "3", "stop"]
+    },
+    {
+      "name": "3 ball shower 360",
+      "objects": 3,
+      "script": ["3 ball", "3", "shower", "1 up 360", "normal"]
+    },
+    {
+      "name": "4 club fountain",
+      "objects": 4,
+      "script": ["4 club", "4", "53", "(4,4)", "4", "534", "normal"]
+    },
+    {
+      "name": "5 club",
+      "objects": 5,
+      "script": ["start", "5 club", "645", "5 club backcrosses", "5 club 360", "5 club normal throws", "stop"]
+    },
+    {
+      "name": "5 club 1 to 9",
+      "objects": 5,
+      "script": ["5 club", "5", "123456789", "normal"]
+    },
+    {
+      "name": "5 club 360 location tour",
+      "objects": 5,
+      "script": ["lawn", "5 club", "5", "5 up 360 to squash court", "5", "5 up 360 to gym", "5", "5 up 360 to conference room", "5", "5 up 360 to beach", "5", "5 up 360 to rooftop", "5", "5 up 360 to studio", "5", "5 up 360 to lawn", "5"]
+    },
+    {
+      "name": "5 club grand location tour",
+      "objects": 5,
+      "script": ["gym", "club", "5", "645", "744", "360 squash court", "5 backcrosses", "5 normal throws", "753", "360 beach", "5", "645", "conference room", "(6x,4)*", "normal", "half shower", "3 up 360 lawn", "normal", "5 overheads", "5 normal throws", "rooftop", "744", "753", "gym", "5 backcrosses", "360 squash court", "5 normal throws", "7562", "5-up 180 conference room", "5", "3-up 180", "shower", "5 up 360 lawn", "normal", "97531", "5", "360 studio", "5", "(6,4)", "744", "2 stage 720 gym", "5 backcrosses", "5 normal throws"]
+    },
+    {
+      "name": "5 club shower turns",
+      "objects": 5,
+      "script": ["5 club", "5", "half shower", "3 up 360", "normal", "shower", "5 up 360", "normal"]
+    },
+    {
+      "name": "5 club showers and backcrosses",
+      "objects": 5,
+      "script": ["5 club", "5", "91", "73", "normal", "backcrosses", "360", "normal"]
+    },
+    {
+      "name": "5 club sync backcrosses 360",
+      "objects": 5,
+      "script": ["5 clubs", "(6x, 4)* backcrosses", "360", "(6x, 4)*", "5 normal x2"]
+    },
+    {
+      "name": "5 club tricks tour",
+      "objects": 5,
+      "script": ["5 club", "5", "645", "744", "753", "7562", "97531", "normal"]
+    },
+    {
+      "name": "5 club turns",
+      "objects": 5,
+      "script": ["5 club", "5-up 180", "3-up 180", "5-up 360", "3-up 360", "5-up 720", "3-up 720", "2 stage 720", "normal"]
+    },
+    {
+      "name": "6 club fountain",
+      "objects": 6,
+      "script": ["6 club", "6", "75", "756", "(6,6)", "93", "normal"]
+    },
+    {
+      "name": "7 club demo",
+      "objects": 7,
+      "script": ["7 club flats", "7 up 180 x3", "quads", "flats", "singles", "5 up 360", "backcrosses", "5 up 360 x2", "360", "5 up 180", "normal"]
+    },
+    {
+      "name": "7 club half shower 360",
+      "objects": 7,
+      "script": ["7 club", "7", "half shower", "5 up 360", "normal"]
+    },
+    {
+      "name": "7 club shower 360",
+      "objects": 7,
+      "script": ["7 club", "7", "shower", "5 up 360", "normal"]
+    },
+    {
+      "name": "7 club sync hand-backs",
+      "objects": 7,
+      "script": ["7 club", "7", "(8,6)", "7", "(8x,6x)", "867", "(8x,6)*", "normal"]
+    },
+    {
+      "name": "7 club tricks tour",
+      "objects": 7,
+      "script": ["7 club", "7", "867", "966", "86", "95", "b3", "normal"]
+    },
+    {
+      "name": "9 club",
+      "objects": 9,
+      "script": ["9 club", "360", "flats", "singles", "doubles", "trebles", "quads", "backcrosses", "360", "normal"]
+    },
+    {
+      "name": "z club flats",
+      "objects": 35,
+      "script": ["competence 100", "z club flats", "singles", "doubles", "trebles", "quads", "flats"]
+    }
+  ]
+}

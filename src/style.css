@@ -1,0 +1,2429 @@
+:root {
+  color: #eaf2ff;
+  background: #08111f;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button,
+select,
+input {
+  border: 1px solid #31506f;
+  border-radius: 10px;
+  color: #eaf2ff;
+  background: #101f31;
+}
+
+button {
+  padding: 0.65rem 0.9rem;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+button:hover {
+  border-color: #72c9ff;
+  background: #162d46;
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  transform: none;
+}
+
+button.primary {
+  border-color: #2dbcf4;
+  color: #04121d;
+  background: #55d2ff;
+  font-weight: 750;
+}
+
+.app-shell {
+  display: grid;
+  grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
+  height: 100vh;
+}
+
+.control-panel {
+  position: relative;
+  z-index: 2;
+  padding: clamp(1.3rem, 3vw, 2.4rem);
+  overflow-y: auto;
+  border-right: 1px solid #203751;
+  background: linear-gradient(160deg, #0e1c2d 0%, #0a1524 100%);
+  box-shadow: 18px 0 45px rgb(0 0 0 / 22%);
+}
+
+h1 {
+  margin: 0.35rem 0 0.65rem;
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+}
+
+.intro {
+  margin: 0 0 1.8rem;
+  color: #aebed0;
+  line-height: 1.5;
+}
+
+#prop-type {
+  min-width: 0;
+  flex: 1;
+}
+
+#prop-color-control {
+  align-items: center;
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+#prop-color {
+  width: 46px;
+  height: 100%;
+  min-height: 32px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+label {
+  display: flex;
+  justify-content: space-between;
+  margin: 1rem 0 0.45rem;
+  color: #c6d4e5;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.55rem;
+}
+
+#pattern {
+  width: 100%;
+  padding: 0.72rem 0.85rem;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 1.15rem;
+  letter-spacing: 0.08em;
+}
+
+.presets,
+.transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.7rem;
+}
+
+.presets button {
+  padding: 0.42rem 0.62rem;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.preset-group {
+  flex: 1 0 100%;
+}
+
+.preset-group > span {
+  display: block;
+  margin: 0.2rem 0 0.35rem;
+  color: #7990a8;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.preset-group > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.message {
+  min-height: 3.1rem;
+  margin: 1rem 0;
+  padding: 0.7rem 0.8rem;
+  border-left: 3px solid #45627f;
+  color: #aebed0;
+  background: rgb(255 255 255 / 3%);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.message.success {
+  border-color: #55d2ff;
+}
+
+.message.error {
+  border-color: #ff5964;
+  color: #ffadb3;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.55rem;
+  margin: 1.15rem 0;
+}
+
+.stats div {
+  padding: 0.7rem;
+  border: 1px solid #203b57;
+  border-radius: 10px;
+  background: #0c1928;
+}
+
+.stats dt {
+  color: #7990a8;
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stats dd {
+  margin: 0.2rem 0 0;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 1.15rem;
+}
+
+input[type="range"],
+select {
+  width: 100%;
+}
+
+input[type="range"] {
+  accent-color: #55d2ff;
+}
+
+select {
+  padding: 0.6rem;
+}
+
+details {
+  margin-top: 1.5rem;
+  color: #8ea3ba;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+summary {
+  cursor: pointer;
+  color: #b9c9da;
+}
+
+.stage-wrap,
+#stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+#stage canvas {
+  /* Out of flow. An export pins the drawing buffer to the video's own size, and an
+     in-flow canvas lays itself out at that buffer's aspect ratio: a portrait pass grew
+     the stage to 1600 px and the grid row with it, and restoring live sizing then kept
+     re-applying the grown size and the pass's aspect until the page was reloaded. Out of
+     flow the canvas cannot size its ancestors, so live sizing survives any export. It can
+
+     still be *shown* at that ratio - which is what a pass wants, see `.export-frame` below -
+
+     without the stage being sized by it. */
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- Controls help ----------------------------------------------------------
+   The shortcuts sit behind a small ? in the bottom right. Where there is a mouse,
+   hovering the ? shows them above it; clicking or tapping pins them open. On a phone
+   they open as a dialog in the middle of the screen. */
+.help-dock {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 6;
+}
+
+.help-toggle {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid rgb(126 177 217 / 28%);
+  border-radius: 50%;
+  color: #c6d7e8;
+  background: rgb(5 13 22 / 68%);
+  font-weight: 800;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.help-toggle:hover,
+.help-dock.open .help-toggle { color: #06131e; background: #72c9ff; }
+
+.stage-hint {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.5rem);
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.6rem 0.8rem 0.7rem;
+  border: 1px solid rgb(126 177 217 / 22%);
+  border-radius: 12px;
+  color: #b7c9db;
+  background: rgb(5 13 22 / 86%);
+  font-size: 0.78rem;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 30%);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0s linear 0.15s;
+}
+
+.stage-hint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.35rem;
+  color: #e6f1fb;
+}
+
+.stage-hint-close {
+  display: none;
+  padding: 0 0.3rem;
+  border: 0;
+  color: inherit;
+  background: none;
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.stage-hint ul {
+  display: grid;
+  gap: 0.28rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-hint kbd {
+  display: inline-block;
+  min-width: 1.3em;
+  padding: 0.05rem 0.32rem;
+  border: 1px solid rgb(126 177 217 / 30%);
+  border-radius: 5px;
+  color: #e6f1fb;
+  background: rgb(24 47 70 / 70%);
+  font: 700 0.7rem "Cascadia Code", Consolas, monospace;
+  text-align: center;
+}
+
+.help-dock.open .stage-hint { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.help-dock.open .stage-hint-close { display: block; }
+
+@media (hover: hover) and (pointer: fine) {
+  .help-dock:hover .stage-hint { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+}
+
+/* A phone has no hover: the ? opens the shortcuts as a dialog over a dimmed stage. */
+@media (max-width: 760px), (hover: none) {
+  .help-dock.open::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 45%);
+  }
+
+  .help-dock.open .stage-hint {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: min(20rem, calc(100vw - 2rem));
+    transform: translate(-50%, -50%);
+    font-size: 0.9rem;
+  }
+}
+
+/* ---- Stats ------------------------------------------------------------------
+   A single compact FPS pill in the top right; its ⋯ button expands the detailed
+   renderer stats underneath when needed. */
+.hud-dock {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+  pointer-events: none;
+}
+
+.fps-pill {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid rgb(126 177 217 / 22%);
+  border-radius: 999px;
+  color: #dbeaff;
+  background: rgb(5 13 22 / 72%);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.fps-pill .fps-cell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.28rem 0.55rem 0.28rem 0.65rem;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.fps-pill .fps-cell:hover {
+  background: rgb(54 98 140 / 45%);
+}
+
+.fps-value {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.fps-unit {
+  color: #8ca5be;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.fps-caret {
+  color: #8ca5be;
+  font-size: 0.6rem;
+  line-height: 1;
+}
+
+.fps-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0.28rem 0.5rem;
+  border: 0;
+  border-left: 1px solid rgb(126 177 217 / 20%);
+  border-radius: 0;
+  color: #9fb6cc;
+  background: transparent;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fps-more-btn:hover {
+  border-color: rgb(126 177 217 / 20%);
+  color: #e6f1fb;
+  background: rgb(54 98 140 / 45%);
+}
+
+.fps-more-btn[aria-expanded="true"] {
+  color: #72c9ff;
+  background: rgb(114 201 255 / 14%);
+}
+
+.stage-wrap:not(.stats-detailed) .performance-hud { display: none; }
+
+.update-banner {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #55d2ff99;
+  border-radius: 999px;
+  color: #e6f6ff;
+  background: rgb(16 36 55 / 88%);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(8px);
+}
+.update-banner:hover { border-color: #55d2ff; background: rgb(24 54 82 / 94%); }
+.update-banner[hidden] { display: none; }
+
+/* While the routine's notes are on screen they own the bottom left corner, and the
+   hint line stops short of them instead of running underneath. */
+
+/* H: the stage on its own. The camera bar, the corner readouts, the hint line and
+   the catch count are screen furniture, not part of the pattern. */
+.stage-wrap.overlays-hidden .stage-top-left,
+.stage-wrap.overlays-hidden .camera-toolbar,
+.stage-wrap.overlays-hidden .performance-hud,
+.stage-wrap.overlays-hidden .catch-count-overlay,
+.stage-wrap.overlays-hidden .location-toast,
+.stage-wrap.overlays-hidden .preload,
+.stage-wrap.overlays-hidden .phone-note,
+.stage-wrap.overlays-hidden .routine-phase,
+.stage-wrap.overlays-hidden .trick-overlay,
+.stage-wrap.overlays-hidden .hud-dock,
+.stage-wrap.overlays-hidden .help-dock {
+  display: none;
+}
+
+/* Top-left stage dock: camera bar on top, location picker directly underneath 📷. */
+.stage-top-left {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  max-width: calc(100% - 10rem);
+  pointer-events: none;
+}
+
+/* With the sidebar hidden the stage's own hamburger sits at the top of the left rail,
+   so 📷 and 📍 stack directly underneath it in one clean column. While the sidebar is up
+   that hamburger is not on screen at all, and the dock takes the corner itself. */
+.app-shell.menu-closed .stage-top-left {
+  top: calc(1.25rem + 43px);
+}
+
+.camera-toolbar {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 0.35rem 0 0;
+  border: 1px solid rgb(126 177 217 / 26%);
+  border-radius: 10px;
+  background: rgb(5 13 22 / 78%);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  transition: padding-right 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease;
+}
+
+.camera-toolbar.collapsed {
+  padding-right: 0;
+}
+
+.camera-toolbar.collapsed:hover {
+  border-color: #72c9ff;
+}
+
+.camera-toolbar-drawer {
+  display: grid;
+  grid-template-columns: 1fr;
+  min-width: 0;
+  opacity: 1;
+  transition:
+    grid-template-columns 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease;
+}
+
+.camera-toolbar.collapsed .camera-toolbar-drawer {
+  grid-template-columns: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.camera-toolbar-clip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-width: 0;
+  scrollbar-width: none;
+}
+
+.camera-toolbar-clip::-webkit-scrollbar {
+  display: none;
+}
+
+.camera-toolbar.collapsed .camera-toolbar-clip {
+  overflow: hidden;
+}
+
+.camera-toolbar-items {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.3rem;
+  width: max-content;
+  padding-left: 0.2rem;
+  white-space: nowrap;
+  transform: translateX(0);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.camera-toolbar.collapsed .camera-toolbar-items {
+  transform: translateX(-10px);
+}
+
+.camera-toolbar button {
+  min-height: 28px;
+  padding: 0.28rem 0.55rem;
+  border-radius: 7px;
+  font-size: 0.72rem;
+}
+
+/* Hovering 📷 (or pressing C / tapping) slides the bar out; 📌 pins it open. */
+.camera-toolbar #camera-bar-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 41px;
+  height: 41px;
+  min-height: 41px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.camera-toolbar #camera-bar-toggle:hover {
+  background: rgb(54 98 140 / 45%);
+}
+
+.camera-toolbar #camera-bar-pin {
+  margin-left: auto;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+/* Quick location picker directly below 📷: matches the camera toolbar slide-out drawer. */
+.stage-location-bar {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 0.35rem 0 0;
+  border: 1px solid rgb(126 177 217 / 26%);
+  border-radius: 10px;
+  background: rgb(5 13 22 / 78%);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  transition: padding-right 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease;
+}
+
+.stage-location-bar.collapsed {
+  padding-right: 0;
+}
+
+.stage-location-bar.collapsed:hover {
+  border-color: #72c9ff;
+}
+
+.stage-location-drawer {
+  display: grid;
+  grid-template-columns: 1fr;
+  min-width: 0;
+  opacity: 1;
+  transition:
+    grid-template-columns 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease;
+}
+
+.stage-location-bar.collapsed .stage-location-drawer {
+  grid-template-columns: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stage-location-clip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-width: 0;
+  scrollbar-width: none;
+}
+
+.stage-location-clip::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-location-bar.collapsed .stage-location-clip {
+  overflow: hidden;
+}
+
+.stage-location-items {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.3rem;
+  width: max-content;
+  padding-left: 0.2rem;
+  white-space: nowrap;
+  transform: translateX(0);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-location-bar.collapsed .stage-location-items {
+  transform: translateX(-10px);
+}
+
+.stage-location-bar button {
+  min-height: 28px;
+  padding: 0.28rem 0.55rem;
+  border-radius: 7px;
+  font-size: 0.72rem;
+}
+
+.stage-location-bar #location-bar-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 41px;
+  height: 41px;
+  min-height: 41px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.stage-location-bar #location-bar-toggle:hover {
+  background: rgb(54 98 140 / 45%);
+}
+
+/* The label colours beside the Labels button: each throw value in its colour, in order. */
+.labels-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.labels-legend[hidden] {
+  display: none;
+}
+
+.camera-toolbar button[aria-pressed="true"],
+.stage-location-bar button[aria-pressed="true"] {
+  border-color: #72c9ff;
+  color: #06131e;
+  background: #72c9ff;
+  font-weight: 800;
+}
+
+.performance-hud {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(76px, auto));
+  gap: 1px;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid rgb(126 177 217 / 20%);
+  border-radius: 12px;
+  color: #dbeaff;
+  background: rgb(5 13 22 / 76%);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 24%);
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+}
+
+.performance-hud div {
+  min-width: 76px;
+  padding: 0.48rem 0.58rem;
+  background: rgb(24 47 70 / 42%);
+}
+
+.performance-hud dt {
+  color: #7893ad;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.performance-hud dd {
+  margin: 0.13rem 0 0;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-toggle {
+  display: flex;
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  z-index: 101;
+  align-items: center;
+  justify-content: center;
+  width: 43px;
+  height: 43px;
+  padding: 0;
+  border-radius: 10px;
+  background: rgb(5 13 22 / 78%);
+  border: 1px solid rgb(126 177 217 / 26%);
+  backdrop-filter: blur(8px);
+  color: #eaf2ff;
+}
+
+/* Full screen with the sidebar hidden, the top-left buttons (hamburger, camera, location)
+   fade out after a few seconds of stillness so the stage is left clear, and come straight
+   back on tap, mouse move, or keypress: only the fade out is eased. */
+.menu-toggle.idle,
+.camera-toolbar.idle,
+.stage-location-bar.idle,
+.catch-count-overlay.idle,
+.fps-pill.idle {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+/* While the sidebar is up its own header carries the hamburger, so this one - which
+   only exists to bring the sidebar back - stays out of the view's top left corner. */
+.app-shell.menu-open .menu-toggle {
+  display: none;
+}
+
+.menu-overlay {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  body {
+    overflow: hidden;
+  }
+
+  .app-shell {
+    display: block;
+    height: 100vh;
+  }
+
+  .menu-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 99;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+  }
+
+  .app-shell.menu-open .menu-overlay {
+    display: block;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .control-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 85vw;
+    max-width: 400px;
+    height: 100vh;
+    z-index: 100;
+    transform: translateX(-100%);
+    transition: transform 0.3s ease;
+    border-right: 1px solid #203751;
+    border-bottom: 0;
+  }
+
+  .app-shell.menu-open .control-panel {
+    transform: translateX(0);
+  }
+
+  /* Sideways drags are the swipe that puts the sidebar away; up and down still scroll it. */
+  .control-panel,
+  .menu-overlay {
+    touch-action: pan-y;
+  }
+
+  .stage-top-left {
+    top: calc(1.25rem + 43px);
+    left: 1rem;
+    max-width: calc(100% - 2rem);
+  }
+
+  .camera-toolbar,
+  .stage-location-bar {
+    align-items: flex-start;
+    padding: 0.35rem;
+  }
+
+  .camera-toolbar.collapsed,
+  .stage-location-bar.collapsed {
+    padding: 0;
+  }
+
+  .camera-toolbar-drawer,
+  .stage-location-drawer {
+    grid-template-rows: 1fr;
+    transition:
+      grid-template-columns 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.18s ease;
+  }
+
+  .camera-toolbar.collapsed .camera-toolbar-drawer,
+  .stage-location-bar.collapsed .stage-location-drawer {
+    grid-template-rows: 0fr;
+  }
+
+  .camera-toolbar-items,
+  .stage-location-items {
+    flex-wrap: wrap;
+    width: calc(100vw - 5.8rem);
+    white-space: normal;
+  }
+
+  .performance-hud {
+    grid-template-columns: repeat(2, minmax(72px, auto));
+  }
+
+  /* Below the camera bar, which wraps to two or three rows on a phone. */
+  .hud-dock {
+    top: calc(var(--camera-bar-bottom, 6.2rem) + 0.4rem);
+  }
+
+  /* Folded down to its button, the camera bar leaves the top right corner free, so the
+     stats sit level with the hamburger there instead of a row lower. */
+  .stage-wrap.camera-bar-collapsed .hud-dock {
+    top: 1rem;
+  }
+
+  .catch-count-overlay {
+    top: 10.1rem;
+  }
+
+  .location-toast {
+    top: 12.9rem;
+  }
+}
+
+.catch-count-overlay {
+  position: absolute;
+  top: 7rem;
+  left: 1rem;
+  font-size: 2rem;
+  font-weight: bold;
+  color: white;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+  pointer-events: none;
+  z-index: 10;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell.menu-closed .catch-count-overlay {
+  top: 10.1rem;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .catch-count-overlay {
+    font-size: 1.4rem;
+  }
+}
+
+/* The place just switched to, under the catch count: up for two seconds, then fading out. */
+.location-toast {
+  position: absolute;
+  top: 9.8rem;
+  left: 1rem;
+  z-index: 10;
+  color: #fff;
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.app-shell.menu-closed .location-toast {
+  top: 12.9rem;
+}
+.location-toast.is-showing { animation: location-toast 2.6s ease forwards; }
+@keyframes location-toast {
+  0% { opacity: 0; }
+  6% { opacity: 1; }
+  77% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* In the bottom left corner while any location is unbuilt: a button to build them all now,
+   with the idle countdown, then a progress bar while they are built. A routine's notes own
+   that corner while they show, and the panel steps aside for them. */
+.preload {
+  position: absolute;
+  bottom: 1rem;
+  left: 1rem;
+  z-index: 4;
+}
+.preload[hidden], .preload-button[hidden], .routine-phase:not([hidden]) ~ .preload { display: none; }
+.preload-button {
+  padding: .3rem .6rem;
+  border: 1px solid #55d2ff80;
+  border-radius: 8px;
+  background: #102437c0;
+  color: #fff;
+  font-size: .75rem;
+  cursor: pointer;
+}
+.preload-button:hover { border-color: #55d2ff; }
+#preload-countdown { color: #aebed0; font-variant-numeric: tabular-nums; }
+.preload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  color: #fff;
+  font-size: .75rem;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.7);
+  pointer-events: none;
+}
+.preload-progress[hidden] { display: none; }
+
+/* The "designed for desktop" note on phones and tablets: over the grass, clear of the props, and
+   above the corner buttons. */
+.phone-note {
+  position: absolute;
+  right: 1rem;
+  bottom: 4.25rem;
+  left: 1rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  max-width: 27rem;
+  margin: 0 auto;
+  padding: .65rem .75rem;
+  border: 1px solid #55d2ff80;
+  border-radius: 12px;
+  background: #102437f0;
+  color: #fff;
+  font-size: .85rem;
+  line-height: 1.4;
+}
+.phone-note[hidden] { display: none; }
+.phone-note strong { display: block; font-size: .95rem; }
+/* A phone on its side has no grass to spare: the note covers the preload button until it is closed. */
+@media (max-height: 500px) {
+  .phone-note { right: 4rem; bottom: .75rem; padding: .45rem .75rem; font-size: .75rem; line-height: 1.3; }
+}
+.phone-note button {
+  min-width: 3.25rem;
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: #55d2ff;
+  color: #07131f;
+  font-weight: 700;
+  cursor: pointer;
+}
+.preload-progress progress { width: 11rem; height: .35rem; accent-color: #55d2ff; }
+
+.control-note { color: #aebed0; font-size: .76rem; line-height: 1.5; }
+.ai-routine {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.55rem 0 0.45rem;
+  padding: 0.5rem;
+  border: 1px solid rgb(126 177 217 / 22%);
+  border-radius: 10px;
+  background: rgb(16 36 55 / 35%);
+}
+.ai-routine-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.ai-routine-head label { margin: 0; }
+.ai-routine-provider {
+  width: auto;
+  padding: 0.15rem 0.35rem;
+  font-size: 0.72rem;
+}
+.ai-routine textarea {
+  width: 100%;
+  min-height: 4.5rem;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.ai-routine-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+.ai-routine-actions button { flex: 1; }
+.ai-routine-status {
+  margin: 0;
+  color: #e6f1fb;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+.ai-routine-status.error { font-weight: 600; }
+.ai-routine-status[hidden] { display: none; }
+.presets button[aria-pressed="true"] { background: #225276; border-color: #55d2ff; }
+/* In the bottom left corner, and above the hint line that shares that edge. */
+.routine-phase { position: absolute; bottom: 1rem; left: 1rem; z-index: 4; padding: .65rem 1rem; border-radius: 12px; background: #102437df; color: #fff; font-size: .85rem; transition: opacity 0.5s ease; }
+.routine-phase.is-fading { opacity: 0; pointer-events: none; }
+/* The routine's own length, beside the scrubber. Tabular figures so the readout does not
+   jitter, and no wrapping so a long routine cannot push the track around. */
+.routine-length { color: #aebed0; font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The routine so far, listed like a skate game's trick string: names appended as
+   each line starts, centred near the bottom of the video, over the scene. */
+.trick-overlay {
+  position: absolute;
+  bottom: 7%;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.1em 0.15em;
+  width: min(96%, 68rem);
+  transform: translateX(-50%);
+  color: #fff;
+  font-size: clamp(1rem, 2.1vw, 1.7rem);
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  text-align: center;
+  text-transform: uppercase;
+  text-shadow:
+    0 0 2px #000,
+    1px 0 0 #000,
+    -1px 0 0 #000,
+    0 1px 0 #000,
+    0 -1px 0 #000,
+    0 5px 12px rgb(0 0 0 / 70%);
+  pointer-events: none;
+}
+
+/* A trick name is one unit: it never breaks across lines. The list wraps only
+   between names, so a line always ends on a whole trick. */
+.trick-overlay span { white-space: nowrap; }
+
+/* A trick goes up white as its line starts and turns green as it lands, so the string
+   reads as the run it has been so far. Every trick that has landed stays green and the
+   string stays up when the routine ends: the list is sticky rather than a sign-off. */
+.trick-overlay span.is-done { color: #3ee06a; }
+
+/* A collision that drops a prop ends the run, so the whole string goes red - the
+   landed tricks included - and stays that way until the routine starts again. */
+.trick-overlay.is-dropped { color: #ff5964; }
+
+.trick-overlay.is-dropped span { color: inherit; }
+/* The wait between pressing Play Routine and the routine starting. A cold build runs in
+   the worker, so the page keeps drawing and the click can look as if it did nothing: this
+   says what the wait is for, in the middle of the frame, over the parked pattern. */
+.compile-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgb(3 8 14 / 62%);
+  backdrop-filter: blur(2px);
+  color: #eaf2ff;
+  font-size: clamp(1.05rem, 2.6vw, 1.9rem);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-shadow: 0 0 20px rgb(85 210 255 / 40%), 0 6px 16px rgb(0 0 0 / 75%);
+  pointer-events: none;
+}
+[hidden] { display: none !important; }
+
+.preset-group { margin: 0; border-bottom: 1px solid #203751; padding: .3rem 0; }
+.preset-group summary { color: #aebed0; font-size: .78rem; font-weight: 700; }
+.preset-group summary small { float: right; color: #7990a8; }
+.preset-group > div { margin: .5rem 0; }
+
+.turn-library { border: 1px solid #31506f; border-radius: 12px; padding: .8rem; margin-top: 1rem; }
+.turn-library button { margin-top: .6rem; width: 100%; }
+
+/* Compact desktop controls; all secondary controls remain keyboard accessible. */
+@media (min-width: 761px) {
+  .app-shell { 
+    grid-template-columns: 300px minmax(0, 1fr); 
+    transition: grid-template-columns 0.3s ease;
+  }
+  .app-shell.menu-closed {
+    grid-template-columns: 0px minmax(0, 1fr);
+  }
+  .app-shell.menu-closed .control-panel {
+    overflow: hidden;
+    padding-left: 0;
+    padding-right: 0;
+    opacity: 0;
+    border-right: none;
+  }
+  .control-panel { 
+    padding: 16px; 
+    transition: opacity 0.2s ease, padding 0.2s ease;
+  }
+}
+.control-panel h1 { font-size: 1.55rem; margin: 0 0 8px; }
+.control-panel .intro { font-size: 11px; line-height: 1.3; margin-bottom: 8px; }
+.control-panel label { margin: 10px 0 4px; font-size: 12px; }
+.control-panel button { padding: 7px 9px; font-size: 12px; min-height: 32px; }
+
+.music-choice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin: 0.3rem 0 0.5rem;
+}
+
+.music-choice button {
+  padding: 0.5rem 0.35rem;
+  line-height: 1.2;
+}
+
+.music-choice button[aria-pressed="true"] {
+  border-color: #55d2ff;
+  background: #225276;
+  box-shadow: inset 0 0 0 1px rgb(85 210 255 / 28%);
+}
+.control-panel select { padding: 7px; font-size: 12px; }
+.control-panel select option.separator:disabled { color: #b4c8e2; }
+.app-shell.sidebar-light .control-panel select option.separator:disabled { color: #4a5d75; }
+
+/* The panel's checkboxes are small and square, not pill-shaped like the text inputs. */
+.control-panel input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 3px;
+  accent-color: #55d2ff;
+}
+.control-panel .input-row { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.control-panel #pattern { padding: 7px; font-size: 16px; min-width: 0; }
+.control-panel .control-note { font-size: 11px; line-height: 1.35; margin: 6px 0; }
+.control-panel .stats { margin: 10px 0; gap: 5px; }
+.control-panel .stats > div { padding: 7px; }
+.control-panel .stats dd { font-size: 18px; }
+.control-panel details { margin-top: 10px; padding: 9px; }
+.control-panel details details { padding: 5px 0; }
+.control-panel summary { font-size: 12px; }
+.control-panel .message { font-size: 12px; margin-top: 8px; padding: 7px; }
+.control-panel .transport { gap: 5px; margin: 8px 0; }
+.control-panel input[type=range] { margin: 3px 0; }
+
+.turn-library { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px; border: 1px solid #31516c; border-radius: 12px; }
+.turn-library label { margin: 0; white-space: nowrap; }
+.turn-library select { flex: 1; min-width: 0; width: auto; margin: 0; }
+.turn-library button { width: auto; margin: 0; padding: 8px 12px; white-space: nowrap; }
+.turn-library #turn-info { display: none; }
+
+#jlab-pattern { width: 100%; min-height: 10rem; font-size: 0.78rem; }
+/* With a mouse the list is taller, and its bottom edge can be dragged. Phones draw it as an
+   ordinary dropdown, which has nothing to show in the extra height. */
+@media (pointer: fine) {
+  #jlab-pattern { height: 22rem; resize: vertical; overflow-y: auto; }
+}
+#jlab-run { margin-top: 0.5rem; width: 100%; }
+#jlab-library { margin-block: 0.75rem; }
+
+/* Compact prop selector: one tight row instead of a bordered card. */
+.prop-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem;
+  /* Clear of the siteswap box above, about as far as the rows below sit apart. */
+  margin: 0.5rem 0 0.6rem;
+}
+
+.prop-row .prop-inline-label { margin: 0; white-space: nowrap; }
+
+.prop-row #prop-color { height: 32px; }
+
+.prop-summary { display: block; margin: 0 0 0.5rem; color: #aebed0; font-size: 0.78rem; }
+/* Tinted, so it is clear at a glance that a catalogue pattern is a mode of its own. */
+.catalogue-exit { margin-bottom: 0.75rem; padding: 0.7rem; border: 1px solid #7a6330; border-radius: 10px; background: #2a2617; }
+.control-panel .catalogue-exit .control-note { margin: 0; color: #f3dfae; }
+.catalogue-exit button { width: 100%; margin-top: 0.6rem; }
+.app-shell.sidebar-light .catalogue-exit { border-color: #d9b866; background: #fff4d6; }
+.app-shell.sidebar-light .control-panel .catalogue-exit .control-note { color: #5a4308; }
+
+/* Siteswap label row with the round notation-help icon. */
+.control-panel .notation-info {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  font-size: 0.75rem;
+}
+
+.control-panel .notation-info summary {
+  display: flex;
+  align-items: center;
+  padding: 0.05rem;
+  color: #7fb8e0;
+  list-style: none;
+}
+
+.control-panel .notation-info summary::-webkit-details-marker { display: none; }
+.control-panel .notation-info summary::marker { content: none; }
+.control-panel .notation-info summary:hover { color: #a8dbff; }
+
+.notation-popover {
+  position: absolute;
+  top: 1.35rem;
+  right: 0;
+  z-index: 4;
+  width: min(16rem, 66vw);
+  padding: 0.6rem 0.7rem;
+  border: 1px solid #315b78;
+  border-radius: 10px;
+  background: #122d43;
+  box-shadow: 0 10px 26px rgb(0 0 0 / 38%);
+  color: #cfdfef;
+  font-size: 0.72rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.notation-popover p { margin: 0; }
+
+/* Sidebar header row: the hamburger that hides the sidebar, then the title and the
+   notation help icon at the right. */
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.5rem;
+}
+
+/* The sidebar's own hamburger, in the header's top left corner. The stage
+   has its own, shown only while the sidebar is hidden. */
+.panel-menu-toggle {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  color: #eaf2ff;
+}
+
+.panel-header .notation-info { margin-left: auto; }
+
+/* Export progress overlay. It blocks the whole page while a deterministic pass owns
+
+   the renderer, so no control can change state under the frames being encoded. */
+
+.export-overlay {
+
+  position: fixed;
+
+  inset: 0;
+
+  z-index: 200;
+
+  display: none;
+
+  align-items: center;
+
+  justify-content: center;
+
+  background: rgb(3 8 14 / 78%);
+
+  backdrop-filter: blur(3px);
+
+}
+
+.export-overlay.is-active {
+
+  display: flex;
+
+}
+
+.export-card {
+
+  width: min(24rem, 82vw);
+
+  padding: 1.1rem 1.2rem;
+
+  border: 1px solid #31506f;
+
+  border-radius: 10px;
+
+  background: #0e1c2b;
+
+  box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
+
+}
+
+.export-card h2 {
+
+  margin: 0 0 0.7rem;
+
+  color: #eaf2ff;
+
+  font-size: 0.95rem;
+
+}
+
+.export-card p {
+
+  margin: 0.7rem 0 0;
+
+  color: #aebed0;
+
+  font-size: 0.78rem;
+
+  line-height: 1.55;
+
+  white-space: pre-line;
+
+  font-variant-numeric: tabular-nums;
+
+}
+
+.export-progress {
+
+  overflow: hidden;
+
+  height: 8px;
+
+  border-radius: 999px;
+
+  background: rgb(255 255 255 / 8%);
+
+}
+
+.export-progress-fill {
+
+  width: 0%;
+
+  height: 100%;
+
+  border-radius: inherit;
+
+  background: #55d2ff;
+
+  transition: width 0.15s linear;
+
+}
+
+/* The export's progress rows, video and then (when there is sound) audio: each a label, a
+   bar of the same size and a percentage, so the two line up exactly. The audio bar is a warmer
+   colour so the two are not confused. */
+.export-bar {
+  display: grid;
+  grid-template-columns: 3.4rem 1fr 3rem;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.85em;
+  color: #c9d4e2;
+}
+
+.export-bar + .export-bar {
+  margin-top: 0.5rem;
+}
+
+.export-bar[hidden] {
+  display: none;
+}
+
+.export-bar-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.export-bar-audio .export-progress-fill {
+  background: #ffb35c;
+}
+
+/* The name dialog. The panel has no name box, so Rename and Save ask for the routine's
+   name here, over the page the way the export overlay does. */
+.rename-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgb(3 8 14 / 78%);
+  backdrop-filter: blur(3px);
+}
+
+.rename-overlay.is-active { display: flex; }
+
+.rename-card {
+  width: min(22rem, 82vw);
+  padding: 1.1rem 1.2rem;
+  border: 1px solid #31506f;
+  border-radius: 10px;
+  background: #0e1c2b;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
+}
+
+.rename-card h2 {
+  margin: 0 0 0.7rem;
+  color: #eaf2ff;
+  font-size: 0.95rem;
+}
+
+.rename-card input {
+  width: 100%;
+  padding: 7px 9px;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+
+.rename-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+
+/* About and licences, opened from the ? panel. */
+.about-open {
+  margin-top: 0.6rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.about-dialog {
+  width: min(36rem, 90vw);
+  max-height: 85vh;
+  box-sizing: border-box;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid #31506f;
+  border-radius: 10px;
+  color: #c6d7e8;
+  background: #0e1c2b;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.about-dialog::backdrop { background: rgb(3 8 14 / 78%); }
+.about-dialog h2 { margin: 0 0 0.7rem; color: #eaf2ff; font-size: 1rem; }
+.about-dialog a { color: #72c9ff; }
+.about-dialog summary { cursor: pointer; }
+
+.about-dialog pre {
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 0.72rem;
+  white-space: pre-wrap;
+}
+
+.app-shell.sidebar-light .about-dialog {
+  color: #12263a;
+  border-color: #8fa6c0;
+  background: #f8fafd;
+}
+
+.app-shell.sidebar-light .about-dialog h2 { color: #071320; }
+.app-shell.sidebar-light .about-dialog a { color: #0b5cad; }
+
+/* Two camera views at once: the stage is split into two panes, each with its own
+   renderer and camera, and a thin divider sits between them. The second pane is only
+   shown when a second view is chosen, so a single-view stage is exactly as it was. */
+.stage-wrap { display: flex; }
+.stage-pane { position: relative; flex: 1 1 0; min-width: 0; height: 100%; }
+#stage-second { border-left: 2px solid #0a1524; }
+#stage-second[hidden] { display: none; }
+#stage-second canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+/* The stage is the camera's to drag: never part of a text selection, never dragged as an element. */
+.stage-pane canvas { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+
+/* A pass pins each pane's drawing buffer to the frame the file is written at, which is not
+   the shape of the pane it sits in: laid out to fill it, a portrait export is stretched wide
+   across the stage for the whole pass. While the pass runs the export puts this class on the
+   panes, and the canvas is then laid out at its own ratio - the ratio of the buffer, which is
+   the ratio of the file, so it is always the right one - and centred. The picture behind the
+   dialog is then the shape being written, letterboxed rather than squashed. Display only: the
+   frames encoded are the canvas's own pixels, the canvas stays out of flow either way, and
+   the class is dropped again with the pass. */
+
+#stage.export-frame canvas,
+
+#stage-second.export-frame canvas {
+
+  inset: auto;
+
+  top: 50%;
+
+  left: 50%;
+
+  transform: translate(-50%, -50%);
+
+  width: auto;
+
+  height: auto;
+
+  max-width: 100%;
+
+  max-height: 100%;
+
+}
+
+/* ---- Sidebar layout ----------------------------------------------------------
+   The panel reads top to bottom in the order things are used: playback (pinned),
+   then the pattern, the routine, export, display, sound, and the advanced tuning.
+   Each section is collapsible and remembers its state. */
+
+.playback-bar {
+  position: sticky;
+  top: -16px;
+  z-index: 3;
+  margin: 10px -16px 0;
+  padding: 10px 16px 2px;
+  border-bottom: 1px solid #1d3550;
+  background: #0d1a2b;
+}
+
+.control-panel .playback-bar .transport {
+  flex-wrap: nowrap;
+  margin: 0 0 6px;
+}
+
+.playback-bar .transport > button { flex: 1 1 auto; }
+.playback-bar #speed { flex: 0 0 auto; width: auto; }
+.control-panel .playback-bar .stats { margin: 0 0 8px; }
+.control-panel .playback-bar .stats > div { padding: 4px 7px; }
+.control-panel .playback-bar .stats dt { font-size: 0.6rem; }
+.control-panel .playback-bar .stats dd { font-size: 14px; margin-top: 1px; }
+
+.control-panel .panel-section {
+  margin: 12px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid #1d3550;
+  color: #c6d4e5;
+  font-size: 12px;
+}
+
+.control-panel section.panel-section { border-top: 0; padding-top: 0; }
+
+.panel-heading {
+  margin: 0;
+  color: #eaf2ff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.control-panel summary.panel-heading { font-size: 0.72rem; padding: 2px 0; }
+.control-panel details.panel-section[open] > summary.panel-heading { margin-bottom: 4px; }
+
+.control-panel .library { margin: 8px 0 0; padding: 8px 0 0; border-top: 1px dashed #1d3550; }
+
+.field-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+
+.control-panel .field-grid label { margin: 0; white-space: nowrap; }
+
+.field-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  min-width: 0;
+}
+
+.control-panel .check-row {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 8px 0 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.button-row { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.button-row .grow { flex: 1; }
+.control-panel .wide { width: 100%; margin-top: 0.6rem; }
+.control-panel .turn-library { margin-top: 8px; }
+
+.routine-picker { display: flex; gap: 6px; align-items: center; }
+.routine-picker select { flex: 1; min-width: 0; }
+/* New and Save sit after Next as small icon buttons, the size of the ⋯ menu, so the
+   dropdown keeps the full width for routine names. */
+.control-panel .routine-steps .routine-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 0;
+}
+.routine-steps { margin: 6px 0 2px; align-items: center; }
+
+.control-panel .more-menu { position: relative; margin: 0; padding: 0; }
+
+.more-menu > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #31506f;
+  border-radius: 10px;
+  color: #eaf2ff;
+  background: #101f31;
+  font-size: 16px;
+  line-height: 1;
+  list-style: none;
+}
+
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-menu > summary::marker { content: none; }
+.more-menu > summary:hover,
+.more-menu[open] > summary { border-color: #72c9ff; background: #162d46; }
+
+.more-menu-items {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-width: 11.5rem;
+  padding: 4px;
+  border: 1px solid #315b78;
+  border-radius: 10px;
+  background: #122d43;
+  box-shadow: 0 10px 26px rgb(0 0 0 / 38%);
+}
+
+.control-panel .more-menu-items button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+
+.control-panel .more-menu-items button:hover { background: #1b3d5a; }
+.control-panel button.danger { color: #ff8a92; }
+
+.routine-script {
+  position: relative;
+  margin-bottom: 0.5rem;
+  border-radius: 8px;
+  background: #101f31;
+}
+
+.slider-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.control-panel .slider-head label { flex: 1; }
+.mini-actions { display: flex; gap: 5px; margin-top: 6px; }
+.control-panel .mini-actions button { min-height: 24px; padding: 2px 8px; font-size: 11px; }
+
+.subgroup {
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px solid #203b57;
+  border-radius: 10px;
+}
+
+.subgroup-title {
+  color: #7990a8;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* ---- FPS lock on the HUD ----------------------------------------------------
+   The frame-rate select sits invisibly over the FPS cell, so clicking the readout
+   opens the lock choice right there. */
+
+.fps-cap-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fps-cap-badge {
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: #06131e;
+  background: #72c9ff;
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+}
+
+.fps-cap-badge[hidden] { display: none; }
+
+/* ---- Camera shortcut hints --------------------------------------------------
+   Number keys 1-8 pick the views in toolbar order. The key is a small number in the
+   button's bottom-right corner, like a subscript, so the label still reads first. It
+   is drawn only where there is a keyboard and a fine pointer, so touch devices keep
+   plain buttons. */
+
+@media (hover: hover) and (pointer: fine) {
+  .camera-toolbar button[data-key] {
+    position: relative;
+    padding-right: 0.82rem;
+  }
+
+  .camera-toolbar button[data-key]::after {
+    content: attr(data-key);
+    position: absolute;
+    right: 0.24rem;
+    bottom: 0.14rem;
+    font-size: 0.5rem;
+    font-weight: 700;
+    line-height: 1;
+    opacity: 0.55;
+    pointer-events: none;
+  }
+}
+
+/* Prop, spins and colour on one row. */
+.prop-row { grid-template-columns: auto minmax(0, 0.85fr) minmax(0, 1.15fr) auto; }
+.prop-row #prop-color { width: 36px; }
+
+/* The transport row keeps every button on one line. */
+.control-panel .playback-bar .transport > button { padding: 7px 6px; white-space: nowrap; }
+
+/* A pair of selects takes the full width under its label. */
+.field-grid > label:has(+ .field-pair),
+.field-grid > .field-pair { grid-column: 1 / -1; }
+
+/* Keep room for the compact top-right FPS pill on wider screens. */
+@media (min-width: 761px) {
+  .stage-top-left { max-width: calc(100% - 10rem); }
+}
+
+/* The theme toggle is a small round icon: a bulb to light the sidebar up, a moon to dim it. */
+.sidebar-theme-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
+  width: 28px;
+  min-height: 28px !important;
+  height: 28px;
+  padding: 0 !important;
+  border-radius: 999px;
+  font-size: 14px !important;
+  line-height: 1;
+}
+
+/* The title stays on one line, shrinking a little in a narrow sidebar rather than wrapping. */
+.panel-header h1 {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(1.15rem, 1rem + 0.6vw, 1.45rem);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The hamburger sits right in the sidebar's top left corner. */
+.control-panel .panel-header { margin: -10px -8px 0 -10px; }
+
+/* The scrollbar's room is kept whether or not it shows, so opening a section that makes the
+   sidebar scroll does not narrow everything and wrap the title. */
+.control-panel { scrollbar-gutter: stable; }
+
+/* The sound button is an icon, so the transport row has room to breathe. */
+.control-panel .playback-bar .transport > .icon-toggle { flex: 0 0 auto; min-width: 38px; font-size: 15px; }
+
+.panel-header .notation-info { margin-left: 0; }
+
+#routine-editor {
+  width: 100%;
+  height: 100%;
+  font-family: monospace;
+  font-size: 0.78rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+  border: 1px solid #31506f;
+  background: transparent;
+  color: #eaf2ff;
+  resize: vertical;
+  display: block;
+  line-height: 1.4;
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* A long line scrolls sideways rather than wrapping, so the copy behind cannot wrap it in a
+   different place. The copy has no scroll bars, so it needs spare room at its right and its
+   foot to scroll as far as the box, which loses some of its own to them. */
+#routine-editor { white-space: pre; overflow-x: auto; }
+#routine-highlighter > div { box-sizing: border-box; width: max-content; min-width: 100%; padding-right: 3rem; }
+
+/* The recognised words behind the script's own text, a colour for each kind. Only colour: any
+   padding or border would push the copy out of line with the text above it. */
+#routine-highlighter .rw {
+  background: color-mix(in srgb, var(--rw) 34%, transparent);
+  border-radius: 4px;
+}
+#routine-highlighter .rw-pattern,
+#routine-highlighter .rw-shower { --rw: #4aa3ff; }
+#routine-highlighter .rw-style { --rw: #b57bff; }
+#routine-highlighter .rw-spin { --rw: #ff7fc1; }
+#routine-highlighter .rw-turn { --rw: #ffa23e; }
+#routine-highlighter .rw-camera { --rw: #35c9b0; }
+#routine-highlighter .rw-location { --rw: #6fcf5c; }
+#routine-highlighter .rw-repeat { --rw: #ffd84a; }
+#routine-highlighter .rw-prop,
+#routine-highlighter .rw-setting { --rw: #8fa6c0; }
+#routine-highlighter .rw-wrong {
+  text-decoration: underline wavy #ff5964;
+  text-underline-offset: 2px;
+}
+
+.routine-autocomplete {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  max-width: 20rem;
+  max-height: 210px;
+  overflow-y: auto;
+  background: #0d1c2e;
+  border: 1px solid #3c658e;
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 45%);
+  padding: 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.routine-autocomplete[hidden] {
+  display: none;
+}
+
+.routine-ac-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.32rem 0.5rem;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #eaf2ff;
+  font-family: monospace;
+  font-size: 0.76rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.routine-ac-item:hover,
+.routine-ac-item.active {
+  background: #1d3c5c;
+  color: #ffffff;
+}
+
+.routine-ac-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.routine-ac-hint {
+  font-family: inherit;
+  font-size: 0.7rem;
+  color: #8fb2d4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routine-ac-item.active .routine-ac-hint {
+  color: #cde3fa;
+}
+
+/* ---- Sidebar Light Mode (high-contrast daylight palette) -------------------- */
+.app-shell.sidebar-light .control-panel {
+  color: #0b1929;
+  border-right-color: #bccbe0;
+  background: linear-gradient(160deg, #f8fafd 0%, #eef3f9 100%);
+  box-shadow: 14px 0 36px rgb(11 25 41 / 12%);
+}
+
+.app-shell.sidebar-light .playback-bar {
+  border-bottom-color: #c5d3e6;
+  background: #edf2f8;
+}
+
+.app-shell.sidebar-light .control-panel h1,
+.app-shell.sidebar-light .control-panel .panel-heading,
+.app-shell.sidebar-light .control-panel summary.panel-heading {
+  color: #071320;
+}
+
+.app-shell.sidebar-light .control-panel label,
+.app-shell.sidebar-light .control-panel .panel-section,
+.app-shell.sidebar-light .control-panel summary,
+.app-shell.sidebar-light .control-panel .preset-group summary {
+  color: #12263a;
+}
+
+.app-shell.sidebar-light .control-panel .panel-section {
+  border-top-color: #c8d6e8;
+}
+
+.app-shell.sidebar-light .control-panel .library {
+  border-top-color: #bccce0;
+}
+
+.app-shell.sidebar-light .control-panel .control-note,
+.app-shell.sidebar-light .control-panel .routine-length,
+.app-shell.sidebar-light .control-panel details,
+.app-shell.sidebar-light .control-panel .prop-summary,
+.app-shell.sidebar-light .control-panel .stats dt,
+.app-shell.sidebar-light .control-panel .subgroup-title,
+.app-shell.sidebar-light .control-panel .preset-group > span,
+.app-shell.sidebar-light .control-panel .preset-group summary small {
+  color: #364d65;
+}
+
+.app-shell.sidebar-light .control-panel .preset-group {
+  border-bottom-color: #cfdbe9;
+}
+
+.app-shell.sidebar-light .control-panel button,
+.app-shell.sidebar-light .control-panel select,
+.app-shell.sidebar-light .control-panel textarea,
+.app-shell.sidebar-light .control-panel input:not([type="range"]):not([type="checkbox"]),
+.app-shell.sidebar-light .control-panel .more-menu > summary {
+  color: #0b1929;
+  background: #ffffff;
+  border-color: #8fa6c0;
+}
+
+.app-shell.sidebar-light .control-panel .ai-routine {
+  background: #eef4fb;
+  border-color: #bccce0;
+}
+
+.app-shell.sidebar-light .control-panel .ai-routine-status {
+  color: #12263a;
+}
+
+.app-shell.sidebar-light .control-panel button:hover,
+.app-shell.sidebar-light .control-panel .more-menu > summary:hover,
+.app-shell.sidebar-light .control-panel .more-menu[open] > summary {
+  background: #e2eefb;
+  border-color: #0b6bcb;
+}
+
+.app-shell.sidebar-light .control-panel button.primary {
+  color: #ffffff;
+  background: #0b6bcb;
+  border-color: #0856a6;
+}
+
+.app-shell.sidebar-light .control-panel button.primary:hover {
+  background: #0958a8;
+  border-color: #064482;
+}
+
+.app-shell.sidebar-light .control-panel .presets button[aria-pressed="true"],
+.app-shell.sidebar-light .control-panel .music-choice button[aria-pressed="true"] {
+  color: #062b54;
+  background: #cfe6ff;
+  border-color: #0b6bcb;
+  box-shadow: inset 0 0 0 1px rgb(11 107 203 / 28%);
+}
+
+.app-shell.sidebar-light .control-panel .stats div,
+.app-shell.sidebar-light .control-panel .subgroup,
+.app-shell.sidebar-light .control-panel .turn-library {
+  background: #ffffff;
+  border-color: #b4c6dc;
+  color: #0b1929;
+}
+
+.app-shell.sidebar-light .control-panel .routine-script {
+  background: #ffffff;
+}
+
+.app-shell.sidebar-light #routine-editor {
+  color: #0b1929;
+  border-color: #8fa6c0;
+}
+
+.app-shell.sidebar-light .routine-autocomplete {
+  background: #ffffff;
+  border-color: #8fa6c0;
+  box-shadow: 0 10px 24px rgb(11 25 41 / 18%);
+}
+
+.app-shell.sidebar-light .routine-ac-item {
+  color: #0b1929;
+}
+
+.app-shell.sidebar-light .routine-ac-item:hover,
+.app-shell.sidebar-light .routine-ac-item.active {
+  background: #dceafb;
+  color: #071320;
+}
+
+.app-shell.sidebar-light .routine-ac-hint {
+  color: #4f6985;
+}
+
+.app-shell.sidebar-light .routine-ac-item.active .routine-ac-hint {
+  color: #1f446b;
+}
+
+.app-shell.sidebar-light .control-panel .message {
+  color: #182e44;
+  background: #e4edf7;
+  border-left-color: #5b7999;
+}
+
+.app-shell.sidebar-light .control-panel .message.success {
+  border-left-color: #0b6bcb;
+}
+
+.app-shell.sidebar-light .control-panel .message.error {
+  color: #9e1c26;
+  background: #fde8ea;
+  border-left-color: #d92b38;
+}
+
+.app-shell.sidebar-light .control-panel .notation-info summary {
+  color: #0b6bcb;
+}
+
+.app-shell.sidebar-light .control-panel .notation-popover,
+.app-shell.sidebar-light .control-panel .more-menu-items {
+  color: #0b1929;
+  background: #ffffff;
+  border-color: #8fa6c0;
+  box-shadow: 0 10px 26px rgb(11 25 41 / 18%);
+}
+
+.app-shell.sidebar-light .control-panel .more-menu-items button:hover {
+  background: #e2eefb;
+}
+
+.app-shell.sidebar-light .control-panel button.danger {
+  color: #b81d28;
+}
+
+.app-shell.sidebar-light .control-panel input[type="range"],
+.app-shell.sidebar-light .control-panel input[type="checkbox"] {
+  accent-color: #0b6bcb;
+}
+
+/* ---- Stage & Overlay Light Mode (consistent with the sidebar daylight palette) ---- */
+.app-shell.sidebar-light .menu-toggle,
+.app-shell.sidebar-light .camera-toolbar,
+.app-shell.sidebar-light .stage-location-bar,
+.app-shell.sidebar-light .fps-pill,
+.app-shell.sidebar-light .help-toggle,
+.app-shell.sidebar-light .preload-button {
+  color: #0b1929;
+  border-color: #8fa6c0;
+  background: rgb(248 250 253 / 88%);
+  box-shadow: 0 4px 16px rgb(11 25 41 / 12%);
+}
+
+.app-shell.sidebar-light .menu-toggle:hover,
+.app-shell.sidebar-light .camera-toolbar.collapsed:hover,
+.app-shell.sidebar-light .stage-location-bar.collapsed:hover,
+.app-shell.sidebar-light .preload-button:hover {
+  border-color: #0b6bcb;
+  background: rgb(226 238 251 / 94%);
+}
+
+.app-shell.sidebar-light .camera-toolbar button,
+.app-shell.sidebar-light .stage-location-bar button {
+  color: #0b1929;
+  background: #ffffff;
+  border-color: #8fa6c0;
+}
+
+.app-shell.sidebar-light .camera-toolbar button:hover,
+.app-shell.sidebar-light .stage-location-bar button:hover {
+  background: #e2eefb;
+  border-color: #0b6bcb;
+}
+
+.app-shell.sidebar-light .camera-toolbar #camera-bar-toggle,
+.app-shell.sidebar-light .stage-location-bar #location-bar-toggle {
+  background: transparent;
+  border-color: transparent;
+}
+
+.app-shell.sidebar-light .camera-toolbar #camera-bar-toggle:hover,
+.app-shell.sidebar-light .stage-location-bar #location-bar-toggle:hover {
+  background: rgb(11 107 203 / 14%);
+}
+
+.app-shell.sidebar-light .camera-toolbar button[aria-pressed="true"],
+.app-shell.sidebar-light .stage-location-bar button[aria-pressed="true"] {
+  color: #ffffff;
+  background: #0b6bcb;
+  border-color: #0856a6;
+}
+
+.app-shell.sidebar-light .fps-unit,
+.app-shell.sidebar-light .fps-caret,
+.app-shell.sidebar-light #preload-countdown {
+  color: #364d65;
+}
+
+.app-shell.sidebar-light .fps-pill .fps-cell:hover,
+.app-shell.sidebar-light .fps-more-btn:hover {
+  color: #0b1929;
+  background: rgb(11 107 203 / 12%);
+}
+
+.app-shell.sidebar-light .fps-more-btn {
+  color: #364d65;
+  border-left-color: #bccbe0;
+}
+
+.app-shell.sidebar-light .fps-more-btn[aria-expanded="true"] {
+  color: #0b6bcb;
+  background: rgb(11 107 203 / 14%);
+}
+
+.app-shell.sidebar-light .fps-cap-badge {
+  color: #ffffff;
+  background: #0b6bcb;
+}
+
+.app-shell.sidebar-light .performance-hud {
+  color: #0b1929;
+  border-color: #8fa6c0;
+  background: rgb(248 250 253 / 90%);
+  box-shadow: 0 10px 26px rgb(11 25 41 / 16%);
+}
+
+.app-shell.sidebar-light .performance-hud div {
+  background: rgb(232 240 249 / 72%);
+}
+
+.app-shell.sidebar-light .performance-hud dt {
+  color: #364d65;
+}
+
+.app-shell.sidebar-light .update-banner {
+  color: #062b54;
+  border-color: #0b6bcb;
+  background: rgb(248 250 253 / 94%);
+}
+
+.app-shell.sidebar-light .update-banner:hover {
+  background: #e2eefb;
+}
+
+.app-shell.sidebar-light .help-toggle:hover,
+.app-shell.sidebar-light .help-dock.open .help-toggle {
+  color: #ffffff;
+  border-color: #0856a6;
+  background: #0b6bcb;
+}
+
+.app-shell.sidebar-light .stage-hint {
+  color: #12263a;
+  border-color: #8fa6c0;
+  background: rgb(248 250 253 / 94%);
+  box-shadow: 0 12px 32px rgb(11 25 41 / 18%);
+}
+
+.app-shell.sidebar-light .stage-hint-head {
+  color: #071320;
+}
+
+.app-shell.sidebar-light .stage-hint kbd {
+  color: #0b1929;
+  border-color: #8fa6c0;
+  background: #e4edf7;
+}
+
+.app-shell.sidebar-light .routine-phase,
+.app-shell.sidebar-light .compile-overlay {
+  color: #0b1929;
+  border: 1px solid #8fa6c0;
+  background: rgb(248 250 253 / 92%);
+  box-shadow: 0 6px 20px rgb(11 25 41 / 14%);
+}
+
+.app-shell.sidebar-light .export-card,
+.app-shell.sidebar-light .rename-card {
+  color: #0b1929;
+  border-color: #8fa6c0;
+  background: #f8fafd;
+  box-shadow: 0 18px 48px rgb(11 25 41 / 24%);
+}
+
+.app-shell.sidebar-light .export-card h2,
+.app-shell.sidebar-light .rename-card h2 {
+  color: #071320;
+}
+
+.app-shell.sidebar-light .export-card p {
+  color: #364d65;
+}
+
+.app-shell.sidebar-light .export-progress {
+  background: rgb(11 25 41 / 12%);
+}
+
+.app-shell.sidebar-light .export-progress-fill {
+  background: #0b6bcb;
+}
+
+.app-shell.sidebar-light .rename-card input {
+  color: #0b1929;
+  border-color: #8fa6c0;
+  background: #ffffff;
+}
+
+/* The routine script in a window of its own: dragged by its title bar, resized by its corner. */
+.script-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.35rem; }
+.script-head button { padding: 0.2rem 0.6rem; font-size: 0.72rem; }
+
+.script-window {
+  position: fixed;
+  z-index: 110;
+  box-sizing: border-box;
+  width: min(36rem, 94vw);
+  height: min(34rem, 80vh);
+  min-width: min(18rem, 94vw);
+  min-height: 16rem;
+  max-width: 100vw;
+  max-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  resize: both;
+  border: 1px solid #3c658e;
+  border-radius: 12px;
+  color: #c6d7e8;
+  background: #0e1c2b;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
+}
+
+.script-window[hidden] { display: none; }
+
+.script-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.5rem 0.45rem 0.9rem;
+  color: #eaf2ff;
+  background: #16304a;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.script-window-head button {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.script-window-body { flex: 1; min-height: 0; padding: 0.8rem 0.9rem 0; }
+.script-window-foot { padding: 0.6rem 1.4rem 0.8rem 0.9rem; }
+.script-window-foot button { width: 100%; }
+.script-window #script-panel { display: flex; flex-direction: column; height: 100%; }
+.script-window .script-head { display: none; }
+.script-window .routine-script { flex: 1; min-height: 0; }
+.script-window #routine-editor,
+.script-window #routine-highlighter { font-size: 1rem !important; }
+.script-window #routine-editor { resize: none; overflow-y: auto; }
+
+.app-shell.sidebar-light .script-window { color: #12263a; border-color: #8fa6c0; background: #f8fafd; }
+.app-shell.sidebar-light .script-window-head { color: #071320; background: #dceafb; }
+.app-shell.sidebar-light .script-window .routine-script { background: #ffffff; }
+.app-shell.sidebar-light .script-window button:not(.primary) { color: #0b1929; }
