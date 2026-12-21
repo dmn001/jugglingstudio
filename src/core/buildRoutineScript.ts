@@ -89,6 +89,8 @@ type RoutineLine = {
   visible: number;
   /** Material throws the line contributes, including the ones a turn replaces. */
   throws: number;
+  /** Cascade throws laid after this line for the turns after it to replace: see assignThrows. */
+  turnCascade?: number;
   /** Bridging throws the builder inserted before this line to change state. */
   bridge: number;
   /** The location in force for this line; unset means the Location picker's. */
@@ -117,6 +119,10 @@ type RoutineTurn = {
   tempo: number;
   /** Material throws the turn's own set-up throws replace. */
   eaten: number;
+  /**
+   * The turn is thrown out of and back into a cascade of its own: see assignThrows.
+   */
+  inCascade?: true;
   /**
    * Set when the turn comes straight out of a two-throw shower line: the props held
    * through the spin (see showerTurnBridges). The turn is then thrown as the shower
@@ -820,10 +826,21 @@ function throwShowerTurn(
   return { move, stretchAt, delta };
 }
 
+/** Whether a pattern is the plain cascade (or fountain) of this many props. */
+function isCascade(pattern: ParsedSiteswap, ballCount: number): boolean {
+  return !pattern.synchronousPairs && pattern.values.every(value => value === ballCount);
+}
+
 /**
  * Give every line its own catches, plus the throws a following turn replaces.
  * A turn's set-up throws take the slots of the following line's first throws,
  * so that line needs that many extra throws to still show a full run of its own.
+ *
+ * A turn into anything but a cascade takes them from a cascade laid for it instead.
+ * Thrown from the next line's material, each prop had to stay up until that pattern
+ * threw it again: a 360 from five clubs into 97531 went 13 metres up. A turn out of a
+ * synchronous line is thrown from that line and only lands in a cascade; one out of a
+ * two-throw pattern keeps that pattern's own shape.
  */
 function assignThrows(segments: RoutineSegment[]): void {
   const lines = segments.filter((segment): segment is RoutineLine => segment.kind === "pattern");
@@ -831,11 +848,24 @@ function assignThrows(segments: RoutineSegment[]): void {
   const firstValidation = validateSiteswap(lines[0].pattern);
   const ballCount = firstValidation.valid ? firstValidation.ballCount : 0;
   let pending = 0;
-  for (const segment of segments) {
+  let previousLine: RoutineLine | undefined;
+  for (const [index, segment] of segments.entries()) {
     if (segment.kind === "turn") {
-      pending += segment.eaten;
+      const nextLine = segments.slice(index + 1).find((later): later is RoutineLine => later.kind === "pattern");
+      if (previousLine && nextLine && !isCascade(nextLine.pattern, ballCount) &&
+        !previousLine.pattern.synchronousPairs && previousLine.pattern.values.length !== 2) {
+        segment.inCascade = true;
+        previousLine.turnCascade = (previousLine.turnCascade ?? 0) + segment.eaten;
+      } else if (previousLine?.pattern.synchronousPairs && nextLine && !nextLine.pattern.synchronousPairs && !isCascade(nextLine.pattern, ballCount)) {
+        // The turn is thrown out of the synchronous line, and lands in a round of cascade.
+        previousLine.turnCascade = ballCount;
+        pending += segment.eaten;
+      } else {
+        pending += segment.eaten;
+      }
       continue;
     }
+    previousLine = segment;
     const cycles = Math.max(2, Math.floor((ballCount * 2) / segment.pattern.values.length));
     segment.visible = cycles * segment.pattern.values.length;
     segment.throws = segment.visible + wholeCycles(segment, pending);
@@ -1207,6 +1237,12 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
       startOnRight.push(undefined);
       showerTurns.push(undefined);
     }
+    if (segment.turnCascade !== undefined) {
+      buildPatterns.push(parseSiteswap(ballCount.toString(36)));
+      throwsPerPattern.push(segment.turnCascade);
+      startOnRight.push(undefined);
+      showerTurns.push(undefined);
+    }
   }
 
   const totalThrows = throwsPerPattern.reduce((sum, throws) => sum + throws, 0);
@@ -1281,6 +1317,8 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
         // This is the same instant as pressing Run Turn after the line's requested
         // cycles. The hidden continuation above supplies the button's bridge throws.
         launchBeat = lineStartBeat + previous.visible;
+      } else if (segment.inCascade) {
+        launchBeat = starts[previous.startIndex + 1];
       } else {
         const following = segments
           .slice(index + 1)
@@ -1307,7 +1345,7 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
     // A turn with no pattern line below it hands back into the synchronous pattern
     // itself, exactly as the Run Turn button does: there is no later line to return to.
     const returnAtBeat = afterSynchronousPattern && followingPattern !== undefined && segments[index + 1]?.kind !== "turn"
-      ? starts[followingPattern.startIndex]
+      ? starts[previousPattern.turnCascade === undefined ? followingPattern.startIndex : previousPattern.startIndex + 2]
       : undefined;
     const airborneWait = Math.max(0, ...schedule.events
       .filter((event) => Number.isFinite(event.catchBeat) && event.beat < launchBeat && event.catchBeat > launchBeat)
@@ -1320,7 +1358,7 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
       // Match the Run Turn button exactly: its generic splice chooses the lead, cut and
       // return slots from the still-running synchronous pattern.
       ? { settleBeats: 0, returnAtBeat }
-      : { settleBeats: 0, boundaryLead: airborneWait + 2, tallHand });
+      : { settleBeats: 0, boundaryLead: airborneWait + 2, tallHand, inCascade: segment.inCascade });
     const move = scheduledTurns(schedule).at(-1)!;
     turnBeats.push({
       launchBeat: move.launchStartBeat,

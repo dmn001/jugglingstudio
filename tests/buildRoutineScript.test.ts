@@ -99,6 +99,35 @@ describe("routine script", () => {
       Number.isFinite(event.catchBeat) && event.beat > move.resumeBeat && event.style === "standard")).toBe(true);
   });
 
+  it("throws a turn no higher for the pattern on the line after it", () => {
+    setPropType("club");
+    /** The longest flight of the turn's own throws, in seconds. */
+    const turnFlight = (from: string, turn: string, to: string) => {
+      const { schedule, regions } = buildRoutineScript(`club\n${from}\n${turn}\n${to}`);
+      return Math.max(...regionThrows(schedule, regions[1]).filter(event => !isHoldEvent(event))
+        .map(event => (throwContactBeat(event) - throwReleaseBeat(event)) * event.secondsPerBeat!));
+    };
+    for (const from of ["5", "744", "(6x,4)*"]) {
+      for (const turn of ["360", "3 up 360"]) {
+        const intoCascade = turnFlight(from, turn, "5");
+        for (const to of ["97531", "744", "8444", "91"]) {
+          expect(turnFlight(from, turn, to), `${from}, ${turn}, ${to}`).toBeLessThan(intoCascade * 1.05);
+        }
+      }
+    }
+  });
+
+  it("shows only its own throws on the lines around a turn", () => {
+    setPropType("club");
+    const { schedule, regions } = buildRoutineScript("club\n5\n360\n97531");
+    const values = (region: RoutineRegion) => throws(schedule)
+      .filter(event => event.value !== 2 && event.beat >= region.startBeat && event.beat < region.endBeat)
+      .map(event => event.value).join("");
+    expect(values(regions[0])).toBe("5555555555");
+    expect(values(regions[1])).toBe("77777");
+    expect(values(regions[2])).toBe("9753197531");
+  });
+
   it("reads a 180 line as a half turn at the full up count", () => {
     const { schedule } = buildRoutineScript("start\n5\n5 180\n5\nstop");
     const move = scheduledTurns(schedule).at(-1)!;

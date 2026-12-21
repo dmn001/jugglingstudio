@@ -83,6 +83,8 @@ type InternalGTAOPass = GTAOPass & {
  * Patches GTAOPass so meshes tagged `userData.skipAo = true` (such as alpha-tested foliage
  * cards and transparent ground-shadow decals) are hidden during its override normal/depth pass.
  * Without this, `scene.overrideMaterial` ignores alpha cutouts and paints rectangular AO boxes.
+ * Sprites (the throw labels) are hidden too: the override material draws them as squares that turn
+ * with their prop instead of facing the camera, which showed as black squares behind the numbers.
  */
 function skipAlphaCardsInAo(pass: GTAOPass): void {
   const internal = pass as InternalGTAOPass;
@@ -90,7 +92,7 @@ function skipAlphaCardsInAo(pass: GTAOPass): void {
   internal._overrideVisibility = () => {
     baseOverride();
     pass.scene.traverse(object => {
-      if (object.visible && object.userData?.skipAo === true) {
+      if (object.visible && (object instanceof THREE.Sprite || object.userData?.skipAo === true)) {
         object.visible = false;
         internal._visibilityCache.push(object);
       }

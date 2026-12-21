@@ -4,6 +4,7 @@ import { importedGroundLift, importedPropSettings, sampleImportedMotion, type Im
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { createNumberLabel, drawNumberLabel } from "./numberLabel";
 import { PATH_LINE_WIDTH_PIXELS } from "./renderSizing";
 
 /** Imported choreography uses the same human rig as the procedural simulator. */
@@ -201,7 +202,7 @@ export class ImportedPerformance {
         this.ballInstances!.setMatrixAt(slot, this.ballMatrix);
       }
       const label = this.labels[index];
-      if (label) label.position.copy(prop.position).y += importedPropSettings(this.clip.props[index], index).radius + 0.06;
+      if (label) label.position.copy(prop.position);
     });
     if (this.ballInstances) this.ballInstances.instanceMatrix.needsUpdate = true;
   }
@@ -212,12 +213,13 @@ export class ImportedPerformance {
     this.labels.forEach(p => { p.visible = visible; });
   }
   private createLabels(): void {
-    this.labels = this.props.map((_, index) => {
-      const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 64;
-      const context = canvas.getContext("2d")!; context.font = "bold 36px sans-serif"; context.textAlign = "center";
-      context.fillStyle = "#111"; context.fillText(String(index + 1), 32, 45);
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }));
-      label.scale.set(0.11, 0.11, 1); label.position.y = importedPropSettings(this.clip.props[index], index).radius + 0.06;
+    // Some patterns have a thousand props, so a crowd of labels gets smaller canvases.
+    const pixels = this.props.length > 100 ? 64 : 128;
+    this.labels = this.props.map((prop, index) => {
+      const { type } = this.clip.props[index];
+      const label = createNumberLabel(importedPropSettings(this.clip.props[index], index).radius, type === "ring" || type === "square", pixels);
+      drawNumberLabel(label, index + 1, "#ffffff", 0.16);
+      label.position.copy(prop.position);
       label.visible = false; this.group.add(label); return label;
     });
   }

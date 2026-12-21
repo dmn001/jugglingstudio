@@ -1,29 +1,19 @@
-/**
- * The label colours, in the order they are handed out: the primaries first, then colours as
- * far from them and from each other as can be, so neighbours in a pattern never look alike.
- * All bright enough to read on the labels' dark disc.
- */
-export const LABEL_COLOURS = [
-  "#ff4d4d", // red
-  "#4da6ff", // blue
-  "#ffe14d", // yellow
-  "#4cd964", // green
-  "#ff5ce1", // magenta
-  "#3fe0e0", // cyan
-  "#ff9f1a", // orange
-  "#ffffff", // white
-] as const;
+/** The hues of the label colours from the highest throw to the lowest: red, orange, yellow, green, blue. */
+const LABEL_HUES = [0, 33, 51, 130, 210];
 
 /**
- * A colour for each throw value, in the order the values come in `values`: the first red, the
- * next blue, then yellow and on through LABEL_COLOURS, starting again after the last. Given a
- * siteswap's values as written, 441 is 4 red and 1 blue.
+ * A colour for each throw value, by height: the highest red, the lowest blue, and any between
+ * spread evenly along LABEL_HUES, so 6, 4 and 5 are as far apart as 9, 1 and 5. The values are
+ * listed in the order they first come in `values`: 441 is 4 red, then 1 blue.
  */
 export function throwLabelColours(values: readonly number[]): { value: number; colour: string }[] {
-  const order: { value: number; colour: string }[] = [];
-  for (const value of values) {
-    if (order.some(entry => entry.value === value)) continue;
-    order.push({ value, colour: LABEL_COLOURS[order.length % LABEL_COLOURS.length] });
-  }
-  return order;
+  const listed = [...new Set(values)];
+  const highestFirst = [...listed].sort((a, b) => b - a);
+  return listed.map(value => {
+    const position = highestFirst.indexOf(value) / Math.max(highestFirst.length - 1, 1) * (LABEL_HUES.length - 1);
+    const from = Math.floor(position);
+    const to = Math.min(from + 1, LABEL_HUES.length - 1);
+    const hue = LABEL_HUES[from] + (LABEL_HUES[to] - LABEL_HUES[from]) * (position - from);
+    return { value, colour: `hsl(${Math.round(hue)}, 100%, 65%)` };
+  });
 }

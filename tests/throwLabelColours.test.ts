@@ -1,18 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { LABEL_COLOURS, throwLabelColours } from "../src/scene/throwLabelColours";
+import { throwLabelColours } from "../src/scene/throwLabelColours";
+
+const RED = "hsl(0, 100%, 65%)";
+const YELLOW = "hsl(51, 100%, 65%)";
+const BLUE = "hsl(210, 100%, 65%)";
 
 describe("throw label colours", () => {
-  it("colours each value in the order it comes, primaries first", () => {
-    expect(throwLabelColours([4, 4, 1])).toEqual([
-      { value: 4, colour: LABEL_COLOURS[0] },
-      { value: 1, colour: LABEL_COLOURS[1] },
+  it("runs from red for the highest throw to blue for the lowest, listed as written", () => {
+    expect(throwLabelColours([4, 4, 1])).toEqual([{ value: 4, colour: RED }, { value: 1, colour: BLUE }]);
+    expect(throwLabelColours([6, 4, 5])).toEqual([
+      { value: 6, colour: RED },
+      { value: 4, colour: BLUE },
+      { value: 5, colour: YELLOW },
     ]);
-    expect(throwLabelColours([6, 4, 5]).map(entry => entry.colour)).toEqual(LABEL_COLOURS.slice(0, 3));
+    expect(throwLabelColours([3])).toEqual([{ value: 3, colour: RED }]);
     expect(throwLabelColours([])).toEqual([]);
   });
 
-  it("starts the colours again after the last", () => {
-    const values = Array.from({ length: LABEL_COLOURS.length + 2 }, (_, index) => index + 1);
-    expect(throwLabelColours(values).map(entry => entry.colour)).toEqual([...LABEL_COLOURS, LABEL_COLOURS[0], LABEL_COLOURS[1]]);
+  it("gives every throw its own colour, however many there are", () => {
+    const values = Array.from({ length: 12 }, (_, index) => index + 1);
+    expect(new Set(throwLabelColours(values).map(entry => entry.colour)).size).toBe(12);
   });
 });

@@ -5,6 +5,7 @@ import {
   sampleClubFlightOrientation,
 } from "../simulation/clubSwing";
 import { ImportedPerformance } from "./ImportedPerformance";
+import { createNumberLabel, drawNumberLabel } from "./numberLabel";
 import { throwLabelColours } from "./throwLabelColours";
 import type { ImportedClip } from "../simulation/importedMotion";
 import type { ThrowStyle } from "../core/types";
@@ -245,7 +246,7 @@ export class JugglingRenderer {
   private labelsVisible = false;
   /** Each throw value's label colour (see throwLabelColours). */
   private labelColours = new Map<number, string>();
-  /** The throw values to colour first, in this order: the siteswap as written (see setLabelOrder). */
+  /** The throw values the legend lists first, in this order: the siteswap as written (see setLabelOrder). */
   private labelOrder: number[] = [];
   /** Told the throw values in label-colour order whenever a schedule is set or replaced. */
   public onLabelOrderChange?: (order: { value: number; colour: string }[]) => void;
@@ -1414,7 +1415,7 @@ export class JugglingRenderer {
   }
 
   /**
-   * The throw values to colour first, in order: the siteswap as written, since a schedule may
+   * The throw values to list first in the legend, in order: the siteswap as written, since a schedule may
    * start partway into it (441 starts on the 1). Takes effect with the next schedule.
    */
   setLabelOrder(values: readonly number[]): void {
@@ -1422,7 +1423,7 @@ export class JugglingRenderer {
     this.mirror?.setLabelOrder(values);
   }
 
-  /** Colours the throw values, the label order's first and then any others as thrown, and says so. */
+  /** Colours the throw values by height, and lists them: the label order's first, then any others as thrown. */
   private refreshLabelColours(schedule: Schedule): void {
     const values = schedule.events.filter(event => event.value > 0).sort((a, b) => a.beat - b.beat).map(event => event.value);
     const order = throwLabelColours([...this.labelOrder, ...values]);
@@ -1658,7 +1659,7 @@ export class JugglingRenderer {
         prop.castShadow = true;
       }
       prop.userData.massKilograms = this.propType === "club" ? 0.220 : BALL_MASS_KILOGRAMS;
-      const label = createPropNumberLabel();
+      const label = createPropNumberLabel(this.propType);
       label.visible = this.labelsVisible;
       prop.add(label);
       this.scene.add(prop);
@@ -4015,51 +4016,17 @@ export class JugglingRenderer {
   }
 }
 
-function createPropNumberLabel(): THREE.Sprite {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.SpriteMaterial({
-    map: texture,
-    transparent: true,
-    depthTest: false,
-    depthWrite: false,
-  });
-
-  const sprite = new THREE.Sprite(material);
+/** The label for one of the routine's props, sized to clear a ball, a club's body or a ring. */
+function createPropNumberLabel(propType: "ball" | "club" | "ring"): THREE.Sprite {
+  const sprite = createNumberLabel(propType === "ring" ? 0.16 : 0.04, propType === "ring");
   sprite.name = "prop-number";
-  sprite.userData.labelCanvas = canvas;
-  sprite.scale.set(0.105, 0.105, 1);
-  sprite.renderOrder = 20;
   updatePropNumberLabel(sprite, 0);
   return sprite;
 }
 
-/** Draws a throw's number on its label: ring and number in the value's colour, on a dark disc. */
+/** Shows a throw's number, larger for a higher throw, so a 9 stands out from a 1. */
 function updatePropNumberLabel(sprite: THREE.Sprite, throwValue: number, colour = "#ffffff"): void {
-  if (sprite.userData.throwValue === throwValue && sprite.userData.throwColour === colour) return;
-  const canvas = sprite.userData.labelCanvas as HTMLCanvasElement | undefined;
-  const texture = sprite.material.map;
-  const context = canvas?.getContext("2d");
-  if (!canvas || !texture || !context) return;
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = "rgba(5, 14, 23, 0.86)";
-  context.beginPath();
-  context.arc(64, 64, 42, 0, Math.PI * 2);
-  context.fill();
-  context.strokeStyle = colour;
-  context.lineWidth = 6;
-  context.stroke();
-  context.fillStyle = colour;
-  context.font = "700 58px system-ui, sans-serif";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillText(String(throwValue), 64, 67);
-  texture.needsUpdate = true;
-  sprite.userData.throwValue = throwValue;
-  sprite.userData.throwColour = colour;
+  drawNumberLabel(sprite, throwValue, colour, 0.15 + 0.0075 * (THREE.MathUtils.clamp(throwValue, 1, 13) - 1));
 }
 
 function writeTrajectorySegments(

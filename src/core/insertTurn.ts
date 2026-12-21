@@ -83,6 +83,8 @@ type TurnOptions = {
   settleBeats?: number;
   boundaryLead?: number;
   returnAtBeat?: number;
+  /** The caller has laid enough cascade after `now` for the whole turn, whatever comes later. */
+  inCascade?: boolean;
   /**
    * The hand that threw the tall throw of the (half) shower the turn comes out of.
    * The turn's ups keep that shape: that hand's ups are the taller ones.
@@ -139,7 +141,8 @@ function insertTurnUnstamped(
   // Holds are not a different pattern: a ball simply stays in the hand, which is
   // what a collect or a slow pattern looks like. Only a genuinely different
   // throw style needs the bridging splice below.
-  const isBaseline = turn.fiveUp360?.staged !== true && isCascadeStretch(current, effectiveNow);
+  const isBaseline = options.inCascade === true ||
+    turn.fiveUp360?.staged !== true && isCascadeStretch(current, effectiveNow);
   if (isBaseline) {
     return insertCascadeTurn(current, turn, effectiveNow, tempo, options, existingTurns.length > 0);
   }
