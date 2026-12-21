@@ -58,6 +58,36 @@ describe("routine compiler listener", () => {
   });
 });
 
+describe("routine compiler act settings", () => {
+  // An export builds every act before the first is drawn. The club act of a balls-then-clubs
+  // routine used to be built as balls, so it was filmed faster than it plays.
+  it("builds an act for its own prop while another is on the stage", async () => {
+    const saved = { prop: currentPropType, width: catchWidth, scale: patternScale };
+    const script = "club\n753 clubs";
+    const width = routineCatchWidthCm(script, "club")! / 100;
+    try {
+      setPropType("club");
+      setCatchWidth(width);
+      const live = await new RoutineCompiler().compile(script);
+      setPropType("ball");
+      setCatchWidth(0.42);
+      const compiler = new RoutineCompiler();
+      const ahead = await compiler.compile(script, { propType: "club", catchWidth: width });
+      expect(ahead).toEqual(live);
+      expect((await compiler.compile(script)).regions[0].tempo).not.toBe(live.regions[0].tempo);
+      expect([currentPropType, catchWidth]).toEqual(["ball", 0.42]);
+      setPropType("club");
+      setCatchWidth(width);
+      // The stage reaching that act finds the build ready.
+      expect(compiler.peek(script)).toBe(ahead);
+    } finally {
+      setPropType(saved.prop);
+      setCatchWidth(saved.width);
+      setPatternScale(saved.scale);
+    }
+  });
+});
+
 describe("routine compiler pattern width", () => {
   // Picking the Backcross throw style sets the live width to 115 %. A routine used to be built
   // at that and played at its own lines' widths, which put two clubs through each other.

@@ -16,7 +16,12 @@ import {
   outsideColumnWidth,
   patternScale,
   releaseWidth,
+  setCatchWidth,
+  setCrossingSpacing,
+  setDwellAdjustment,
   setPatternScale,
+  setPropType,
+  setReleaseWidth,
 } from "../simulation/trajectory";
 import { exportCustomTempos } from "../simulation/defaultTempo";
 
@@ -45,6 +50,12 @@ function compileSettings(): RoutineCompileSettings {
     customTempos: exportCustomTempos(),
   };
 }
+
+/** The settings an act of a routine brings with it, in place of the live ones. */
+export type RoutineActSettings = Partial<Pick<
+  RoutineCompileSettings,
+  "propType" | "catchWidth" | "releaseWidth" | "crossingSpacing" | "dwell"
+>>;
 
 /** A routine is only rebuilt when its script or one of those settings changes. */
 function compileKey(script: string, settings: RoutineCompileSettings): string {
@@ -75,9 +86,13 @@ export class RoutineCompiler {
     return this.cache.get(compileKey(script, compileSettings()));
   }
 
-  /** The compiled routine, built now because a play is waiting on it. */
-  compile(script: string): Promise<RoutineScriptResult> {
-    const settings = compileSettings();
+  /**
+   * The compiled routine, built now because a play is waiting on it. An act that is not on
+   * the stage yet names its own settings: a club act built while balls are still being
+   * juggled would otherwise get the balls' tempo and collision checks.
+   */
+  compile(script: string, actSettings: RoutineActSettings = {}): Promise<RoutineScriptResult> {
+    const settings = { ...compileSettings(), ...actSettings };
     const key = compileKey(script, settings);
     const cached = this.cache.get(key);
     if (cached !== undefined) return Promise.resolve(cached);
@@ -177,7 +192,7 @@ export class RoutineCompiler {
 
   private build(script: string, settings: RoutineCompileSettings): Promise<RoutineScriptResult> {
     const worker = this.connect();
-    if (worker === undefined) return this.buildHere(script);
+    if (worker === undefined) return this.buildHere(script, settings);
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       this.pending.set(id, { resolve, reject });
@@ -190,21 +205,29 @@ export class RoutineCompiler {
         this.pending.delete(id);
         this.workerUnavailable = true;
         this.worker = undefined;
-        this.buildHere(script).then(resolve, reject);
+        this.buildHere(script, settings).then(resolve, reject);
       }
     });
   }
 
   /** The build on this thread, which is only reached when no worker is available. */
-  private buildHere(script: string): Promise<RoutineScriptResult> {
-    const liveScale = patternScale;
-    setPatternScale(BUILD_PATTERN_SCALE);
+  private buildHere(script: string, settings: RoutineCompileSettings): Promise<RoutineScriptResult> {
+    const live = { ...compileSettings(), patternScale };
+    const apply = (values: RoutineCompileSettings) => {
+      setPropType(values.propType);
+      setCatchWidth(values.catchWidth);
+      setReleaseWidth(values.releaseWidth);
+      setCrossingSpacing(values.crossingSpacing);
+      setDwellAdjustment(values.dwell);
+      setPatternScale(values.patternScale);
+    };
+    apply(settings);
     try {
       return Promise.resolve(buildRoutineScript(script));
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error("Unable to build this routine."));
     } finally {
-      setPatternScale(liveScale);
+      apply(live);
     }
   }
 

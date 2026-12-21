@@ -73,7 +73,7 @@ and it's juggled for you.
 - **Venues:** gym, squash court, conference ballroom with live stage screens, beach, rooftop, lawn and studio.
 - **Cameras:** front, side, orbit, POV, drone, scripted cuts or automatic camera editing.
 - **Sound:** spatial throw and catch audio, venue ambience, and optional music synced to the routine.
-- **MP4 export:** up to 4K at 60 fps, landscape or vertical, with optional split-screen and burned-in trick lists.
+- **MP4 export:** up to 4K at 60 fps, landscape or vertical, with optional split-screen, trick lists, throw labels and flight paths.
 - **Offline Android app:** can also be built as an APK (Android 10+), though a PC is recommended.
 
 ---

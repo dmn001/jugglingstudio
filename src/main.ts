@@ -32,7 +32,7 @@ import {
 } from "./core/routineFile";
 import shippedRoutinesText from "./routines.json?raw";
 import { buildTransitionRoutine } from "./core/buildTransitionRoutine";
-import { RoutineCompiler } from "./core/routineCompiler";
+import { RoutineCompiler, type RoutineActSettings } from "./core/routineCompiler";
 import { buildCopyableAiPrompt } from "./core/routinePrompt";
 import { splitRoutineActs, type RoutineActSpec } from "./core/splitRoutineActs";
 import { parseSiteswap } from "./core/parseSiteswap";
@@ -349,6 +349,14 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <label for="burn-in-tricks" class="check-row" title="Draw the trick list and the catch count into the exported file, sized for the frame's own shape. The stage's own overlay is not affected.">
             <input type="checkbox" id="burn-in-tricks" checked />
             <span>Draw trick list in the video (slower)</span>
+          </label>
+          <label for="export-labels" class="check-row" title="Show each throw's siteswap number beside its prop in the exported file, whether or not the stage's Labels button is on.">
+            <input type="checkbox" id="export-labels" />
+            <span>Show throw labels in the video</span>
+          </label>
+          <label for="export-paths" class="check-row" title="Show the props' flight paths in the exported file, whether or not the stage's Paths button is on. With the stage's Paths on Remaining, the file also shows only the part still to fly.">
+            <input type="checkbox" id="export-paths" />
+            <span>Show flight paths in the video</span>
           </label>
           <button type="button" id="export-video" class="wide" title="Render the routine script to an H.264 MP4 at 60 fps">Export routine video</button>
         </div>
@@ -3564,6 +3572,10 @@ exportCamera.addEventListener("change", () => {
   useScriptCamerasToggle.checked = false;
 });
 rememberCheckbox(burnInToggle, "juggling.burnInTricks");
+const exportLabelsToggle = document.querySelector<HTMLInputElement>("#export-labels")!;
+rememberCheckbox(exportLabelsToggle, "juggling.exportLabels");
+const exportPathsToggle = document.querySelector<HTMLInputElement>("#export-paths")!;
+rememberCheckbox(exportPathsToggle, "juggling.exportPaths");
 // The place the routine is filmed in, remembered like the other display choices. The
 // renderer is given it before the first frame, so a reload starts in the same location.
 const locationSelect = document.querySelector<HTMLSelectElement>("#location")!;
@@ -5302,15 +5314,27 @@ function hideCompileOverlay(token: number): void {
  */
 async function playRoutine(script: string, play = true): Promise<void> {
   if (!script.trim()) return;
-  const acts = splitRoutineActs(script, currentProp());
+  // The same routine again keeps the props it was split with: its last act has moved the prop
+  // picker on, and an opening line that names no prop would take that one instead.
+  const acts = activeRoutineActs?.fullScript === script
+    ? activeRoutineActs.acts
+    : splitRoutineActs(script, currentProp());
   activeRoutineActs = acts.length > 1 ? { acts, index: 0, fullScript: script } : undefined;
   await playRoutineAct(acts[0], play, script);
   // Pre-compile any following acts in the background so switching between acts has zero pause.
   if (acts.length > 1) {
     for (let i = 1; i < acts.length; i++) {
-      void routineCompiler.compile(acts[i].script).catch(() => undefined);
+      void routineCompiler.compile(acts[i].script, actSettings(acts[i])).catch(() => undefined);
     }
   }
+}
+
+/** The settings playRoutineAct puts on the stage for an act, for building it before then. */
+function actSettings(act: RoutineActSpec): RoutineActSettings {
+  const width = routineCatchWidthCm(act.script, act.prop);
+  return width === undefined
+    ? { propType: act.prop }
+    : { propType: act.prop, catchWidth: width / 100, releaseWidth: 0.22, crossingSpacing: 0.01, dwell: 0 };
 }
 
 async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act.script): Promise<void> {
@@ -5695,7 +5719,8 @@ async function prepareRoutineForExport(): Promise<boolean> {
     message.className = "message error";
     return false;
   }
-  if (activeRoutineLines && activeRoutineScript === script) return true;
+  // A routine that has played on to a later act is not at its start: the stage holds that act.
+  if (activeRoutineLines && activeRoutineScript === script && !activeRoutineActs?.index) return true;
   setExportProgress(0, "Compiling routine...");
   await playRoutine(script);
   // playRoutine reports its own reason on the message line when it cannot build.
@@ -5772,6 +5797,8 @@ async function exportRoutineVideo(): Promise<void> {
   const previousPatternScale = patternScaleSlider.value;
   /** Whether a camera line in the script cut the pass to a camera of its own. */
   let scriptCamerasUsed = false;
+  /** Whether the pass moved the stage on from the routine's first act. */
+  let leftFirstAct = false;
   // The line the routine restarts on, kept for the camera to settle on afterwards.
   let openingFraming: { start: number; end: number; secondsPerBeat: number } | undefined;
   showExportOverlay(`Preparing ${width}x${height}...`);
@@ -5786,11 +5813,13 @@ async function exportRoutineVideo(): Promise<void> {
       message.className = "message";
       return;
     }
-    const actSpecs = splitRoutineActs(routineEditor.value, currentProp());
+    const actSpecs = activeRoutineActs?.acts ?? splitRoutineActs(routineEditor.value, currentProp());
     // Compile all acts upfront (act 0 is already compiled by prepareRoutineForExport).
     interface ExportAct {
       spec: RoutineActSpec;
       schedule: Schedule;
+      /** The act's pattern, which orders its label colours. */
+      pattern: ParsedSiteswap;
       lines: NonNullable<typeof activeRoutineLines>;
       endBeat: number;
       regions: FrameRegion[];
@@ -5809,20 +5838,23 @@ async function exportRoutineVideo(): Promise<void> {
     for (let actIdx = 0; actIdx < actSpecs.length; actIdx++) {
       const spec = actSpecs[actIdx];
       let actSchedule: Schedule;
+      let actPattern: ParsedSiteswap;
       let actLines: NonNullable<typeof activeRoutineLines>;
       let actEndBeat: number;
-      if (actIdx === 0 && schedule && activeRoutineLines && activeRoutineEndBeat !== undefined) {
+      if (actIdx === 0 && schedule && currentPattern && activeRoutineLines && activeRoutineEndBeat !== undefined) {
         actSchedule = schedule;
+        actPattern = currentPattern;
         actLines = activeRoutineLines;
         actEndBeat = activeRoutineEndBeat;
       } else {
-        const compiled = await routineCompiler.compile(spec.script);
+        const compiled = await routineCompiler.compile(spec.script, actSettings(spec));
         if (exportCancelled) {
           message.textContent = "Export cancelled.";
           message.className = "message";
           return;
         }
         actSchedule = compiled.schedule;
+        actPattern = compiled.pattern;
         actEndBeat = compiled.totalBeats;
         actLines = compiled.regions.map(region => ({
           lineIndex: spec.lineMap[region.lineIndex] ?? region.lineIndex,
@@ -5853,6 +5885,7 @@ async function exportRoutineVideo(): Promise<void> {
       exportActs.push({
         spec,
         schedule: actSchedule,
+        pattern: actPattern,
         lines: actLines,
         endBeat: actEndBeat,
         regions: actRegions,
@@ -5923,6 +5956,9 @@ async function exportRoutineVideo(): Promise<void> {
     if (exportView === "first-person" && cameraChoice === "current") renderer.setPovFov(previousPovFov);
     clock.reset();
     renderer.beginExport(halfWidth, halfHeight);
+    // The file's labels and paths are its own choice, not the stage's; both go back at the end.
+    renderer.setLabelsVisible(exportLabelsToggle.checked);
+    renderer.setPathsVisible(exportPathsToggle.checked, PATH_MODES[pathMode] === "Remaining");
     showExportFrameShape();
 
     const soundWanted = jugglingAudio.enabled || jugglingMusic.enabled || ambience.volume > 0;
@@ -6022,6 +6058,7 @@ async function exportRoutineVideo(): Promise<void> {
       const act = exportActs[actIdx];
       const isLastAct = actIdx === exportActs.length - 1;
       // Configure renderer for this act's prop, width, competence, and schedule.
+      if (actIdx > 0) leftFirstAct = true;
       if (actIdx > 0 || propSelect.value !== act.spec.prop) {
         propSelect.value = act.spec.prop;
         renderer.setPropType(act.spec.prop);
@@ -6032,6 +6069,7 @@ async function exportRoutineVideo(): Promise<void> {
       activeRoutineLines = act.lines;
       activeRoutineEndBeat = act.endBeat;
       schedule = act.schedule;
+      renderer.setLabelOrder(siteswapLabelOrder([act.pattern]));
       renderer.setSchedule(act.schedule);
       // setSchedule clears the routine-wide fit; without it every line re-fits and the camera
       // zooms in and out at each line change, as live playback does not.
@@ -6282,6 +6320,8 @@ async function exportRoutineVideo(): Promise<void> {
     hideExportOverlay();
     hideExportFrameShape();
     renderer.endExport();
+    renderer.setLabelsVisible(labelsVisible);
+    renderer.setPathsVisible(pathMode !== 0, PATH_MODES[pathMode] === "Remaining");
     // An Auto shot edit leaves its last angle laid over the view; the stage goes back to the plain view.
     if (requested === "auto") renderer.setViewAdjustment(undefined);
     // So does a camera line's angle; a "current view" pass goes back to the stage's own.
@@ -6316,6 +6356,14 @@ async function exportRoutineVideo(): Promise<void> {
     // viewer had aimed is marked as theirs again, so the next line does not re-frame it away.
     if (stageAdjustment && stageWasAimed) renderer.applyViewFrame(renderer.captureViewFrame(), true);
     renderer.setViewAdjustment(undefined);
+    if (leftFirstAct) {
+      // The stage is on the routine's last act. Park it back on the first, which is where Play
+      // and the next export start from, and leave the export's own message up.
+      const { textContent, className } = message;
+      await playRoutine(routineEditor.value, false);
+      message.textContent = textContent;
+      message.className = className;
+    }
     requestAnimationFrame(animate);
   }
 }
