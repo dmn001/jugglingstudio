@@ -62,6 +62,7 @@ function walkPass(script: string) {
       terms: entries.map(entry => ({
         text: entry.repeats ? `${entry.name} x${entry.played}` : entry.name,
         done: entry.done,
+        landsAt: entry.landsAt,
       })),
       green: entries.length > 0 && entries.every(entry => entry.done),
     });

@@ -9,16 +9,40 @@ export type TrickEntry = {
   name: string;
   repeats: boolean;
   played: number;
+  /** The beat the line's last repeat lands on. */
+  landsAt: number;
   done: boolean;
 };
+
+/**
+ * How each trick on show is drawn, from the latest back: its size, as a share of the list's own
+ * text, and its opacity. The list is as long as this, so older tricks shrink, fade and then leave.
+ */
+export const TRICK_LIST_STEPS: readonly { size: number; opacity: number }[] = [
+  { size: 1.25, opacity: 1 },
+  { size: 1, opacity: 1 },
+  { size: 0.92, opacity: 0.9 },
+  { size: 0.88, opacity: 0.78 },
+  { size: 0.84, opacity: 0.64 },
+  { size: 0.8, opacity: 0.5 },
+];
+
+/** How long the little jump a trick makes as it lands lasts, and how far it grows. */
+export const LANDED_POP_SECONDS = 0.35;
+const LANDED_POP_GROWTH = 0.3;
+
+/** A trick's size `seconds` after it landed, as a share of its usual one. The stage's CSS matches it. */
+export function landedPopScale(seconds: number): number {
+  if (seconds <= 0 || seconds >= LANDED_POP_SECONDS) return 1;
+  return 1 + LANDED_POP_GROWTH * Math.sin(Math.PI * seconds / LANDED_POP_SECONDS);
+}
 
 /** The beat spans a line's name is read against: a compiled region, or the stage's own lines. */
 export type TrickRegion = { lineIndex: number; startBeat: number; endBeat: number };
 
 /**
- * The routine as a trick string at a beat, the way a skate game strings its tricks together: a
- * line's name appears once that line starts, joined to the ones before it with " + " in the order
- * they were juggled. The consecutive regions of one script line are its repeats, so they read as
+ * The routine's tricks so far at a beat, in the order they were juggled: a line's name appears
+ * once that line starts. The consecutive regions of one script line are its repeats, so they read as
  * a single trick whose count climbs as each repeat starts - a `360 x10` line reads 360 x1,
  * 360 x2, and so on. A line is done once its last repeat has landed, which is when the list turns
  * it green.
@@ -61,12 +85,14 @@ export function trickEntriesAt(
     // `start` and `stop` are commands, not tricks: a written stop runs to the end of the
     // timeline, so listing it would keep the list from ever turning green.
     if (name.length > 0 && !/^(start|stop)$/i.test(name)) {
+      const landsAt = resume === undefined ? last.endBeat : Math.min(resume, last.endBeat);
       entries.push({
         lineIndex,
         name,
         repeats: REPEAT_PATTERN.test(text),
         played: started,
-        done: beat >= (resume === undefined ? last.endBeat : Math.min(resume, last.endBeat)),
+        landsAt,
+        done: beat >= landsAt,
       });
     }
     index = end;

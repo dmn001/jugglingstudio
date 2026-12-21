@@ -22,7 +22,7 @@ import { readSharedRoutine, sharedRoutineHash, type SharedRoutine } from "./core
 import { isRoutineLineWrong, propCountAbove, routineWords } from "./core/routineWords";
 import { patternCatchWidthCm, routineCatchWidthCm } from "./core/patternCatchWidth";
 import { CHECKED_COMPETENCES, patternFit } from "./core/patternFit";
-import { trickEntriesAt, type TrickEntry } from "./core/routineTrickList";
+import { TRICK_LIST_STEPS, trickEntriesAt, type TrickEntry } from "./core/routineTrickList";
 import {
   copyNameFor,
   mergeRoutines,
@@ -1233,7 +1233,7 @@ renderer.onCollision = () => {
   message.className = "message error";
   activeRoutine = undefined;
   routinePhase.hidden = true;
-  // A collision drops a prop, which ends the run: the trick string goes red.
+  // A collision drops a prop, which ends the run: the trick list goes red.
   failTrickOverlay();
 };
 
@@ -4453,29 +4453,39 @@ function trickLabel(entry: TrickEntry): string {
 }
 
 /**
- * Draws the list. One element per trick, so a name is never split across two lines; the
- * list wraps between them and the " + " leads the trick it introduces. A trick is white
- * while it runs and green once it has landed, and the string is sticky: it stays up at
- * the end of the routine instead of fading the way a skate game's would.
+ * Draws the list: the last few tricks down the left side, the latest at the bottom, each older one
+ * smaller and fainter. A trick is white while it runs and green once it has landed. Tricks still on
+ * the list keep their elements, so only one that lands as it is watched makes its little jump.
  */
 function renderTrickOverlay(entries: TrickEntry[]): void {
-  trickOverlay.replaceChildren(...entries.map((entry, index) => {
-    const label = trickLabel(entry);
-    const trick = document.createElement("span");
-    trick.textContent = index === 0 ? label : `+ ${label}`;
+  const shown = entries.slice(-TRICK_LIST_STEPS.length);
+  const existing = new Map([...trickOverlay.children].map(child => [(child as HTMLElement).dataset.line, child as HTMLElement]));
+  const tricks = shown.map((entry, index) => {
+    const trick = existing.get(String(entry.lineIndex)) ?? document.createElement("span");
+    existing.delete(String(entry.lineIndex));
+    const landing = trick.dataset.line !== undefined && entry.done && !trick.classList.contains("is-done");
+    if (landing) trick.classList.add("just-landed");
+    else if (!entry.done) trick.classList.remove("just-landed");
+    trick.dataset.line = String(entry.lineIndex);
+    trick.textContent = trickLabel(entry);
     trick.classList.toggle("is-done", entry.done);
+    const { size, opacity } = TRICK_LIST_STEPS[shown.length - 1 - index];
+    trick.style.fontSize = `${size}em`;
+    trick.style.opacity = String(opacity);
     return trick;
-  }));
+  });
+  // Moving an element would restart its jump, so only those out of place are.
+  for (const gone of existing.values()) gone.remove();
+  tricks.forEach((trick, index) => {
+    const there = trickOverlay.children[index];
+    if (there !== trick) trickOverlay.insertBefore(trick, there ?? null);
+  });
   trickOverlay.hidden = entries.length === 0 || !showTrickList;
 }
 
-/**
- * The list as a burn-in draws it: the stage's names, uppercased the way the stylesheet shows them.
- * No `+ ` lead here, unlike the stage's own string: the column puts one trick to a line, where a
- * separator would read as the start of the next name rather than as a join.
- */
+/** The list as a burn-in draws it: the stage's names, uppercased the way the stylesheet shows them. */
 function burnInTerms(entries: TrickEntry[]): OverlayTerm[] {
-  return entries.map(entry => ({ text: trickLabel(entry).toUpperCase(), done: entry.done }));
+  return entries.map(entry => ({ text: trickLabel(entry).toUpperCase(), done: entry.done, landsAt: entry.landsAt }));
 }
 
 /** Wall-clock time (ms) when the current routine reached its final beat, for fading the list out. */
@@ -4515,7 +4525,7 @@ function clearTrickOverlay(): void {
   trickOverlay.hidden = true;
 }
 
-/** Ends the trick string in red, after a collision has dropped a prop. */
+/** Turns the trick list red, after a collision has dropped a prop. */
 function failTrickOverlay(): void {
   if (trickOverlay.hidden) return;
   trickOverlay.classList.add("is-dropped");
@@ -6031,7 +6041,7 @@ async function exportRoutineVideo(): Promise<void> {
       : [];
     let overlayKey: string | undefined;
     let overlayLayouts: OverlayLayout[] = [];
-    const drawOverlay = (context: CanvasRenderingContext2D, currentBeat: number, opacity: number): void => {
+    const drawOverlay = (context: CanvasRenderingContext2D, currentBeat: number, opacity: number, secondsSince: (beat: number) => number): void => {
       if (overlayMeasure === undefined) return;
       const entries = routineTrickEntries(currentBeat);
       const signature = entries.map(entry => `${entry.lineIndex}:${entry.played}:${entry.done}`).join("|");
@@ -6045,7 +6055,7 @@ async function exportRoutineVideo(): Promise<void> {
       overlayTargets.forEach((target, index) => {
         context.save();
         context.translate(target.offsetX, 0);
-        drawTrickList(context, overlayLayouts[index], dropped, opacity);
+        drawTrickList(context, overlayLayouts[index], dropped, opacity, secondsSince);
         drawCatchCount(context, liveCatchCount, target.geometry);
         context.restore();
       });
@@ -6193,7 +6203,9 @@ async function exportRoutineVideo(): Promise<void> {
           }
           if (burnIn) {
             const elapsedInTail = isLastAct ? Math.max(0, secondsAtBeat(beat, act.walkRegions) - act.totalSeconds) : 0;
-            drawOverlay(compositeContext, beat, signOffOpacity(elapsedInTail));
+            const frameSeconds = secondsAtBeat(beat, act.walkRegions);
+            drawOverlay(compositeContext, beat, signOffOpacity(elapsedInTail),
+              landedBeat => frameSeconds - secondsAtBeat(landedBeat, act.walkRegions));
           }
         }
         const drawnAt = performance.now();

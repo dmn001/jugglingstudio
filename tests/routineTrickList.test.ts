@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildRoutineScript } from "../src/core/buildRoutineScript";
 import { scheduledTurns } from "../src/core/buildFiveUp360";
-import { trickEntriesAt, type TrickRegion } from "../src/core/routineTrickList";
+import { landedPopScale, LANDED_POP_SECONDS, trickEntriesAt, type TrickRegion } from "../src/core/routineTrickList";
 
 /** A routine read the way the stage reads it: its script lines, regions and turn resumes. */
 function routineOf(script: string) {
@@ -28,6 +28,15 @@ const state = (beat: number, script: string) =>
   routineOf(script).at(beat).map(entry => `${entry.name}${entry.done ? " green" : ""}`);
 
 describe("the routine's trick list", () => {
+  it("makes a trick jump as it lands, and only then", () => {
+    expect([-1, 0, LANDED_POP_SECONDS, 5].map(landedPopScale)).toEqual([1, 1, 1, 1]);
+    expect(landedPopScale(LANDED_POP_SECONDS / 2)).toBeCloseTo(1.3, 9);
+    const { at, routine } = routineOf("3 ball\n423");
+    const [first] = at(routine.totalBeats);
+    expect(at(first.landsAt - 0.01)[0].done).toBe(false);
+    expect(at(first.landsAt)[0].done).toBe(true);
+  });
+
   it("shows nothing before the first line has started", () => {
     // A routine parked at its own start is paused on beat zero: nothing has been juggled yet.
     expect(state(0, "3 ball\n423")).toEqual([]);

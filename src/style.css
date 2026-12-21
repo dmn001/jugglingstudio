@@ -1126,26 +1126,23 @@ summary {
    jitter, and no wrapping so a long routine cannot push the track around. */
 .routine-length { color: #aebed0; font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* The routine so far, listed like a skate game's trick string: names appended as
-   each line starts, centred near the bottom of the video, over the scene. */
+/* The routine's last few tricks, one to a line down the left side, under the catch count and the
+   line the location toast uses. Sizes and fading by age are set in main.ts (TRICK_LIST_STEPS),
+   and match the list drawn into an exported video. */
 .trick-overlay {
   position: absolute;
-  bottom: 7%;
-  left: 50%;
+  top: 11.8rem;
+  left: 1rem;
   z-index: 3;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.1em 0.15em;
-  width: min(96%, 68rem);
-  transform: translateX(-50%);
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: calc(100% - 2rem);
   color: #fff;
   font-size: clamp(1rem, 2.1vw, 1.7rem);
   font-weight: 900;
   letter-spacing: 0.03em;
   line-height: 1.15;
-  text-align: center;
   text-transform: uppercase;
   text-shadow:
     0 0 2px #000,
@@ -1157,16 +1154,28 @@ summary {
   pointer-events: none;
 }
 
-/* A trick name is one unit: it never breaks across lines. The list wraps only
-   between names, so a line always ends on a whole trick. */
-.trick-overlay span { white-space: nowrap; }
+.app-shell.menu-closed .trick-overlay {
+  top: 14.9rem;
+}
 
-/* A trick goes up white as its line starts and turns green as it lands, so the string
-   reads as the run it has been so far. Every trick that has landed stays green and the
-   string stays up when the routine ends: the list is sticky rather than a sign-off. */
+/* A trick goes up white as its line starts, and turns green with a little jump as it lands. */
+.trick-overlay span { transform-origin: left center; }
 .trick-overlay span.is-done { color: #3ee06a; }
+.trick-overlay span.just-landed { animation: trick-landed 0.35s ease-in-out; }
+@keyframes trick-landed {
+  50% { transform: scale(1.3); }
+}
 
-/* A collision that drops a prop ends the run, so the whole string goes red - the
+@media (max-width: 760px) {
+  .trick-overlay { top: 14.9rem; }
+}
+
+/* A phone on its side has room for fewer. */
+@media (max-height: 500px) {
+  .trick-overlay span:nth-last-child(n + 5) { display: none; }
+}
+
+/* A collision that drops a prop ends the run, so the whole list goes red - the
    landed tricks included - and stays that way until the routine starts again. */
 .trick-overlay.is-dropped { color: #ff5964; }
 

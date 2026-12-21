@@ -1,3 +1,5 @@
+import { landedPopScale, TRICK_LIST_STEPS } from "../core/routineTrickList";
+
 /**
  * The routine's stage overlay, burned into the exported frame.
  *
@@ -5,24 +7,21 @@
  * frame - which is the canvas alone - has never carried them. This module lays the same two
  * things out in frame pixels so an export can draw them onto the canvas the writer reads.
  *
- * The list is a **column down the left edge, under the catch count, one trick to a line**. The
- * stage can afford a run of names strung along the bottom of the frame because the eye is on the
- * juggler and the run is over a strip of floor; a burned-in list has to sit somewhere that does
- * not cover the performer, and the left edge is the one part of the frame a centred juggler never
- * uses - a column there grows into the only space that is reliably empty, and a line per trick
- * means a name is never measured against the frame's width to decide where it goes.
+ * The list is a **column down the left edge, under the catch count, one trick to a line**, as it is
+ * on the stage: the left edge is the one part of the frame a centred juggler never uses. It holds
+ * the last few tricks, each older one smaller and fainter (TRICK_LIST_STEPS).
  *
  * The text is sized from the frame's **width**, never its height: that keeps a 1080p file and a
  * 4K one identical in proportion, and a 9:16 frame's extra height becomes more room for lines
  * rather than bigger text - which is what a vertical video wants, since its lines are the shortest
  * of any shape.
  *
- * The layout is pure - it measures through the callback it is given - so the shrink and drop rules
+ * The layout is pure - it measures through the callback it is given - so its rules
  * can be tested without a canvas. Only `draw*` and `contextMeasure` need one.
  */
 
-/** One trick as the overlay writes it: the label the list shows, and whether it has landed. */
-export type OverlayTerm = { text: string; done: boolean; ellipsis?: boolean };
+/** One trick as the overlay writes it: the label the list shows, whether it has landed, and on what beat. */
+export type OverlayTerm = { text: string; done: boolean; landsAt: number };
 
 /**
  * The frame the overlay is drawn into, and whether it is watched as a Short. The flag is the
@@ -35,23 +34,21 @@ export type OverlayGeometry = { width: number; height: number; portrait: boolean
 export type OverlayMeasure = (text: string, fontSize: number) => number;
 
 /** One line of the column where it goes in the frame, so a caller only has to fill text. */
-export type OverlayTermBox = {
-  text: string;
-  done: boolean;
-  ellipsis: boolean;
+export type OverlayTermBox = OverlayTerm & {
+  fontSize: number;
+  opacity: number;
   /** Left edge of the line, in frame pixels. Every line shares the column's own left edge. */
   x: number;
   /** Baseline of the line, in frame pixels. */
   y: number;
 };
 
-/** The column as it stands in one frame: its lines, and how much of the list is missing. */
+/** The column as it stands in one frame. */
 export type OverlayLayout = {
+  /** The list's own text size, which each line's is a share of. */
   fontSize: number;
   /** One trick to a line, top to bottom, in the order they were juggled. */
   lines: OverlayTermBox[];
-  /** Terms left out of the front of the list, stood in for by a leading ellipsis. */
-  hidden: number;
   /** Top of the column's first line box, for a caller that wants to check it clears something. */
   top: number;
 };
@@ -65,12 +62,14 @@ export type CatchCountBox = {
   bottom: number;
 };
 
-/** Before the front of the list is dropped, the text shrinks to this much of its size. */
+/** The least a list with a name too wide for the frame is shrunk to, as a share of its size. */
 const FONT_FLOOR_RATIO = 0.72;
 /** Trick text as a share of the frame's width. The stage's own `clamp(1rem, 2.1vw, 1.7rem)`
  *  lands between 2.1 and 2.5 per cent of a 1080-wide stage; this sits a little above it, so a
  *  burned-in line reads at a glance on a phone as well as on a desktop. */
 const TRICK_FONT_RATIO = 0.026;
+/** Larger in a vertical frame, which is narrow and watched on a phone. */
+const PORTRAIT_TRICK_FONT_RATIO = 0.035;
 /** The column's own right inset. A Short's column of controls takes the right edge of the frame,
  *  so a vertical list keeps well clear of it; a landscape one only keeps clear of the edge. */
 const LIST_RIGHT_INSET_RATIO = 0.06;
@@ -165,10 +164,10 @@ export function contextMeasure(context: CanvasRenderingContext2D): OverlayMeasur
 
 /** The list's font at a share of the frame's width, which is what a line's width is measured in. */
 function baseFontSize(geometry: OverlayGeometry): number {
-  return Math.max(1, Math.round(geometry.width * TRICK_FONT_RATIO));
+  return Math.max(1, Math.round(geometry.width * (geometry.portrait ? PORTRAIT_TRICK_FONT_RATIO : TRICK_FONT_RATIO)));
 }
 
-/** The smallest the list's font may shrink to before the front of it is dropped. */
+/** The smallest the list's font may shrink to. */
 function fontSizeFloor(geometry: OverlayGeometry): number {
   return Math.max(1, Math.round(baseFontSize(geometry) * FONT_FLOOR_RATIO));
 }
@@ -212,35 +211,10 @@ export function trickListBox(geometry: OverlayGeometry): {
   };
 }
 
-/** Stands in for the tricks the list had no room for. */
-const ELLIPSIS_TERM: OverlayTerm = { text: "…", done: false, ellipsis: true };
-
-/** Where each line of the column sits: one left edge, one baseline per line box. */
-function placeLines(
-  terms: readonly OverlayTerm[],
-  geometry: OverlayGeometry,
-  fontSize: number,
-): OverlayTermBox[] {
-  const lineHeight = lineHeightFor(fontSize);
-  const box = trickListBox(geometry);
-  return terms.map((term, index) => ({
-    text: term.text,
-    done: term.done,
-    ellipsis: term.ellipsis === true,
-    x: box.x,
-    y: box.top + lineHeight * (index + BASELINE_IN_LINE),
-  }));
-}
-
 /**
- * The list at a beat, laid out for one frame as a column.
- *
- * A list that does not fit - too many lines for the space under the count, or a single name too
- * wide for the frame - is first made to fit by shrinking the text towards its floor, and only then
- * by dropping terms off the front: the latest tricks are what the run is about, and in a column
- * they are the ones at the bottom, so what is shown always reads up to the last trick that landed.
- * What was dropped is reported as `hidden`, and the ellipsis that stands in for it is the column's
- * first line rather than something painted into the margin.
+ * The list at a beat, laid out for one frame as a column: the last few tricks, the latest at the
+ * bottom. A name too wide for the frame shrinks the whole list towards its floor, since a name is
+ * one unit and is never wrapped.
  */
 export function layoutTrickList(
   terms: readonly OverlayTerm[],
@@ -249,58 +223,46 @@ export function layoutTrickList(
 ): OverlayLayout {
   const box = trickListBox(geometry);
   const floorFont = fontSizeFloor(geometry);
+  const shown = terms.slice(-TRICK_LIST_STEPS.length);
+  const steps = shown.map((_, index) => TRICK_LIST_STEPS[shown.length - 1 - index]);
   let fontSize = baseFontSize(geometry);
-  let hidden = 0;
-  let visible: readonly OverlayTerm[] = terms;
-  for (;;) {
-    visible = hidden === 0 ? terms : [ELLIPSIS_TERM, ...terms.slice(hidden)];
-    // One trick to a line, so the lines that fit are what the room under the count allows, and a
-    // name too wide for the frame has to be shrunk rather than wrapped: a name is one unit.
-    const room = Math.max(1, Math.floor((box.limit - box.top) / lineHeightFor(fontSize)));
-    const tooWide = visible.some(term => measure(term.text, fontSize) > box.contentWidth);
-    if (visible.length <= room && !tooWide) break;
-    if (fontSize > floorFont) {
-      fontSize = Math.max(floorFont, Math.round(fontSize * 0.9));
-      continue;
-    }
-    // One term is always kept: cutting the last trick would empty the overlay.
-    const spare = terms.length - 1 - hidden;
-    if (spare < 1) break;
-    // A line's worth of the front at a time rather than a term at a time, so a long list is not
-    // measured over and over on its way to the same answer.
-    const overflow = Math.ceil(((terms.length - hidden) * (visible.length - room)) / visible.length);
-    hidden += Math.min(spare, Math.max(1, overflow));
+  while (fontSize > floorFont
+    && shown.some((term, index) => measure(term.text, fontSize * steps[index].size) > box.contentWidth)) {
+    fontSize = Math.max(floorFont, Math.round(fontSize * 0.9));
   }
-  return {
-    fontSize,
-    lines: placeLines(visible, geometry, fontSize),
-    hidden,
-    top: box.top,
-  };
+  let top = box.top;
+  const lines = shown.map((term, index) => {
+    const lineSize = fontSize * steps[index].size;
+    const y = top + lineHeightFor(lineSize) * BASELINE_IN_LINE;
+    top += lineHeightFor(lineSize);
+    return { ...term, fontSize: lineSize, opacity: steps[index].opacity, x: box.x, y };
+  });
+  return { fontSize, lines, top: box.top };
 }
 
-/** Draws the column: white while a trick runs, green once it has landed, all red after a drop. */
+/**
+ * Draws the column: white while a trick runs, green once it has landed, all red after a drop.
+ * `secondsSince` is how long ago a beat was in this frame, for the jump a landing trick makes.
+ */
 export function drawTrickList(
   context: CanvasRenderingContext2D,
   layout: OverlayLayout,
   dropped: boolean,
-  opacity = 1,
+  opacity: number,
+  secondsSince: (beat: number) => number,
 ): void {
-  configureTrickText(context, layout.fontSize);
-  context.globalAlpha = opacity;
   context.textAlign = "left";
   context.textBaseline = "alphabetic";
-  context.lineWidth = Math.max(1, layout.fontSize * 0.12);
   context.strokeStyle = OUTLINE_COLOR;
   context.shadowColor = SHADOW_COLOR;
-  context.shadowBlur = layout.fontSize * 0.5;
-  context.shadowOffsetY = layout.fontSize * 0.2;
   for (const line of layout.lines) {
-    context.fillStyle = dropped
-      ? DROPPED_COLOR
-      : line.done && !line.ellipsis
-        ? DONE_COLOR
-        : TRICK_COLOR;
+    const fontSize = line.fontSize * (line.done && !dropped ? landedPopScale(secondsSince(line.landsAt)) : 1);
+    configureTrickText(context, fontSize);
+    context.globalAlpha = opacity * line.opacity;
+    context.lineWidth = Math.max(1, fontSize * 0.12);
+    context.shadowBlur = fontSize * 0.5;
+    context.shadowOffsetY = fontSize * 0.2;
+    context.fillStyle = dropped ? DROPPED_COLOR : line.done ? DONE_COLOR : TRICK_COLOR;
     // An outline and a soft shadow: what the stage's own list leans on to stay readable
     // over a bright sky.
     context.strokeText(line.text, line.x, line.y);
