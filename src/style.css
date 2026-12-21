@@ -1277,6 +1277,8 @@ summary {
 .turn-library select { flex: 1; min-width: 0; width: auto; margin: 0; }
 .turn-library button { width: auto; margin: 0; padding: 8px 12px; white-space: nowrap; }
 .turn-library #turn-info { display: none; }
+.shift-label { font-size: 0.82rem; font-weight: 700; }
+#shift-next { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; opacity: 0.8; }
 
 #jlab-pattern { width: 100%; min-height: 10rem; font-size: 0.78rem; }
 /* With a mouse the list is taller, and its bottom edge can be dragged. Phones draw it as an

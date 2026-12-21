@@ -5,6 +5,7 @@ import {
   turnPresetsForBallCount,
 } from "./core/buildFiveUp360";
 import { presetGroups } from "./core/presets";
+import { shiftSiteswap } from "./core/shiftSiteswap";
 import { splitSiteswapSequence } from "./core/splitSiteswapSequence";
 import "./style.css";
 import { JugglingAudio } from "./audio/JugglingAudio";
@@ -187,6 +188,12 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <select id="turn-preset" aria-label="Turn move"></select>
           <button type="button" id="run-turn" class="primary">Run turn</button>
           <span id="turn-info" hidden></span>
+        </div>
+        <div data-procedural-control class="turn-library" role="group" aria-label="Number of props">
+          <span class="shift-label">Props</span>
+          <button type="button" data-shift="-2">−2</button>
+          <button type="button" data-shift="2">+2</button>
+          <span id="shift-next"></span>
         </div>
 
         <details class="library" data-section="presets"><summary>Pattern presets</summary><div class="presets" aria-label="Pattern presets">
@@ -1780,6 +1787,7 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
     patternInput.value = turnPreset
       ? `${propCountPhrase(turnPreset.ballCount)} · ${turnPreset.label}`
       : source;
+    updateShiftButtons();
     ballCount.textContent = String(validation.ballCount);
     const turnSelect = document.querySelector<HTMLSelectElement>("#turn-preset")!;
     const previousTurn = turnSelect.value;
@@ -2033,6 +2041,26 @@ form.addEventListener("submit", (event) => {
   loadPattern(patternInput.value);
   if (!message.classList.contains("error")) hideSidebarToWatch();
 });
+
+/** The −2 and +2 buttons name the pattern they lead to, and rest when there is none. */
+function updateShiftButtons(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-shift]")) {
+    const up = button.dataset.shift === "2";
+    const next = shiftSiteswap(patternInput.value, up ? 2 : -2);
+    button.disabled = next === undefined;
+    const label = up ? "2 more props, every throw 2 higher" : "2 fewer props, every throw 2 lower";
+    button.title = next === undefined ? label : `${label}: ${next}`;
+    button.setAttribute("aria-label", button.title);
+    if (up) document.querySelector("#shift-next")!.textContent = next === undefined ? "" : `next: ${next}`;
+  }
+}
+patternInput.addEventListener("input", updateShiftButtons);
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-shift]")) {
+  button.addEventListener("click", () => {
+    const next = shiftSiteswap(patternInput.value, button.dataset.shift === "2" ? 2 : -2);
+    if (next !== undefined) loadPattern(next);
+  });
+}
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-pattern]")) {
   button.addEventListener("click", () => {
