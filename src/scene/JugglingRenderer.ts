@@ -1423,10 +1423,15 @@ export class JugglingRenderer {
     this.mirror?.setLabelOrder(values);
   }
 
-  /** Colours the throw values by height, and lists them: the label order's first, then any others as thrown. */
+  /**
+   * Colours the throw values by height, and lists them: the label order's first, then any others as thrown.
+   * Held props have no label, so a 2 is listed only where it is thrown.
+   */
   private refreshLabelColours(schedule: Schedule): void {
-    const values = schedule.events.filter(event => event.value > 0).sort((a, b) => a.beat - b.beat).map(event => event.value);
-    const order = throwLabelColours([...this.labelOrder, ...values]);
+    const values = schedule.events.filter(event => event.value > 0 && !isHoldEvent(event))
+      .sort((a, b) => a.beat - b.beat).map(event => event.value);
+    const written = this.labelOrder.filter(value => value !== 2 || values.includes(2));
+    const order = throwLabelColours([...written, ...values]);
     this.labelColours = new Map(order.map(entry => [entry.value, entry.colour]));
     this.onLabelOrderChange?.(order);
   }
@@ -2406,6 +2411,8 @@ export class JugglingRenderer {
         const numberLabel = ball.getObjectByName("prop-number");
         if (event && numberLabel instanceof THREE.Sprite) {
           updatePropNumberLabel(numberLabel, event.value, this.labelColours.get(event.value));
+          // A held 2 is not a throw, and its number would only cover the hand.
+          numberLabel.visible = this.labelsVisible && !isHoldEvent(event);
         }
         trajectoryLine.visible =
           this.pathsVisible && event !== undefined && !isHoldEvent(event);
