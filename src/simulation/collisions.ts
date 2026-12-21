@@ -32,7 +32,8 @@ export function collisionVelocities(a: THREE.Vector3, b: THREE.Vector3, normal: 
   return { a: a.clone().addScaledVector(normal, -impulse), b: b.clone().addScaledVector(normal, impulse) };
 }
 
-function flightVelocity(event: ThrowEvent, beat: number, spb: number, walking: boolean) {
+/** A prop's world velocity part way through its flight. */
+export function flightVelocity(event: ThrowEvent, beat: number, spb: number, walking: boolean) {
   const tempo = event.secondsPerBeat ?? spb;
   const velocity = cachedLaunchVelocity(event, tempo);
   velocity.y -= EARTH_GRAVITY_METRES_PER_SECOND_SQUARED * (beat - throwReleaseBeat(event)) * tempo;

@@ -19,6 +19,8 @@ import { spatialPlace, type SpatialPlace } from "../audio/JugglingAudio";
 import { buildLocationScene, DEFAULT_WIDE_SHOT, LOCATION_IDS, precompileLocation, ROAM_BOUNDS, ROOM_BOUNDS, updateCutaways, WIDE_SHOTS, type CrowdDensity, type LocationId, type LocationScene, type LocationSound, type VirtualScreenSlot, type WideShot } from "./locations";
 
 import { isMissedCatch } from "../simulation/drops";
+import { flightInProgress, scatterKnocked, stepSpill } from "../simulation/spill";
+import { clearWobble, planWobble, wobbleLean } from "../simulation/skill";
 import { isPropAtRest, stepDroppedProp, type DroppedProp } from "../simulation/dropPhysics";
 import { PICKUP_BEND_SECONDS, PICKUP_WALK_SPEED, pickupFootStep, planPickupRoute } from "../simulation/pickupWalk";
 import { getMovementPath, sampleWorldThrow, setMovementPath, setMovementPauses, setRoamBounds, walkingFoot, walkingRoot, type MovementPath } from "../simulation/bodyMotion";
@@ -42,6 +44,8 @@ import {
 import {
   throwContactBeat,
   throwReleaseBeat,
+  ballEventVelocity,
+  catchMissDistance,
   eventVelocity,
   eventAtBeat,
   isBallInHand,
@@ -96,6 +100,8 @@ import {
 } from "./cameraMotion";
 
 interface DroppedBall {
+  /** Knocked in the air rather than fumbled, so it can still fall into a hand (see spill.ts). */
+  knocked?: boolean;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   angularVelocity: THREE.Vector3;
@@ -118,6 +124,9 @@ export const WIDE_SHOT_SCALE = 1.9;
  * routine (catalogue clips allow far more): enough to see a whole room from outside it.
  */
 const MAX_ZOOM_OUT = 38;
+
+/** A throw's carry begins this long before it: about one dwell. */
+const CARRY_BEATS = 1.5;
 
 /**
  * How far the POV's wheel zoom can go, in degrees: out from the eye's usual 90° to a wide
@@ -352,7 +361,7 @@ export class JugglingRenderer {
    * position, facing and feet as it goes. Props already picked up ride in `carried`.
    */
   /** Just after a pick-up, where every prop was, so each eases into the restart's layout. */
-  private resumeEase?: { started: number; from: { position: THREE.Vector3; quaternion: THREE.Quaternion }[] };
+  private resumeEase?: { elapsed: number; from: { position: THREE.Vector3; quaternion: THREE.Quaternion }[] };
 
   private readonly pickup = {
     route: [] as { ballId: number | undefined; stand: THREE.Vector3; prop?: THREE.Vector3; hand: "left" | "right" }[],
@@ -1496,7 +1505,6 @@ export class JugglingRenderer {
     setMovementPauses(scheduledTurnStands(schedule));
     let index = 0;
     for (const event of schedule.events) {
-      if (event.beat > this.previousBeat) event.competence = this.competenceFor(event);
       event.patternBallCount = schedule.ballCount;
       if (!isHoldEvent(event) && event.beat >= 0) {
         event.throwIndex ??= index;
@@ -1508,6 +1516,7 @@ export class JugglingRenderer {
       this.incomingByReleaseBeat[hand].clear();
     }
     for (const event of schedule.events) this.incomingByReleaseBeat[event.destinationHand].set(event.catchBeat, event);
+    this.stampSkill(this.previousBeat);
   }
 
   setSchedule(schedule: Schedule): void {
@@ -1570,10 +1579,10 @@ export class JugglingRenderer {
 
     let throwIndex = 0;
     for (const event of schedule.events) {
-      event.competence = this.competenceFor(event);
       event.patternBallCount = schedule.ballCount;
       if (!isHoldEvent(event) && event.beat >= 0) event.throwIndex = throwIndex++;
     }
+    this.stampSkill(-Infinity);
     this.droppedBalls.clear();
     this.initialHeldOffsets.clear();
     this.terminalHeldOffsets.clear();
@@ -1777,6 +1786,7 @@ export class JugglingRenderer {
     this.setRestingThrowStyle(style);
     styleNewThrows(this.schedule.events, style);
     refreshNextStyles(this.schedule.eventsByBall, beat);
+    this.stampSkill(beat);
     // Eased, so the run is not left framed for a stance it has just left.
     this.reframe(true);
   }
@@ -1793,12 +1803,43 @@ export class JugglingRenderer {
     this.mirror?.setCompetence(value, currentBeat); 
 
     this.competence = THREE.MathUtils.clamp(value, 0, 1); 
-    if (this.schedule) {
-      for (const event of this.schedule.events) {
-        if (event.beat > currentBeat) {
-          event.competence = this.competenceFor(event);
-        }
-      }
+    this.stampSkill(currentBeat);
+  }
+
+  /**
+   * Which attempt at the pattern this is, counted from 0. Below 95 % skill each attempt goes
+   * wrong in its own way, so picking up after a drop does not lead to the same drop again.
+   */
+  get attempt(): number { return this.skillAttempt; }
+  set attempt(value: number) {
+    this.skillAttempt = value;
+    if (this.mirror) this.mirror.attempt = value;
+  }
+  private skillAttempt = 0;
+
+  /**
+   * Gives every throw after `beat` the current skill. Below 95 % a throw whose carry has begun
+   * keeps what it has: a new landing error would move the hand part way through its stroke.
+   */
+  private stampSkill(beat: number): void {
+    if (!this.schedule) return;
+    const from = this.competence < 0.95 ? beat + CARRY_BEATS : beat;
+    for (const event of this.schedule.events) {
+      if (event.beat > from) event.competence = this.competenceFor(event);
+    }
+    planWobble(this.schedule, this.competence, beat + CARRY_BEATS, this.attempt);
+  }
+
+  /**
+   * Runs work that plans throws clear of each other, with the strays of a lower skill left out:
+   * they are mistakes, not something to plan round. They are put back afterwards.
+   */
+  withoutStrays<T>(beat: number, work: () => T): T {
+    if (this.schedule) clearWobble(this.schedule, beat + CARRY_BEATS);
+    try {
+      return work();
+    } finally {
+      this.stampSkill(beat);
     }
   }
 
@@ -1829,6 +1870,7 @@ export class JugglingRenderer {
 
     // A prop already in the air keeps the catch it was thrown for.
     refreshNextStyles(this.schedule.eventsByBall, beat);
+    this.stampSkill(beat);
 
     // Eased, so switching style zooms to the new framing instead of jumping.
     this.reframe(true);
@@ -1839,7 +1881,8 @@ export class JugglingRenderer {
    * air (see separateStyleSwitch), planned at the tempo the switch is heading to.
    */
   keepStyleSwitchApart(beat: number, secondsPerBeat: number): void {
-    if (this.schedule) separateStyleSwitch(this.schedule, beat, secondsPerBeat, this.walking);
+    const schedule = this.schedule;
+    if (schedule) this.withoutStrays(beat, () => separateStyleSwitch(schedule, beat, secondsPerBeat, this.walking));
   }
 
   setPatternScale(scale: number, beat: number): void {
@@ -1980,7 +2023,7 @@ export class JugglingRenderer {
     // stamped with whatever competence was set when they were last ahead of the playhead.
     // They take the current setting again, so a lower skill shows from the first throws.
     if (this.schedule && beat < this.previousBeat - 0.5) {
-      for (const event of this.schedule.events) event.competence = this.competenceFor(event);
+      this.stampSkill(-Infinity);
     }
     this.previousBeat = beat;
 
@@ -2180,8 +2223,11 @@ export class JugglingRenderer {
         }
         if (this.pickupState === "waiting_physics") {
           this.pickupPhase += deltaSeconds;
-          let allStopped = true;
-          for (const dropped of this.droppedBalls.values()) {
+          // Not before the last prop is down, and every one on the floor has stopped.
+          let allStopped = ![...this.schedule.eventsByBall].some(([id, events]) =>
+            !this.droppedBalls.has(id) && flightInProgress(events, beat, firstDropBeat));
+          for (const [id, dropped] of this.droppedBalls) {
+            if (pickup.carried.has(id)) continue;
             const resting = dropped.quaternion ? isPropAtRest(this.propType, dropped as DroppedProp) : false;
             if (!resting && !(this.pickupPhase > 3 && dropped.velocity.lengthSq() < 0.05)) allStopped = false;
           }
@@ -2195,7 +2241,7 @@ export class JugglingRenderer {
           this.pickupPhase += deltaSeconds;
           if (this.pickupPhase >= 0.6) {
             // Reached for where the hand closes on it: a club's handle, the middle of anything else.
-            const grabPoints = new Map([...this.droppedBalls].map(([id, dropped]) => [id, {
+            const grabPoints = new Map([...this.droppedBalls].filter(([id]) => !pickup.carried.has(id)).map(([id, dropped]) => [id, {
               position: this.propType === "club" && dropped.quaternion
                 ? dropped.position.clone().add(new THREE.Vector3(0, CLUB_GRIP_Y, 0).applyQuaternion(dropped.quaternion))
                 : dropped.position.clone(),
@@ -2204,7 +2250,8 @@ export class JugglingRenderer {
             pickup.leg = 0;
             pickup.from.copy(pickup.position);
             pickup.travelled = 0;
-            this.pickupState = "walk_to_prop";
+            // With everything saved there is nothing to fetch.
+            this.pickupState = pickup.route[0].ballId === undefined ? "walk_back" : "walk_to_prop";
           }
         }
         let targetYaw = pickup.yaw;
@@ -2266,7 +2313,7 @@ export class JugglingRenderer {
             // The restart lays the props out in the hands its own way; they ease there from
             // where they are rather than jumping.
             this.resumeEase = {
-              started: performance.now(),
+              elapsed: 0,
               from: this.balls.map(ball => ({ position: ball.position.clone(), quaternion: ball.quaternion.clone() })),
             };
             this.onPickupComplete?.();
@@ -2398,6 +2445,8 @@ export class JugglingRenderer {
         sampleLegStanceBlend(activeOutgoingByHand.left, activeOutgoingByHand.right, beat).squat * (1 - pirouette.tuck),
         sampleTreblaAimBlend(activeOutgoingByHand.left, activeIncomingByReleaseBeat.left, beat) * (1 - pirouette.tuck),
         sampleTreblaAimBlend(activeOutgoingByHand.right, activeIncomingByReleaseBeat.right, beat) * (1 - pirouette.tuck),
+        // Below 95 % skill the body goes after a wide throw as well as the arm.
+        wobbleLean(this.schedule.events, beat, firstDropBeat),
       );
 
       for (const [ballId, events] of this.schedule.eventsByBall) {
@@ -2653,8 +2702,8 @@ export class JugglingRenderer {
       }
 
       // Test continuous flight sweeps, including contacts between rendered frames.
-      // Held balls never trigger a failure. Below half competence a catch can also simply be
-      // missed (see drops.ts): the prop pops off the hand and falls.
+      // Held balls never trigger a failure. At a low skill a catch can also simply be missed
+      // (see drops.ts and skill.ts): the prop pops off the hand and falls.
       if (deltaBeats > 0 && deltaBeats <= 2 && this.droppedBalls.size === 0) {
         const collision = findFlightCollision(this.schedule, beat - deltaBeats, beat,
           secondsPerBeat, this.walking);
@@ -2663,8 +2712,8 @@ export class JugglingRenderer {
             [collision.ballA, collision.positionA, collision.velocityA],
             [collision.ballB, collision.positionB, collision.velocityB],
           ] as const) {
-            this.droppedBalls.set(id, { position, velocity, dropBeat: collision.beat,
-              angularVelocity: new THREE.Vector3(velocity.z, 0, -velocity.x).multiplyScalar(6) });
+            const prop = { position, velocity, dropBeat: collision.beat, knocked: true };
+            this.droppedBalls.set(id, { ...prop, ...scatterKnocked(this.propType, id, prop, this.attempt) });
           }
 
           this.onCollision?.(collision.ballA, collision.ballB);
@@ -2674,7 +2723,10 @@ export class JugglingRenderer {
             const incoming = eventVelocity(missed, secondsPerBeat, true);
             // It glances off the palm: up a little, on with some of its way, and off to one side.
             const side = missed.destinationHand === "left" ? 1 : -1;
-            const velocity = new THREE.Vector3(incoming.x * 0.35 + side * 0.9, 1.3, incoming.z * 0.35 + 0.6);
+            // One that lands past the fingertips just carries on down.
+            const velocity = catchMissDistance(missed, secondsPerBeat) > 0.05
+              ? ballEventVelocity(missed, secondsPerBeat, true)
+              : new THREE.Vector3(incoming.x * 0.35 + side * 0.9, 1.3, incoming.z * 0.35 + 0.6);
             this.droppedBalls.set(missed.ballId, {
               position: this.balls[missed.ballId].position.clone(),
               velocity,
@@ -2687,6 +2739,7 @@ export class JugglingRenderer {
       }
 
       // Physics for dropped balls
+      const fallingFrom = new Map([...this.droppedBalls].map(([id, dropped]) => [id, dropped.position.clone()]));
       for (const [ballId, dropped] of this.droppedBalls) {
         const ball = this.balls[ballId];
         ball.visible = true;
@@ -2726,9 +2779,15 @@ export class JugglingRenderer {
         ball.position.copy(dropped.position);
         ball.quaternion.copy(dropped.quaternion);
       }
+      if (this.droppedBalls.size > 0 && deltaBeats > 0 && deltaBeats <= 2 &&
+        (this.pickupState === "playing" || this.pickupState === "waiting_physics")) {
+        this.followSpill(beat - deltaBeats, beat, secondsPerBeat, fallingFrom);
+      }
 
       if (this.resumeEase) {
-        const t = Math.min(1, (performance.now() - this.resumeEase.started) / 350);
+        // Timed by the frames, not the clock on the wall, so an export eases as playback does.
+        this.resumeEase.elapsed += Math.max(0, deltaSeconds);
+        const t = Math.min(1, this.resumeEase.elapsed / 0.35);
         const ease = t * t * (3 - 2 * t);
         this.resumeEase.from.forEach((from, ballId) => {
           const ball = this.balls[ballId];
@@ -2741,10 +2800,12 @@ export class JugglingRenderer {
 
       if (this.onCatchCountChange) {
         let totalCatches = 0;
+        // After a drop only what is already in the air is still caught.
+        const firstDrop = Math.min(Infinity, ...[...this.droppedBalls.values()].map(dropped => dropped.dropBeat));
         for (const [ballId, events] of this.schedule.eventsByBall) {
           const dropBeat = this.droppedBalls.get(ballId)?.dropBeat ?? Infinity;
           for (const event of events) {
-            if (event.beat >= 0 && event.catchBeat <= beat && event.catchBeat <= dropBeat && !isHoldEvent(event)) {
+            if (event.beat >= 0 && event.beat <= firstDrop && event.catchBeat <= beat && event.catchBeat <= dropBeat && !isHoldEvent(event)) {
               totalCatches++;
             }
           }
@@ -3138,6 +3199,26 @@ export class JugglingRenderer {
       if (!this.pickup.carried.has(ballId)) return dropped.position;
     }
     return undefined;
+  }
+
+  /** Drops the props a spill brings down between two beats, and puts back in a hand the ones that land in it. */
+  private followSpill(from: number, to: number, secondsPerBeat: number, before: Map<number, THREE.Vector3>): void {
+    if (!this.schedule) return;
+    const hand = (side: "left" | "right") => this.juggler.getBallPositionInHand(side, undefined, new THREE.Vector3())
+      .applyQuaternion(this.juggler.group.quaternion).add(this.juggler.group.position);
+    const { fallen, grabbed } = stepSpill({
+      eventsByBall: this.schedule.eventsByBall, kind: this.propType, dropped: this.droppedBalls, before,
+      carried: this.pickup.carried, hands: { left: hand("left"), right: hand("right") },
+      from, to, secondsPerBeat, walking: this.walking, attempt: this.attempt,
+    });
+    for (const [id, prop] of fallen) {
+      this.droppedBalls.set(id, {
+        ...prop,
+        ...(prop.knocked ? scatterKnocked(this.propType, id, prop, this.attempt)
+          : { angularVelocity: new THREE.Vector3(prop.velocity.z, 0, -prop.velocity.x).multiplyScalar(6) }),
+      });
+    }
+    for (const [id, side] of grabbed) this.pickup.carried.set(id, side);
   }
 
   /** The first throw caught between the two beats whose catch is missed, if any. */
@@ -3713,7 +3794,7 @@ export class JugglingRenderer {
     secondsPerBeat: number,
   ): void {
     const spb = event.secondsPerBeat ?? secondsPerBeat;
-    const key = `${event.beat}:${spb}:${event.competence ?? this.competence}:${event.yaw ?? 0}:${event.catchYaw ?? 0}`;
+    const key = `${event.beat}:${spb}:${event.competence ?? this.competence}:${event.yaw ?? 0}:${event.catchYaw ?? 0}:${event.landingError?.x ?? 0}`;
     const points = line.userData.trajectoryPoints as Float32Array;
     let resampled = false;
     if (line.userData.trajectoryKey !== key) {

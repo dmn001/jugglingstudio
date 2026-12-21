@@ -36,6 +36,7 @@ const MAX_TOKENS = 400;
 const IP_DAILY_LIMIT = 20;
 const GLOBAL_DAILY_LIMIT = 150;
 const DAY_TTL_SECONDS = 86_400;
+const COUNT_ATTEMPTS = 3;
 
 function todayUtcKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -57,6 +58,25 @@ async function readQuota(kv: KvBinding | undefined, ip: string): Promise<{ remai
   };
 }
 
+/**
+ * Adds one to a daily count. KV takes one write a second to a key and throws on a faster one,
+ * and every request writes the global count, so a refused write waits and tries again.
+ */
+async function addToCount(kv: KvBinding, key: string, used: number): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await kv.put(key, String(used + 1), { expirationTtl: DAY_TTL_SECONDS });
+      return used + 1;
+    } catch (err) {
+      if (attempt === COUNT_ATTEMPTS) throw err;
+      // Spread out, so requests that met once do not meet again.
+      await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 500));
+      used = Math.max(used, Number.parseInt(await kv.get(key) ?? "0", 10) || 0);
+    }
+  }
+}
+
+/** Throws when the request cannot be counted: it must then be refused, or the daily limits stop nothing. */
 async function consumeQuota(kv: KvBinding | undefined, ip: string): Promise<{
   allowed: boolean;
   remaining: number;
@@ -88,12 +108,9 @@ async function consumeQuota(kv: KvBinding | undefined, ip: string): Promise<{
     };
   }
 
-  const nextIp = ipUsed + 1;
-  const nextGlobal = globalUsed + 1;
-  await Promise.all([
-    kv.put(ipKey, String(nextIp), { expirationTtl: DAY_TTL_SECONDS }),
-    kv.put(globalKey, String(nextGlobal), { expirationTtl: DAY_TTL_SECONDS }),
-  ]);
+  // The shared count first: if it cannot be written, the visitor's own allowance is untouched.
+  await addToCount(kv, globalKey, globalUsed);
+  const nextIp = await addToCount(kv, ipKey, ipUsed);
   return {
     allowed: true,
     remaining: Math.max(0, IP_DAILY_LIMIT - nextIp),
@@ -199,7 +216,13 @@ export default {
       }
 
       // Only a request that will reach a model uses up the day's allowance.
-      const slot = await consumeQuota(env.RATE_LIMIT, ip);
+      let slot: Awaited<ReturnType<typeof consumeQuota>>;
+      try {
+        slot = await consumeQuota(env.RATE_LIMIT, ip);
+      } catch (err) {
+        console.error("Could not count an AI request:", err);
+        return json({ error: "The AI is busy right now. Please try again in a moment, or use Copy prompt." }, 503);
+      }
       if (!slot.allowed) {
         return json({
           error: slot.reason ?? `Daily limit reached (0/${slot.limit} left today).`,

@@ -92,6 +92,14 @@ export type ThrowEvent = {
   /** Pattern size and skill are renderer annotations used by the error model. */
   patternBallCount?: number;
   competence?: number;
+  /** The competence of this prop's next throw, where it differs. */
+  nextCompetence?: number;
+  /** How far from its catch a throw lands below 95 % skill, in metres (see skill.ts). */
+  landingError?: { x: number; y: number; z: number };
+  /** The landing error of this prop's next throw, which the hand carries it to. */
+  nextLandingError?: { x: number; y: number; z: number };
+  /** Lands too far off to reach, so the prop is dropped. */
+  missed?: true;
   synchronous?: boolean;
   depthOffset?: number;
   patternScale?: number;

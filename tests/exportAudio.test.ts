@@ -28,6 +28,16 @@ describe("exported routine sounds", () => {
     expect(sounds[sounds.length - 1].time).toBeCloseTo(4.938, 3);
   });
 
+  it("throws nothing new after a drop, and never catches the dropped prop again", () => {
+    const { ballId, catchBeat: beat } = routine.schedule.events.filter(event => event.beat >= 0 && event.value === 3)[2];
+    const heard = collectRoutineSounds(routine.schedule, regions, totalSeconds, undefined, new Map([[ballId, { dropBeat: beat }]]));
+    const all = collectRoutineSounds(routine.schedule, regions, totalSeconds);
+    expect(heard.length).toBeGreaterThan(0);
+    expect(heard.length).toBeLessThan(all.length);
+    const firstMissing = all.findIndex((sound, index) => heard[index]?.time !== sound.time);
+    expect(heard.slice(firstMissing).every(sound => sound.type === "catch")).toBe(true);
+  });
+
   it("keeps every impact inside the routine, ordered, and panned to a hand", () => {
     for (let index = 1; index < sounds.length; index += 1) {
       expect(sounds[index].time).toBeGreaterThanOrEqual(sounds[index - 1].time);

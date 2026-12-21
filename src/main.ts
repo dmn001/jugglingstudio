@@ -1,4 +1,6 @@
 import { insertTurn } from "./core/insertTurn";
+import { changeSky } from "./scene/skyBirds";
+import { SKILL_LEVELS, skillLevelFor } from "./simulation/skill";
 import {
   scheduledTurns,
   turnPresetForId,
@@ -460,9 +462,12 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
 
       <details class="panel-section tuning-controls" data-section="advanced" data-procedural-control>
         <summary class="panel-heading">Advanced</summary>
-        <label for="competence">Juggler competence:&nbsp;<output id="competence-output">95%</output></label>
-        <input id="competence" type="range" min="0" max="100" step="1" value="95" />
-        <p class="control-note">Lower competence makes throws less accurate, so props may collide.</p>
+        <label id="skill-label">Juggler skill:&nbsp;<output id="competence-output">Solid</output></label>
+        <input id="competence" type="hidden" value="95" />
+        <fieldset id="skill-level" class="skill-choice" aria-labelledby="skill-label">
+          ${SKILL_LEVELS.map(({ level, name, percent }) => `<button type="button" data-skill="${percent}" aria-pressed="${percent === 95}"><b>${level}</b>${name}</button>`).join("")}
+        </fieldset>
+        <p class="control-note">Solid suits most patterns. Below it a throw goes astray now and then: the juggler reaches for it and recovers, or drops.</p>
 
         <div class="slider-head">
           <label for="tempo">Tempo:&nbsp;<output id="tempo-output">130 BPM</output></label>
@@ -1011,27 +1016,34 @@ const soundToggle = document.querySelector<HTMLButtonElement>("#sound-toggle")!;
 const pathsToggle = document.querySelector<HTMLButtonElement>("#paths-toggle")!;
 const competence = document.querySelector<HTMLInputElement>("#competence")!;
 const competenceOutput = document.querySelector<HTMLOutputElement>("#competence-output")!;
-competence.addEventListener("input", () => {
-  // A value chosen by hand stays, rather than being swapped back after a routine.
-  competenceBeforeRoutine = undefined;
-  competenceOutput.value = competence.value + "%";
-  renderer.setCompetence(Number(competence.value) / 100, clock.beat);
-});
+const skillButtons = [...document.querySelectorAll<HTMLButtonElement>("#skill-level button")];
+for (const button of skillButtons) {
+  button.addEventListener("click", () => {
+    // A level chosen by hand stays, rather than being swapped back after a routine.
+    competenceBeforeRoutine = undefined;
+    showCompetence(Number(button.dataset.skill));
+    competence.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 
 /**
  * A routine can set its own competence with a `competence 100` line: very high throws,
- * such as z club flats, only stay clear at perfect throws. The slider's own value is kept
+ * such as z club flats, only stay clear at perfect throws. The viewer's own level is kept
  * here while one does, and comes back when another routine or a pattern loads.
  */
 let competenceBeforeRoutine: number | undefined;
 
 function showCompetence(percent: number): void {
-  competence.value = String(percent);
-  competenceOutput.value = `${competence.value}%`;
+  competence.value = String(Math.round(Math.min(Math.max(percent, 0), 100)));
+  const shown = Number(competence.value);
+  const level = skillLevelFor(shown);
+  // A routine or an older link can hold a number between the levels.
+  competenceOutput.value = shown === level.percent ? level.name : `${level.name} (${shown}%)`;
+  for (const button of skillButtons) button.setAttribute("aria-pressed", String(Number(button.dataset.skill) === level.percent));
   renderer.setCompetence(Number(competence.value) / 100, clock.beat);
 }
 
-/** Applies a routine's competence, or puts the slider's own value back for one without. */
+/** Applies a routine's competence, or puts the viewer's own level back for one without. */
 function setRoutineCompetence(percent: number | undefined): void {
   if (percent !== undefined) {
     competenceBeforeRoutine ??= Number(competence.value);
@@ -1198,7 +1210,17 @@ function updatePropLanguage(): void {
  */
 let startNextPatternCold = false;
 
+/** Set when the juggler has picked up after a drop in a video being exported, for its frame loop to see. */
+let exportPickupComplete = false;
+
 renderer.onPickupComplete = () => {
+  // Another go, which goes wrong in its own way at a lower skill.
+  renderer.attempt += 1;
+  if (exporting) {
+    // The export starts its own next take: the live stage's restart would pull the routine from under it.
+    exportPickupComplete = true;
+    return;
+  }
   // A prop has been restored: restart the scripted routine, or reload the pattern.
   if (activeRoutineLines) playRoutine(routineEditor.value);
   else {
@@ -1207,19 +1229,7 @@ renderer.onPickupComplete = () => {
   }
 };
 
-/**
- * After any drop a skill below the usual 95 % goes back up to it: a low setting is for seeing a
- * drop, not one that sticks. A higher one stays, since some patterns collide even at 100 %.
- * A routine's own competence line still applies when it restarts.
- */
-function resetCompetenceAfterDrop(): void {
-  const chosen = competenceBeforeRoutine ?? Number(competence.value);
-  competenceBeforeRoutine = undefined;
-  showCompetence(Math.max(chosen, 95));
-}
-
 renderer.onDrop = () => {
-  resetCompetenceAfterDrop();
   message.textContent = propAwareText("Dropped a ball! Picking it up...");
   message.className = "message error";
   activeRoutine = undefined;
@@ -1228,7 +1238,6 @@ renderer.onDrop = () => {
 };
 
 renderer.onCollision = () => {
-  resetCompetenceAfterDrop();
   message.textContent = propAwareText("Ball collision! Restarting...");
   message.className = "message error";
   activeRoutine = undefined;
@@ -1693,6 +1702,7 @@ function openLinkedPattern(): void {
 }
 
 function loadPattern(source: string, options: { keepCamera?: boolean } = {}): void {
+  changeSky();
   // Only the one load straight after a pick-up starts cold.
   const startCold = startNextPatternCold;
   startNextPatternCold = false;
@@ -1890,7 +1900,9 @@ document.querySelector<HTMLButtonElement>("#run-turn")!.addEventListener("click"
   try {
     // A walking juggler stops on the path for the turn and walks on after it.
     if (!schedule || renderer.getDroppedBalls().size) throw new Error(`Get all ${currentPropNames().plural} back in play before starting a turn.`);
-    const updated = insertTurn(schedule, document.querySelector<HTMLSelectElement>("#turn-preset")!.value, clock.beat, clock.targetTempo);
+    const running = schedule;
+    const updated = renderer.withoutStrays(clock.beat, () => insertTurn(running,
+      document.querySelector<HTMLSelectElement>("#turn-preset")!.value, clock.beat, clock.targetTempo));
     // The turn is thrown in the style the run is being juggled in, read from the run's own
     // throws: a scripted routine sets its styles per line and the sidebar picker does not
     // follow it, so asking the picker here threw a turn inserted into a backcross line - and
@@ -2834,7 +2846,7 @@ const applySlider = (id: string, val: string) => {
  * Puts the sliders where a pattern juggles clear: its usual settings, with the count's own
  * catch width or the narrowest clear one, or a preset for a pattern that still collides.
  * One that only perfect throws clear is played at 100 % until another pattern loads, unless
- * the slider is set below the usual 95 %. Chained patterns share the widest catch any needs.
+ * the skill is set below the usual 95 %. Chained patterns share the widest catch any needs.
  */
 function applyPatternFit(patterns: ParsedSiteswap[]): void {
   const width = Math.max(...patterns.map(pattern => patternCatchWidthCm(pattern, currentProp())));
@@ -3414,7 +3426,7 @@ async function runLibraryPattern(id: string): Promise<void> {
     interactiveTransport.style.display = "none"; playPause.style.display = "inline-block"; restart.style.display = "inline-block";
     routinePhase.hidden = false; routinePhase.textContent = `${entry.name} · ${entry.jugglers} performer${entry.jugglers === 1 ? "" : "s"}`;
     clearTrickOverlay();
-    for (const selector of ["#tempo", "#competence", "#prop-type", "#prop-color", "#throw-style", "#movement", "#run-turn", "#turn-preset", "#routine-cycles", "#pattern-width", "#release-width", "#catch-width", "#pattern-scale", "#crossing-spacing", "#dwell-adjustment", "#save-tempo", "#reset-settings", "#export-tempos", "#import-tempos-btn", "#import-tempos"]) {
+    for (const selector of ["#tempo", "#skill-level", "#prop-type", "#prop-color", "#throw-style", "#movement", "#run-turn", "#turn-preset", "#routine-cycles", "#pattern-width", "#release-width", "#catch-width", "#pattern-scale", "#crossing-spacing", "#dwell-adjustment", "#save-tempo", "#reset-settings", "#export-tempos", "#import-tempos-btn", "#import-tempos"]) {
       const element = document.querySelector<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(selector)!;
       if (!disabledBeforeImport.has(element)) disabledBeforeImport.set(element, element.disabled);
       element.disabled = true;
@@ -4789,6 +4801,9 @@ function setSecondView(view: CameraView | ""): void {
     secondRenderer.setFullResolutionShadows(renderer.hasFullResolutionShadows());
     secondRenderer.setLocation(renderer.getLocation());
     secondRenderer.setLabelOrder(currentPattern ? siteswapLabelOrder([currentPattern]) : []);
+    // The two share the throws, so both have to give them the same skill.
+    secondRenderer.attempt = renderer.attempt;
+    secondRenderer.setCompetence(Number(competence.value) / 100);
     if (schedule !== undefined) secondRenderer.setSchedule(schedule);
     secondRenderer.setRoutineLines(routineFramingLines());
     const style = document.querySelector<HTMLSelectElement>("#throw-style")?.value;
@@ -5350,6 +5365,7 @@ function actSettings(act: RoutineActSpec): RoutineActSettings {
 async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act.script): Promise<void> {
   const script = act.script;
   if (!script.trim()) return;
+  changeSky();
 
   // A camera the viewer has moved by hand stays where they put it: the new schedule would
   // otherwise re-fit it to its view's own framing. A camera line in the script still takes it.
@@ -5737,6 +5753,11 @@ async function prepareRoutineForExport(): Promise<boolean> {
   return activeRoutineLines !== undefined && activeRoutineScript === script;
 }
 
+/** How many drops one act of an exported video shows before it moves on. */
+const MAX_EXPORT_DROPS = 3;
+/** Room in a take's timeline for the longest pick-up, in seconds. */
+const PICKUP_LIMIT_SECONDS = 120;
+
 /**
  * Renders the loaded routine to an H.264/MP4 file with a fixed frame step instead
  * of capturing real time: each frame is one `1 / frameRate` of the routine's own
@@ -5755,6 +5776,8 @@ async function exportRoutineVideo(): Promise<void> {
     return;
   }
   exporting = true;
+  // A drop in the video starts another attempt; the next export has to show the same run again.
+  const attemptBefore = renderer.attempt;
   // The pass drives the camera itself: a stage move under way lets go of it first.
   stopLiveSmoothMove();
   exportCancelled = false;
@@ -5839,11 +5862,22 @@ async function exportRoutineVideo(): Promise<void> {
       autoShots: ReturnType<typeof buildShotListV2> | undefined;
       /** The cuts the routine's own camera lines ask for, which win over the export's camera. */
       scriptCuts: ReturnType<typeof buildScriptCameraCuts>;
+    }
+    /** One run at an act: up to a drop and its pick-up, or to the act's end. */
+    interface ExportTake {
+      actIndex: number;
+      frames: number;
+      /** The environment clock at its first frame, in seconds from the video's start. */
+      clockStart: number;
+      /** Where the props fell, for a take that ends in a pick-up. */
+      drop?: { beat: number; balls: Map<number, { dropBeat: number }> };
+      /** The act's lines in time, the last stretched to cover a pick-up that outlasts them. */
+      regions: FrameRegion[];
       handPlaces: HandPlaceSample[];
       /** The gym's other jugglers as each frame's camera heard them, mixed in after the frames. */
       backgroundSounds: TimedPlacedSound[];
-      renderedFrames: number;
     }
+    const takes: ExportTake[] = [];
     const exportActs: ExportAct[] = [];
     for (let actIdx = 0; actIdx < actSpecs.length; actIdx++) {
       const spec = actSpecs[actIdx];
@@ -5934,9 +5968,6 @@ async function exportRoutineVideo(): Promise<void> {
             smoothCatchesEachSide(actSchedule.ballCount),
           )
           : [],
-        handPlaces: [],
-        backgroundSounds: [],
-        renderedFrames: 0,
       });
     }
     if (exportActs.length === 0 || exportActs[0].lines.length === 0) {
@@ -5945,7 +5976,7 @@ async function exportRoutineVideo(): Promise<void> {
       return;
     }
     const fallbackSecondsPerBeat = 60 / clock.targetTempo;
-    const frameCount = Math.max(
+    let frameCount = Math.max(
       1,
       exportActs.reduce((sum, act, idx) => {
         const tailSec = idx === exportActs.length - 1 ? SIGN_OFF_SECONDS : 0.35;
@@ -5978,27 +6009,41 @@ async function exportRoutineVideo(): Promise<void> {
       soundWanted && support.audio ? import("./export/audioTrack") : Promise.resolve(undefined),
     ]);
     let audio: AudioBuffer | undefined;
-    const audioPending = soundWanted && support.audio && audioTrackModule
-      ? Promise.all(exportActs.map((act, idx) => audioTrackModule.renderJugglingAudio({
+    /** The music and the place's own sound for one run at an act, which a drop cuts short. */
+    const renderBaseTrack = (
+      act: ExportAct, regions: FrameRegion[], totalSeconds: number, clockStart: number,
+      dropBeat: number | undefined, onProgress: (fraction: number) => void,
+    ) => {
+      const reached = (beat: number) => dropBeat === undefined || beat <= dropBeat;
+      return audioTrackModule!.renderJugglingAudio({
         schedule: act.schedule,
-        regions: act.regions,
-        totalSeconds: act.totalSeconds,
+        regions,
+        totalSeconds,
         volume: 0,
         music: jugglingMusic.enabled ? { theme: jugglingMusic.theme, volume: jugglingMusic.volume, phase: jugglingMusic.phase } : undefined,
         ambience: ambience.volume > 0
           ? {
             volume: ambience.volume,
-            timeline: ambienceTimeline(act.lines, locationBeforeRoutine ?? renderer.getLocation(), beat => secondsAtBeat(beat, act.regions)),
-            applause: applauseCues(scheduledTurns(act.schedule), act.endBeat, beat => secondsAtBeat(beat, act.regions)),
-            // The waves are drawn on the environment clock, which carries on across acts.
-            waves: waveCrashCues(act.totalSeconds, exportActs.slice(0, idx).reduce((sum, earlier) => sum + regionsDurationSeconds(earlier.walkRegions), 0)),
+            // A drop keeps the juggler in the place it happened, whatever the script had next.
+            timeline: ambienceTimeline(act.lines.filter(line => reached(line.startBeat)).map(line =>
+              line.locationSwitch && !reached(line.locationSwitch.beat) ? { ...line, locationSwitch: undefined } : line),
+            locationBeforeRoutine ?? renderer.getLocation(), beat => secondsAtBeat(beat, regions)),
+            applause: applauseCues(scheduledTurns(act.schedule).filter(turn => reached(applauseBeat(turn))),
+              dropBeat === undefined ? act.endBeat : undefined, beat => secondsAtBeat(beat, regions)),
+            // The waves are drawn on the environment clock, which carries on across acts and takes.
+            waves: waveCrashCues(totalSeconds, clockStart),
           }
           : undefined,
-        onProgress: fraction => {
-          if (!passAbort.signal.aborted) setExportAudioProgress((idx + fraction) / exportActs.length);
-        },
+        onProgress,
         signal: passAbort.signal,
-      })))
+      });
+    };
+    const audioPending = soundWanted && support.audio && audioTrackModule
+      ? Promise.all(exportActs.map((act, idx) => renderBaseTrack(act, act.regions, act.totalSeconds,
+        exportActs.slice(0, idx).reduce((sum, earlier) => sum + regionsDurationSeconds(earlier.walkRegions), 0), undefined,
+        fraction => {
+          if (!passAbort.signal.aborted) setExportAudioProgress((idx + fraction) / exportActs.length);
+        })))
       : undefined;
     if (audioPending) {
       setExportAudioProgress(0);
@@ -6080,150 +6125,178 @@ async function exportRoutineVideo(): Promise<void> {
       activeRoutineEndBeat = act.endBeat;
       schedule = act.schedule;
       renderer.setLabelOrder(siteswapLabelOrder([act.pattern]));
-      renderer.setSchedule(act.schedule);
-      // setSchedule clears the routine-wide fit; without it every line re-fits and the camera
-      // zooms in and out at each line change, as live playback does not.
-      renderer.setRoutineLines(routineFramingLines());
-      // A later act starts again at beat 0, which would restart the scenery's clock; carry it
-      // on one frame past the previous act's last frame instead.
-      if (actIdx > 0) renderer.continueEnvironmentClock(1 / frameRate);
-      // A script camera's angle from the act before does not carry into this one's opening.
-      renderer.setViewAdjustment(stageAdjustment);
-      applyCameraView(exportView);
-      if (act.autoShots !== undefined) applyShotAngle(act.autoShots[0].angle);
-      if (exportView === "first-person" && cameraChoice === "current") renderer.setPovFov(previousPovFov);
-      overlayKey = undefined;
+      let drops = 0;
+      let startOver: boolean;
+      do {
+        renderer.setSchedule(act.schedule);
+        // setSchedule clears the routine-wide fit; without it every line re-fits and the camera
+        // zooms in and out at each line change, as live playback does not.
+        renderer.setRoutineLines(routineFramingLines());
+        // A later act or take starts again at beat 0, which would restart the scenery's clock; carry
+        // it on one frame past the last frame drawn instead.
+        if (frameIndex > 0) renderer.continueEnvironmentClock(1 / frameRate);
+        // A script camera's angle from the act before does not carry into this one's opening.
+        renderer.setViewAdjustment(stageAdjustment);
+        applyCameraView(exportView);
+        if (act.autoShots !== undefined) applyShotAngle(act.autoShots[0].angle);
+        if (exportView === "first-person" && cameraChoice === "current") renderer.setPovFov(previousPovFov);
+        overlayKey = undefined;
 
-      let beat = 0;
-      let shotIndex = 0;
-      let scriptIndex = -1;
-      /** A smooth camera move under way: from one frame to the other over its beats. */
-      let smoothMove: (SmoothMove & { startBeat: number; endBeat: number; lastBeat?: number }) | undefined;
-      /** The angle the script's camera lines hold at this beat; undefined leaves the export's own. */
-      const scriptAngle = () => scriptIndex < 0 ? undefined : act.scriptCuts[scriptIndex].angle;
-      let activeLine: (typeof act.lines)[number] | undefined;
-      const actStartFrame = frameIndex;
+        let beat = 0;
+        let shotIndex = 0;
+        let scriptIndex = -1;
+        /** A smooth camera move under way: from one frame to the other over its beats. */
+        let smoothMove: (SmoothMove & { startBeat: number; endBeat: number; lastBeat?: number }) | undefined;
+        /** The angle the script's camera lines hold at this beat; undefined leaves the export's own. */
+        const scriptAngle = () => scriptIndex < 0 ? undefined : act.scriptCuts[scriptIndex].angle;
+        let activeLine: (typeof act.lines)[number] | undefined;
+        const take: ExportTake = {
+          actIndex: actIdx, frames: 0, clockStart: frameIndex / frameRate,
+          regions: act.walkRegions, handPlaces: [], backgroundSounds: [],
+        };
+        const takeStartFrame = frameIndex;
+        takes.push(take);
+        exportPickupComplete = false;
 
-      while (beat < act.passEndBeat) {
-        const frameStartedAt = performance.now();
-        if (exportCancelled) {
-          await writer.cancel();
-          message.textContent = "Export cancelled.";
-          message.className = "message";
-          return;
-        }
-        const regionIndex = act.walkRegions.findIndex(candidate => beat >= candidate.startBeat && beat < candidate.endBeat);
-        if (regionIndex === -1) break;
-        const region = act.regions[regionIndex];
-        const line = act.lines[regionIndex];
-        let scriptCut = false;
-        while (scriptIndex + 1 < act.scriptCuts.length && beat >= act.scriptCuts[scriptIndex + 1].startBeat) {
-          scriptIndex += 1;
-          scriptCut = true;
-        }
-        // While a camera line holds, the export's own edit keeps its place but is not shown.
-        let cutNow = false;
-        while (act.autoShots !== undefined
-          && shotIndex + 1 < act.autoShots.length
-          && beat >= act.autoShots[shotIndex + 1].startBeat) {
-          shotIndex += 1;
-          if (scriptAngle() === undefined) {
-            applyShotAngle(act.autoShots[shotIndex].angle);
+        // After a drop the take runs on until everything is picked up, past the routine's end if need be.
+        while (!exportPickupComplete && (take.drop !== undefined || beat < act.passEndBeat)) {
+          const frameStartedAt = performance.now();
+          if (exportCancelled) {
+            await writer.cancel();
+            message.textContent = "Export cancelled.";
+            message.className = "message";
+            return;
+          }
+          const regionIndex = take.regions.findIndex(candidate => beat >= candidate.startBeat && beat < candidate.endBeat);
+          if (regionIndex === -1) break;
+          const region = act.regions[regionIndex];
+          const line = act.lines[regionIndex];
+          let scriptCut = false;
+          // From a drop on the script stands still: no new line, place or camera until the next take.
+          const fallen = take.drop !== undefined;
+          while (!fallen && scriptIndex + 1 < act.scriptCuts.length && beat >= act.scriptCuts[scriptIndex + 1].startBeat) {
+            scriptIndex += 1;
+            scriptCut = true;
+          }
+          // While a camera line holds, the export's own edit keeps its place but is not shown.
+          let cutNow = false;
+          while (!fallen && act.autoShots !== undefined
+            && shotIndex + 1 < act.autoShots.length
+            && beat >= act.autoShots[shotIndex + 1].startBeat) {
+            shotIndex += 1;
+            if (scriptAngle() === undefined) {
+              applyShotAngle(act.autoShots[shotIndex].angle);
+              cutNow = true;
+            }
+          }
+          if (scriptCut) {
+            scriptCamerasUsed = true;
             cutNow = true;
+            // A smooth move starts from wherever the camera is, a move already under way included,
+            // if that camera is one that holds still: a moving one (orbit, POV, drone) cuts.
+            const cut = act.scriptCuts[scriptIndex];
+            const from = cut.endBeat !== undefined && renderer.isStaticCameraView(renderer.getCameraView())
+              ? renderer.captureViewFrame()
+              : undefined;
+            if (smoothMove !== undefined) {
+              renderer.releaseViewFrame();
+              smoothMove = undefined;
+            }
+            const angle = scriptAngle();
+            if (angle !== undefined) {
+              applyShotAngle(angle);
+            } else if (act.autoShots !== undefined) {
+              applyShotAngle(act.autoShots[shotIndex].angle);
+            } else {
+              // Back to the export's own fixed camera.
+              renderer.setViewAdjustment(stageAdjustment);
+              applyCameraView(exportView);
+              renderer.reframe(false);
+            }
+            // The camera is now on the new angle, where the move ends: it goes back to where it was
+            // and travels there over the move's catches.
+            if (from !== undefined && cut.endBeat !== undefined && renderer.isStaticCameraView(renderer.getCameraView())) {
+              smoothMove = { from, startBeat: cut.startBeat, endBeat: cut.endBeat };
+              renderer.holdViewFrame(from);
+            }
           }
-        }
-        if (scriptCut) {
-          scriptCamerasUsed = true;
-          cutNow = true;
-          // A smooth move starts from wherever the camera is, a move already under way included,
-          // if that camera is one that holds still: a moving one (orbit, POV, drone) cuts.
-          const cut = act.scriptCuts[scriptIndex];
-          const from = cut.endBeat !== undefined && renderer.isStaticCameraView(renderer.getCameraView())
-            ? renderer.captureViewFrame()
-            : undefined;
+          if (!fallen && line !== activeLine) {
+            const firstLine = activeLine === undefined;
+            activeLine = line;
+            clock.tempo = 60 / region.secondsPerBeat;
+            clock.beat = beat;
+            renderer.setRestingThrowStyle(line.style);
+            if (line.patternWidth !== undefined) applySlider("pattern-scale", String(line.patternWidth));
+            setRoutineLocation(routineLineLocation(line, beat));
+            // Ease on a line that does not cut to a new camera angle.
+            renderer.reframe(!firstLine && !cutNow, { start: region.startBeat, end: region.endBeat, secondsPerBeat: region.secondsPerBeat });
+          }
+          if (!fallen) followRoutineLocationSwitch(line, beat);
+          // Held last, so neither a line's own re-fit nor a turn's zoom moves the camera mid-move.
           if (smoothMove !== undefined) {
-            renderer.releaseViewFrame();
-            smoothMove = undefined;
+            if (beat >= smoothMove.endBeat) {
+              renderer.releaseViewFrame();
+              // Any of the heading's ease still to run finishes as a line's re-fit does.
+              renderer.reframe(true);
+              smoothMove = undefined;
+            } else {
+              const progress = (beat - smoothMove.startBeat) / (smoothMove.endBeat - smoothMove.startBeat);
+              const deltaSeconds = smoothMove.lastBeat === undefined ? 0 : (beat - smoothMove.lastBeat) * region.secondsPerBeat;
+              smoothMove.lastBeat = beat;
+              holdSmoothMove(smoothMove, progress, deltaSeconds);
+            }
           }
-          const angle = scriptAngle();
-          if (angle !== undefined) {
-            applyShotAngle(angle);
-          } else if (act.autoShots !== undefined) {
-            applyShotAngle(act.autoShots[shotIndex].angle);
-          } else {
-            // Back to the export's own fixed camera.
-            renderer.setViewAdjustment(stageAdjustment);
-            applyCameraView(exportView);
-            renderer.reframe(false);
+          renderer.render(beat, region.secondsPerBeat);
+          const down = renderer.getDroppedBalls();
+          // More can come down after the first.
+          for (const [id, { dropBeat }] of down) take.drop?.balls.set(id, { dropBeat });
+          if (take.drop === undefined && down.size > 0) {
+            take.drop = { beat, balls: new Map([...down].map(([id, { dropBeat }]) => [id, { dropBeat }])) };
+            take.regions = withSignOffTail(act.regions, PICKUP_LIMIT_SECONDS / act.regions[act.regions.length - 1].secondsPerBeat);
           }
-          // The camera is now on the new angle, where the move ends: it goes back to where it was
-          // and travels there over the move's catches.
-          if (from !== undefined && cut.endBeat !== undefined && renderer.isStaticCameraView(renderer.getCameraView())) {
-            smoothMove = { from, startBeat: cut.startBeat, endBeat: cut.endBeat };
-            renderer.holdViewFrame(from);
+          take.handPlaces.push({ seconds: secondsAtBeat(beat, take.regions), left: renderer.handSoundPlace("left"), right: renderer.handSoundPlace("right") });
+          for (const sound of renderer.takeBackgroundSounds()) {
+            take.backgroundSounds.push({ ...sound, time: secondsAtBeat(beat, take.regions) });
           }
-        }
-        if (line !== activeLine) {
-          const firstLine = activeLine === undefined;
-          activeLine = line;
-          clock.tempo = 60 / region.secondsPerBeat;
-          clock.beat = beat;
-          renderer.setRestingThrowStyle(line.style);
-          if (line.patternWidth !== undefined) applySlider("pattern-scale", String(line.patternWidth));
-          setRoutineLocation(routineLineLocation(line, beat));
-          // Ease on a line that does not cut to a new camera angle.
-          renderer.reframe(!firstLine && !cutNow, { start: region.startBeat, end: region.endBeat, secondsPerBeat: region.secondsPerBeat });
-        }
-        followRoutineLocationSwitch(line, beat);
-        // Held last, so neither a line's own re-fit nor a turn's zoom moves the camera mid-move.
-        if (smoothMove !== undefined) {
-          if (beat >= smoothMove.endBeat) {
-            renderer.releaseViewFrame();
-            // Any of the heading's ease still to run finishes as a line's re-fit does.
-            renderer.reframe(true);
-            smoothMove = undefined;
-          } else {
-            const progress = (beat - smoothMove.startBeat) / (smoothMove.endBeat - smoothMove.startBeat);
-            const deltaSeconds = smoothMove.lastBeat === undefined ? 0 : (beat - smoothMove.lastBeat) * region.secondsPerBeat;
-            smoothMove.lastBeat = beat;
-            holdSmoothMove(smoothMove, progress, deltaSeconds);
+          if (composite !== undefined && compositeContext !== undefined) {
+            compositeContext.drawImage(renderer.getCanvas(), 0, 0);
+            if (splitRendererForExport !== undefined) {
+              compositeContext.drawImage(splitRendererForExport.getCanvas(), halfWidth, 0);
+              compositeContext.fillStyle = "#0a1524";
+              compositeContext.fillRect(halfWidth - 1, 0, 2, height);
+            }
+            if (burnIn) {
+              const elapsedInTail = isLastAct && take.drop === undefined ? Math.max(0, secondsAtBeat(beat, take.regions) - act.totalSeconds) : 0;
+              const frameSeconds = secondsAtBeat(beat, take.regions);
+              drawOverlay(compositeContext, take.drop?.beat ?? beat, signOffOpacity(elapsedInTail),
+                landedBeat => frameSeconds - secondsAtBeat(landedBeat, take.regions));
+            }
           }
-        }
-        renderer.render(beat, region.secondsPerBeat);
-        act.handPlaces.push({ seconds: secondsAtBeat(beat, act.walkRegions), left: renderer.handSoundPlace("left"), right: renderer.handSoundPlace("right") });
-        for (const sound of renderer.takeBackgroundSounds()) {
-          act.backgroundSounds.push({ ...sound, time: secondsAtBeat(beat, act.walkRegions) });
-        }
-        if (composite !== undefined && compositeContext !== undefined) {
-          compositeContext.drawImage(renderer.getCanvas(), 0, 0);
-          if (splitRendererForExport !== undefined) {
-            compositeContext.drawImage(splitRendererForExport.getCanvas(), halfWidth, 0);
-            compositeContext.fillStyle = "#0a1524";
-            compositeContext.fillRect(halfWidth - 1, 0, 2, height);
+          const drawnAt = performance.now();
+          await writer.addFrame(frameIndex);
+          timing.frames += 1;
+          timing.drawMs += drawnAt - frameStartedAt;
+          timing.encodeMs += performance.now() - drawnAt;
+          frameIndex += 1;
+          if (frameIndex % 15 === 0) {
+            setExportProgress(
+              (frameIndex / frameCount) * 100,
+              exportFrameStatus(frameIndex, frameCount, frameRate, renderStartedAt, `${width}x${height} at ${frameRate} fps`, timing),
+            );
           }
-          if (burnIn) {
-            const elapsedInTail = isLastAct ? Math.max(0, secondsAtBeat(beat, act.walkRegions) - act.totalSeconds) : 0;
-            const frameSeconds = secondsAtBeat(beat, act.walkRegions);
-            drawOverlay(compositeContext, beat, signOffOpacity(elapsedInTail),
-              landedBeat => frameSeconds - secondsAtBeat(landedBeat, act.walkRegions));
-          }
+          beat += frameBeatStep(beat, take.regions, fallbackSecondsPerBeat, frameRate);
         }
-        const drawnAt = performance.now();
-        await writer.addFrame(frameIndex);
-        timing.frames += 1;
-        timing.drawMs += drawnAt - frameStartedAt;
-        timing.encodeMs += performance.now() - drawnAt;
-        frameIndex += 1;
-        if (frameIndex % 15 === 0) {
-          setExportProgress(
-            (frameIndex / frameCount) * 100,
-            exportFrameStatus(frameIndex, frameCount, frameRate, renderStartedAt, `${width}x${height} at ${frameRate} fps`, timing),
-          );
+        take.frames = frameIndex - takeStartFrame;
+        if (smoothMove !== undefined) renderer.releaseViewFrame();
+        // Everything picked up, the act starts again from the hands, as it does on the stage. A
+        // low skill might never get through it, so after a few drops the video moves on.
+        if (take.drop !== undefined) {
+          drops += 1;
+          take.regions = withSignOffTail(act.regions, beat - act.endBeat);
         }
-        beat += frameBeatStep(beat, act.walkRegions, fallbackSecondsPerBeat, frameRate);
-      }
-      act.renderedFrames = frameIndex - actStartFrame;
-      if (smoothMove !== undefined) renderer.releaseViewFrame();
+        startOver = exportPickupComplete && drops < MAX_EXPORT_DROPS;
+        if (startOver) frameCount += take.frames;
+      } while (startOver);
     }
 
     if (audioPending) {
@@ -6241,26 +6314,34 @@ async function exportRoutineVideo(): Promise<void> {
         setExportProgress(100, "Rendering the throws and catches...");
         setExportSoundsProgress(0);
       }
-      for (let i = 0; i < exportActs.length; i++) {
+      const firstDrop = takes.findIndex(take => take.drop !== undefined);
+      for (let i = 0; i < takes.length; i++) {
         if (exportCancelled) {
           await writer.cancel();
           message.textContent = "Export cancelled.";
           message.className = "message";
           return;
         }
-        let track = baseTracks[i];
+        const take = takes[i];
+        const act = exportActs[take.actIndex];
+        const takeSeconds = take.drop === undefined ? act.totalSeconds : take.frames / frameRate;
+        // The tracks made alongside the frames expect no drops, so they fit only up to the first.
+        let track = firstDrop < 0 || i < firstDrop
+          ? baseTracks[take.actIndex]
+          : await renderBaseTrack(act, take.drop === undefined ? act.regions : take.regions, takeSeconds, take.clockStart, take.drop?.beat,
+            fraction => { if (!passAbort.signal.aborted) setExportAudioProgress((i + fraction) / takes.length); });
         if (withJugglingSound) {
-          const act = exportActs[i];
-          // Each act's share of the bar: its own throws and catches, then the gym's other jugglers.
+          // Each take's share of the bar: its own throws and catches, then the gym's other jugglers.
           const progress = (part: number) => (fraction: number) => {
-            if (!passAbort.signal.aborted) setExportSoundsProgress((i + (part + fraction) / 2) / exportActs.length);
+            if (!passAbort.signal.aborted) setExportSoundsProgress((i + (part + fraction) / 2) / takes.length);
           };
           const impacts = await audioTrackModule!.renderJugglingAudio({
             schedule: act.schedule,
-            regions: act.regions,
-            totalSeconds: act.totalSeconds,
+            regions: take.drop === undefined ? act.regions : take.regions,
+            totalSeconds: takeSeconds,
+            droppedBalls: take.drop?.balls,
             volume: jugglingAudio.volume,
-            handPlace: (hand, seconds) => audioTrackModule!.placeFromFrames(act.handPlaces, hand, seconds),
+            handPlace: (hand, seconds) => audioTrackModule!.placeFromFrames(take.handPlaces, hand, seconds),
             hrtf: jugglingAudio.hrtf,
             onProgress: progress(0),
             signal: passAbort.signal,
@@ -6272,19 +6353,19 @@ async function exportRoutineVideo(): Promise<void> {
             return;
           }
           track = audioTrackModule!.mixAudioBuffers(track, impacts);
-          if (act.backgroundSounds.length > 0) setExportProgress(100, "Rendering the other jugglers' sounds...");
-          track = audioTrackModule!.mixAudioBuffers(track, await audioTrackModule!.renderBackgroundAudio(act.backgroundSounds, act.totalSeconds, jugglingAudio.volume, undefined, progress(1), passAbort.signal));
+          if (take.backgroundSounds.length > 0) setExportProgress(100, "Rendering the other jugglers' sounds...");
+          track = audioTrackModule!.mixAudioBuffers(track, await audioTrackModule!.renderBackgroundAudio(take.backgroundSounds, takeSeconds, jugglingAudio.volume, undefined, progress(1), passAbort.signal));
           if (exportCancelled) {
             await writer.cancel();
             message.textContent = "Export cancelled.";
             message.className = "message";
             return;
           }
-          setExportSoundsProgress((i + 1) / exportActs.length);
+          setExportSoundsProgress((i + 1) / takes.length);
         }
         mixedTracks.push(track);
       }
-      audio = audioTrackModule!.concatAudioBuffers(mixedTracks, exportActs.map(act => act.renderedFrames / frameRate));
+      audio = audioTrackModule!.concatAudioBuffers(mixedTracks, takes.map(take => take.frames / frameRate));
       if (audio) {
         setExportProgress(100, "Adding the soundtrack to the video...");
         await writer.addAudio(audio);
@@ -6319,7 +6400,9 @@ async function exportRoutineVideo(): Promise<void> {
     const scriptCutCount = exportActs.reduce((sum, act) => sum + act.scriptCuts.length, 0);
     const viewNote = (requested !== "auto" ? "" : ` - ${totalShots} shots`)
       + (scriptCutCount === 0 ? "" : ` - ${scriptCutCount} camera ${scriptCutCount === 1 ? "cut" : "cuts"} from the script`);
-    message.textContent = `Exported ${frameIndex} frames - ${width}x${height} - ${frameRate} fps - ${(result.bytes / 1048576).toFixed(1)} MB${soundNote}${viewNote}${encoderNote(hardware)}`;
+    const dropCount = takes.filter(take => take.drop !== undefined).length;
+    const dropNote = dropCount === 0 ? "" : ` - ${dropCount} ${dropCount === 1 ? "drop" : "drops"}`;
+    message.textContent = `Exported ${frameIndex} frames - ${width}x${height} - ${frameRate} fps - ${(result.bytes / 1048576).toFixed(1)} MB${soundNote}${viewNote}${dropNote}${encoderNote(hardware)}`;
     message.className = "message success";
   } catch (err) {
     await writer?.cancel();
@@ -6345,6 +6428,7 @@ async function exportRoutineVideo(): Promise<void> {
     renderer.setPovFov(previousPovFov);
     applySlider("pattern-scale", previousPatternScale);
     exporting = false;
+    renderer.attempt = attemptBefore;
     exportVideoBtn.disabled = false;
     // The live loop only re-frames, re-stances and re-times when the active line changes,
     // so forgetting the line makes the next frame re-apply the one that is actually

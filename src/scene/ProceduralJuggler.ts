@@ -641,6 +641,8 @@ export class ProceduralJuggler {
     bodyThrowSquat = 0,
     leftTreblaAim = 0,
     rightTreblaAim = 0,
+    /** Metres the body goes after a wide throw, to the juggler's left and front (see skill.ts). */
+    reachLean = { side: 0, forward: 0 },
   ): void {
     const factor = Math.min(Math.max(numActiveBalls - 1, 0), 1);
     // A slow breath, about 15 a minute at a typical juggling tempo. Rising and
@@ -652,11 +654,12 @@ export class ProceduralJuggler {
       -1,
       1,
     );
-    const chestLean = Math.sin(beat * Math.PI * 0.5) * 0.012 * factor - throwDrive * 0.018;
+    const chestLean = Math.sin(beat * Math.PI * 0.5) * 0.012 * factor - throwDrive * 0.018
+      - THREE.MathUtils.clamp(reachLean.side * 0.6, -0.2, 0.2);
     const chestYaw = -throwDrive * 0.12 + millsMessSway;
     const targetZOffset = (leftWrist.z + rightWrist.z) / 2 - 0.38;
     const zShift = THREE.MathUtils.clamp(targetZOffset, -0.1, 0.15);
-    const chestPitch = bendAmount * Math.PI * 0.45;
+    const chestPitch = bendAmount * Math.PI * 0.45 + THREE.MathUtils.clamp(reachLean.forward * 0.6, -0.05, 0.2);
     const bendLowering = bendAmount * 0.35;
     // Bending down to the floor (`hipHinge` 0 to 1): the whole upper body pitches forward about
     // the hip joint while the hips sink and push back over the heels and the knees bend, the

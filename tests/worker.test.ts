@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/worker";
 
 function makeEnv() {
@@ -20,6 +20,47 @@ const post = (body: string) => new Request("https://example.test/api/generate-ro
 });
 
 describe("AI routine worker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Sends one request while KV refuses the first `refusals` writes to the shared daily count. */
+  async function postWhileKvRefuses(refusals: number) {
+    vi.useFakeTimers();
+    const env = makeEnv();
+    const put = env.RATE_LIMIT.put;
+    let refused = 0;
+    env.RATE_LIMIT.put = async (key, value) => {
+      if (key.startsWith("global:") && refused < refusals) {
+        // Another visitor's request got in first.
+        if (refused++ === 0) env.store.set(key, "5");
+        throw new Error("KV PUT failed: 429 Too Many Requests");
+      }
+      await put(key, value);
+    };
+    const pending = worker.fetch(post(JSON.stringify({ prompt: "3 balls" })), env);
+    await vi.runAllTimersAsync();
+    const count = (prefix: string) => [...env.store].find(([key]) => key.startsWith(prefix))?.[1];
+    return { env, response: await pending, count };
+  }
+
+  it("counts on from the other request when two write the shared count at once", async () => {
+    const { response, count } = await postWhileKvRefuses(1);
+    expect(response.status).toBe(200);
+    expect(count("global:")).toBe("6");
+    expect(count("ip:")).toBe("1");
+  });
+
+  it("refuses with a readable message, uncharged, when a request cannot be counted", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { env, response, count } = await postWhileKvRefuses(Infinity);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("try again") });
+    expect(count("ip:")).toBeUndefined();
+    expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["malformed JSON", "{"],
     ["an empty prompt", JSON.stringify({ prompt: "  " })],

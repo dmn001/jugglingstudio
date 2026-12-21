@@ -37,6 +37,8 @@ export type JugglingAudioOptions = {
    * impacts follow the camera. Without it the left hand is hard left and the right hard right.
    */
   handPlace?: (hand: Hand, seconds: number) => SoundPlace;
+  /** Props dropped along the way: from the first drop on nothing new is thrown. */
+  droppedBalls?: Map<number, { dropBeat: number }>;
   /** Binaural 3D sound for headphones, as the live Headphones setting. */
   hrtf?: boolean;
   /** Aborts the offline render at the next checkpoint and stops progress callbacks. */
@@ -127,6 +129,7 @@ export function collectRoutineSounds(
   regions: readonly FrameRegion[],
   totalSeconds: number,
   handPlace: (hand: Hand, seconds: number) => SoundPlace = (hand) => (hand === "left" ? -1 : 1),
+  droppedBalls?: Map<number, { dropBeat: number }>,
 ): RoutineSound[] {
   const sounds: RoutineSound[] = [];
   // One window per line, so each impact's intensity is worked out at the tempo of the
@@ -137,6 +140,7 @@ export function collectRoutineSounds(
       region.startBeat,
       region.endBeat,
       region.secondsPerBeat,
+      droppedBalls,
     );
     for (const sound of found) {
       const beat = sound.type === "catch"
@@ -317,7 +321,7 @@ export async function renderJugglingAudio(
   // scheduleInWindows): every catch and throw of a long routine built up front kept thousands
   // of nodes alive for the whole render, which then took minutes.
   const usedSuspendTimes = new Set<number>();
-  const sounds = options.volume === 0 ? [] : collectRoutineSounds(schedule, regions, totalSeconds, options.handPlace);
+  const sounds = options.volume === 0 ? [] : collectRoutineSounds(schedule, regions, totalSeconds, options.handPlace, options.droppedBalls);
   if (sounds.length > 0) scheduleInWindows(context, output, sounds, totalSeconds, (sound, bus) => {
     if (sound.type === "catch") {
       playJugglingCatch(context, bus, noise, sound.time, sound.intensity, sound.place, options.hrtf);

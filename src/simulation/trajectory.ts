@@ -73,6 +73,8 @@ const CATCH_VELOCITY_TRANSFER = 0.18;
  */
 const MAX_OVERHEAD_HAND_SPEED = 1.5;
 const MAX_CATCH_TRACKING_CORRECTION = 0.18;
+/** How far the hand goes after a throw with a planned landing error (see skill.ts). */
+const MAX_STRAY_REACH = 0.5;
 
 export function handPosition(
   hand: Hand,
@@ -743,6 +745,7 @@ function velocityBetween(
   start: THREE.Vector3,
   end: THREE.Vector3,
   target: THREE.Vector3,
+  errorYaw = 0,
 ): THREE.Vector3 {
   const spb = event.secondsPerBeat ?? secondsPerBeat;
   const durationSeconds = eventFlightBeats(event) * spb;
@@ -754,6 +757,10 @@ function velocityBetween(
   const deviation = throwVelocityDeviation(event);
   const maximumDeviation = 0.16 / durationSeconds;
   if (deviation.length() > maximumDeviation) deviation.setLength(maximumDeviation);
+  if (event.landingError) {
+    const { x, y, z } = event.landingError;
+    deviation.set(x, y, z).applyAxisAngle(YAW_AXIS, errorYaw).divideScalar(durationSeconds);
+  }
   target.add(deviation);
   if (atCatch) {
     target.y -=
@@ -785,7 +792,8 @@ export function ballEventVelocity(
   if (isHoldEvent(event)) {
     return target.set(0, 0, 0);
   }
-  return velocityBetween(event, secondsPerBeat, atCatch, ballReleasePosition(event), ballCatchPosition(event), target);
+  return velocityBetween(event, secondsPerBeat, atCatch, ballReleasePosition(event), ballCatchPosition(event), target,
+    event.catchYaw ?? event.yaw ?? 0);
 }
 
 export function predictedCatchPosition(
@@ -816,8 +824,9 @@ export function trackedCatchPosition(
   const nominal = eventCatchPosition(event);
   const correction = predictedCatchPosition(event, secondsPerBeat)
     .sub(nominal);
-  if (correction.length() > MAX_CATCH_TRACKING_CORRECTION) {
-    correction.setLength(MAX_CATCH_TRACKING_CORRECTION);
+  const reach = event.landingError ? MAX_STRAY_REACH : MAX_CATCH_TRACKING_CORRECTION;
+  if (correction.length() > reach) {
+    correction.setLength(reach);
   }
   return target.copy(nominal).add(correction);
 }
@@ -848,7 +857,8 @@ function followingThrow(event: ThrowEvent): ThrowEvent {
     hold: event.nextHold,
     throwIndex: event.throwIndex === undefined ? undefined : event.throwIndex + 1,
     patternBallCount: event.patternBallCount,
-    competence: event.competence,
+    competence: event.nextCompetence ?? event.competence,
+    landingError: event.nextLandingError,
     synchronous: event.nextSynchronous ?? event.synchronous,
     depthOffset: event.nextDepthOffset ?? event.depthOffset,
     fit: event.nextFit,

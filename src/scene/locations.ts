@@ -1,3 +1,4 @@
+import { createBirds } from "./skyBirds";
 import * as THREE from "three";
 import { buildSchedule } from "../core/buildSchedule";
 import { parseSiteswap } from "../core/parseSiteswap";
@@ -641,105 +642,6 @@ function createWildflowers(random: () => number): THREE.Group {
     meadow.add(mesh);
   }
   return meadow;
-}
-
-/** The most birds a flock can fly with; each pass flies with anywhere from one to this many. */
-const MAX_FLOCK = 15;
-
-/** A loose V of `size` birds (across, up, back), the leader first, each pair a little further back and out. */
-function vFormation(size: number, seed: number): [number, number, number][] {
-  const random = seededRandom(seed);
-  return Array.from({ length: size }, (_, index) => {
-    const rank = Math.ceil(index / 2), side = index % 2 === 1 ? -1 : 1;
-    return [
-      side * rank * (1.55 + random() * 0.2),
-      rank === 0 ? 0 : (random() - 0.4) * 0.6,
-      -rank * (1.4 + random() * 0.15),
-    ];
-  });
-}
-
-type FlockOptions = {
-  /** Seconds from one pass to the next, and how long a pass takes to cross. */
-  cycle?: number;
-  crossing?: number;
-  /** Seconds into the cycle the flock starts, so two flocks in one sky are not in step. */
-  delay?: number;
-  /** How high the flock flies, and the nearest and furthest beyond the juggler a pass crosses. */
-  height?: number;
-  distances?: readonly [number, number];
-  /** Seeds the V's shape and each pass's heading, distance and size, so a flock always flies the same way. */
-  seed?: number;
-};
-
-/**
- * A few birds flying over now and then: a loose V crossing the sky beyond the juggler from
- * the Front camera, its leader at the point, flapping and gliding by turns. Each pass picks
- * its own way across from the seed: either side first, angled up to 30 degrees towards or
- * away from the camera, nearer or further off, a little higher or lower, and with anywhere from
- * a lone bird to fifteen.
- */
-function createBirds(options: FlockOptions = {}): { group: THREE.Group; fly: (seconds: number) => void } {
-  const {
-    cycle = 33, crossing = 13, delay = 0, height = 19, distances = [48, 60], seed = 1,
-  } = options;
-  const forward = new THREE.Vector3();
-  const side = new THREE.Vector3();
-  const lead = new THREE.Vector3();
-  const group = new THREE.Group();
-  const material = new THREE.MeshStandardMaterial({ color: 0x2a2a2c, roughness: 0.8, side: THREE.DoubleSide });
-  const wing = new THREE.BufferGeometry();
-  wing.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0.12, 0, 0, -0.1, 0.48, 0, -0.06], 3));
-  wing.computeVertexNormals();
-  const body = new THREE.SphereGeometry(0.06, 6, 4);
-  body.scale(0.8, 0.7, 2.2);
-  const birds: { bird: THREE.Group; left: THREE.Mesh; right: THREE.Mesh; offset: THREE.Vector3; phase: number }[] = [];
-  vFormation(MAX_FLOCK, seed).forEach(([x, y, z], index) => {
-    const bird = new THREE.Group();
-    const left = new THREE.Mesh(wing, material);
-    left.scale.x = -1;
-    const right = new THREE.Mesh(wing, material);
-    bird.add(new THREE.Mesh(body, material), left, right);
-    group.add(bird);
-    birds.push({ bird, left, right, offset: new THREE.Vector3(x, y, z), phase: index * 1.3 });
-  });
-  group.visible = false;
-  const fly = (time: number): void => {
-    // Across in `crossing` seconds (thirteen on the lawn), then an empty sky until the next pass.
-    const seconds = time + delay;
-    const t = (seconds % cycle) / crossing;
-    group.visible = t < 1;
-    if (!group.visible) return;
-    // This pass's way across, drawn from the seed and the pass's number.
-    const pass = Math.floor(seconds / cycle);
-    const random = seededRandom(Math.imul(seed, 7919) + Math.imul(pass, 104729));
-    random();
-    // The angle from +x across the camera's view: either way, tilted up to 30 degrees.
-    const angle = (random() < 0.5 ? 0 : Math.PI) + (random() * 2 - 1) * THREE.MathUtils.degToRad(30);
-    const distance = THREE.MathUtils.lerp(Math.min(...distances), Math.max(...distances), random());
-    const rise = (random() * 2 - 1) * 3;
-    // The leader always flies; the rest of the V fills in behind them up to this pass's size.
-    const count = 1 + Math.floor(random() * MAX_FLOCK);
-    birds.forEach(({ bird }, index) => { bird.visible = index < count; });
-    forward.set(Math.cos(angle), 0, Math.sin(angle));
-    side.set(-forward.z, 0, forward.x);
-    // The path crosses a point straight out beyond the juggler, `distance` metres off.
-    lead.set(0, height + rise + Math.sin(t * Math.PI) * 3, -distance)
-      .addScaledVector(forward, THREE.MathUtils.lerp(-75, 75, t));
-    for (const { bird, left, right, offset, phase } of birds) {
-      // Trailing birds sit back along the way the flock flies, so the V's point leads.
-      bird.position.copy(lead).addScaledVector(forward, offset.z).addScaledVector(side, offset.x);
-      bird.position.y += offset.y;
-      // The body's length runs along z as built, so turn it to face the way it flies.
-      bird.rotation.y = Math.atan2(forward.x, forward.z);
-      // A few quick beats, then a glide with the wings held up a little.
-      const beating = Math.sin(seconds * 0.9 + phase) > -0.2;
-      const flap = beating ? Math.sin(seconds * 11 + phase * 2) * 0.65 : 0.18;
-      left.rotation.z = -flap;
-      right.rotation.z = flap;
-    }
-  };
-  return { group, fly };
 }
 
 /**

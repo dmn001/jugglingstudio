@@ -23,11 +23,13 @@ export function missChance(competence: number): number {
 }
 
 /**
- * Whether this throw's catch is missed. Holds, the opening props held at the start, and
+ * Whether this throw's catch is missed. An ordinary throw is missed only when it was planned to
+ * land out of reach (see skill.ts); the chance here is for the other styles and turns. Holds, the opening props held at the start, and
  * the short handed-across 1s and 2s are never missed: there is no catch to fumble.
  */
 export function isMissedCatch(event: ThrowEvent): boolean {
   if (isHoldEvent(event) || event.openingHold || event.value <= 2) return false;
+  if (event.landingError) return event.missed === true;
   return missRoll(event) < missChance(event.competence ?? 0.8);
 }
 

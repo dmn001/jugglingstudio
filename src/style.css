@@ -1254,6 +1254,30 @@ summary {
   background: #225276;
   box-shadow: inset 0 0 0 1px rgb(85 210 255 / 28%);
 }
+
+.skill-choice {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.3rem;
+  margin: 0.3rem 0 0.5rem;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.control-panel .skill-choice button {
+  padding: 6px 0;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.skill-choice b { display: block; font-size: 14px; }
+
+.skill-choice button[aria-pressed="true"] {
+  border-color: #55d2ff;
+  background: #225276;
+  box-shadow: inset 0 0 0 1px rgb(85 210 255 / 28%);
+}
 .control-panel select { padding: 7px; font-size: 12px; }
 .control-panel select option.separator:disabled { color: #b4c8e2; }
 .app-shell.sidebar-light .control-panel select option.separator:disabled { color: #4a5d75; }
@@ -2117,7 +2141,8 @@ summary {
 }
 
 .app-shell.sidebar-light .control-panel .presets button[aria-pressed="true"],
-.app-shell.sidebar-light .control-panel .music-choice button[aria-pressed="true"] {
+.app-shell.sidebar-light .control-panel .music-choice button[aria-pressed="true"],
+.app-shell.sidebar-light .control-panel .skill-choice button[aria-pressed="true"] {
   color: #062b54;
   background: #cfe6ff;
   border-color: #0b6bcb;

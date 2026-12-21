@@ -63,7 +63,7 @@ and it's juggled for you.
 ### Realistic juggling
 
 - **Real physics and inverse kinematics:** props follow ballistic flight, and the arms move to meet them.
-- **Adjustable skill:** go from a shaky beginner, with drops and pickups, to a clean expert. The variation is repeatable, so a routine plays the same way every time.
+- **Adjustable skill:** five levels, from a beginner who soon drops, through an average juggler who reaches for a stray throw and recovers, to perfect. The variation is repeatable, so restarting or exporting shows the same run again.
 - **Balls, clubs and rings:** modelled on real juggling props, with custom colours.
 - **Throw styles:** backcrosses, overheads, Mills Mess, body throws (Alberts and Treblas), flats, showers and half-showers.
 - **Turns:** 180°, 360°, 720° and two-stage 720°.

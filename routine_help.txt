@@ -184,18 +184,21 @@ club / clubs / ball / balls / ring / rings
 
 competence 100 / jc 100 / comp 100
               The juggler competence for the whole routine, from 0 to 100, as the
-              Juggler competence slider sets it; jc and comp are shorthand, and a
-              % sign is optional. A setting only: it adds no throws. Very high
+              Juggler skill buttons set it: 100 is Perfect, 95 Solid (the usual),
+              75 Average, 50 Shaky and 25 Beginner. A number in between plays as
+              the level nearest to it. Below 95 a throw goes astray now and then,
+              and may be dropped. jc and comp are shorthand, and a % sign is
+              optional. A setting only: it adds no throws. Very high
               throws only stay clear at perfect throws, so a routine such as
 
                   jc 100
                   z club
                   flats
 
-              juggles at 100% whatever the slider says. The slider shows the
-              routine's value while it plays and goes back to where it was when
-              another routine or a pattern loads; moving the slider during the
-              routine keeps your value instead.
+              juggles at 100% whatever the buttons say. The buttons show the
+              routine's value while it plays and go back to where they were when
+              another routine or a pattern loads; choosing a level during the
+              routine keeps your choice instead.
 
 lawn / squash court / gym / conference room / beach / rooftop / studio
               The location the routine is filmed in, as the Location picker sets
