@@ -1,5 +1,5 @@
 import { insertTurn } from "./core/insertTurn";
-import { changeSky } from "./scene/skyBirds";
+import { setSky } from "./scene/skyBirds";
 import { SKILL_LEVELS, skillLevelFor } from "./simulation/skill";
 import {
   scheduledTurns,
@@ -1702,7 +1702,7 @@ function openLinkedPattern(): void {
 }
 
 function loadPattern(source: string, options: { keepCamera?: boolean } = {}): void {
-  changeSky();
+  setSky(source);
   // Only the one load straight after a pick-up starts cold.
   const startCold = startNextPatternCold;
   startNextPatternCold = false;
@@ -4251,6 +4251,10 @@ async function shareRoutine(): Promise<void> {
     script,
     prop: currentProp(),
     location: locationBeforeRoutine ?? renderer.getLocation(),
+    skill: skillLevelFor(competenceBeforeRoutine ?? Number(competence.value)).level,
+    movement: movement.value,
+    spins: clubSpinSelect.value,
+    view: renderer.getCameraView(),
   });
   const page = window.location.hostname === "appassets.androidplatform.net"
     ? PUBLIC_ADDRESS
@@ -4292,6 +4296,16 @@ function openSharedRoutine(shared: SharedRoutine | "damaged"): void {
   leaveRoutinePlayback();
   applyLinkedProp(shared.prop ?? null);
   applyLinkedLocation(shared.location);
+  // A setting the link leaves out was at its usual value when the link was made.
+  showCompetence((SKILL_LEVELS.find(({ level }) => level === shared.skill) ?? skillLevelFor(95)).percent);
+  if (setLinkedSelect("movement", shared.movement ?? "standing")) renderer.setMovement(movement.value as "standing" | MovementPath);
+  if (setLinkedSelect("club-spin", shared.spins ?? "auto")) {
+    setGlobalSpinOverride(clubSpinSelect.value === "auto" ? "auto" : Number(clubSpinSelect.value) as SpinOverride);
+  }
+  // Each line has a style of its own; the picker's would still tint the odd throw.
+  setLinkedSelect("throw-style", "standard");
+  // Where the script names cameras, it takes over from here at its first.
+  applyCameraView((shared.view ?? "front") as CameraView);
   loadRoutineIntoEditor("", { script: shared.script, name: shared.name ?? "" });
   routineSelect.value = "";
   addressRoutineHash = sharedRoutineHash(shared);
@@ -5365,7 +5379,6 @@ function actSettings(act: RoutineActSpec): RoutineActSettings {
 async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act.script): Promise<void> {
   const script = act.script;
   if (!script.trim()) return;
-  changeSky();
 
   // A camera the viewer has moved by hand stays where they put it: the new schedule would
   // otherwise re-fit it to its view's own framing. A camera line in the script still takes it.
@@ -5381,6 +5394,8 @@ async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act
     propSelect.dispatchEvent(new Event("change"));
   }
   activeRoutineActs = savedActs;
+  // After the prop change, whose own pattern has another sky. Every act shares the routine's.
+  setSky(fullScript);
   // The prop change loads the pattern in the siteswap box, which sets the catch width for
   // that pattern; a routine is set up for its own lines instead, before the build, which is
   // checked at the width it will be juggled at.
@@ -6038,8 +6053,10 @@ async function exportRoutineVideo(): Promise<void> {
         signal: passAbort.signal,
       });
     };
+    // As long as the picture, which runs on past the last catch for the trick list to finish.
+    const pictureSeconds = (act: ExportAct) => Math.ceil(regionsDurationSeconds(act.walkRegions) * frameRate - 1e-6) / frameRate;
     const audioPending = soundWanted && support.audio && audioTrackModule
-      ? Promise.all(exportActs.map((act, idx) => renderBaseTrack(act, act.regions, act.totalSeconds,
+      ? Promise.all(exportActs.map((act, idx) => renderBaseTrack(act, act.regions, pictureSeconds(act),
         exportActs.slice(0, idx).reduce((sum, earlier) => sum + regionsDurationSeconds(earlier.walkRegions), 0), undefined,
         fraction => {
           if (!passAbort.signal.aborted) setExportAudioProgress((idx + fraction) / exportActs.length);
@@ -6324,7 +6341,7 @@ async function exportRoutineVideo(): Promise<void> {
         }
         const take = takes[i];
         const act = exportActs[take.actIndex];
-        const takeSeconds = take.drop === undefined ? act.totalSeconds : take.frames / frameRate;
+        const takeSeconds = take.frames / frameRate;
         // The tracks made alongside the frames expect no drops, so they fit only up to the first.
         let track = firstDrop < 0 || i < firstDrop
           ? baseTracks[take.actIndex]

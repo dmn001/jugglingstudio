@@ -28,6 +28,10 @@ describe("exported routine sounds", () => {
     expect(sounds[sounds.length - 1].time).toBeCloseTo(4.938, 3);
   });
 
+  it("adds no throws or catches when the soundtrack runs on to the end of the picture", () => {
+    expect(collectRoutineSounds(routine.schedule, regions, totalSeconds + 1)).toEqual(sounds);
+  });
+
   it("throws nothing new after a drop, and never catches the dropped prop again", () => {
     const { ballId, catchBeat: beat } = routine.schedule.events.filter(event => event.beat >= 0 && event.value === 3)[2];
     const heard = collectRoutineSounds(routine.schedule, regions, totalSeconds, undefined, new Map([[ballId, { dropBeat: beat }]]));

@@ -438,8 +438,12 @@ function* createLawn(anisotropy: number): Build<THREE.Group> {
     },
   }));
   yield "lawn: grass tufts";
-  const flock = createBirds();
-  group.add(flock.group);
+  const flocks = [
+    createBirds({ seed: 1, cycle: 31 }),
+    createBirds({ seed: 2, cycle: 43, height: 19, distances: [54, 68] }),
+    createBirds({ seed: 3, cycle: 37, kinds: ["swallow", "pigeon", "gull", "crow"] }),
+  ];
+  for (const flock of flocks) group.add(flock.group);
   yield "lawn: birds";
   // Rabbits on the meadow and butterflies over the flowers.
   const life = createParkLife(lawnGroundHeight, LAWN_RADIUS, HIDING_TREE);
@@ -450,7 +454,7 @@ function* createLawn(anisotropy: number): Build<THREE.Group> {
   group.userData.onEnterLocation = () => life.resetGiant();
   group.userData.updateLocation = (beat: number, secondsPerBeat = 60 / 130, environmentSeconds?: number) => {
     const seconds = environmentSeconds ?? beat * secondsPerBeat;
-    flock.fly(seconds);
+    for (const flock of flocks) flock.fly(seconds);
     scenery.update(seconds);
     life.update(seconds);
   };
@@ -2124,11 +2128,12 @@ function* createBeach(anisotropy: number): Build<THREE.Group> {
   yield "beach: driftwood";
   group.add(yield* createDuneGrass(random, built));
 
-  // Two flocks over the sea, against the sunset, never crossing at the same moment.
+  // Streams of birds over the sea, against the sunset, out of step.
   yield "beach: dune grass";
   const flocks = [
-    createBirds({ seed: 41, cycle: 26, crossing: 14, height: 9, distances: [55, 70] }),
-    createBirds({ seed: 42, cycle: 31, crossing: 12, delay: 15, height: 13, distances: [80, 64] }),
+    createBirds({ seed: 41, cycle: 29, height: 11, distances: [55, 70], kinds: ["gull", "swallow", "crow"] }),
+    createBirds({ seed: 42, cycle: 37, height: 13, distances: [64, 80], kinds: ["gull", "goose", "heron"] }),
+    createBirds({ seed: 45, cycle: 43, height: 12, distances: [58, 72], kinds: ["gull"] }),
   ];
   for (const flock of flocks) group.add(flock.group);
 
@@ -3544,11 +3549,12 @@ function* createRooftop(anisotropy: number): Build<THREE.Group> {
     beacon.visible = (seconds + 0.6) % 1.3 < 0.2;
   };
 
-  // Birds heading home over the skyline in the last of the light, two flocks out of step.
+  // Birds over the skyline in the last of the light, the streams out of step.
   yield "rooftop: airliner";
   const flocks = [
-    createBirds({ seed: 43, cycle: 28, crossing: 13, height: 9, distances: [52, 66] }),
-    createBirds({ seed: 44, cycle: 35, crossing: 11, delay: 17, height: 13, distances: [75, 58] }),
+    createBirds({ seed: 43, cycle: 29, height: 11, distances: [52, 66], kinds: ["pigeon", "starling", "swallow", "crow"] }),
+    createBirds({ seed: 44, cycle: 37, height: 13, distances: [58, 75], kinds: ["gull", "goose", "crow", "buzzard"] }),
+    createBirds({ seed: 46, cycle: 43, height: 12, distances: [54, 68], kinds: ["pigeon", "swallow", "gull"] }),
   ];
   for (const flock of flocks) group.add(flock.group);
 

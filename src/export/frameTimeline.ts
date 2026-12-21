@@ -60,9 +60,9 @@ export function regionsDurationSeconds(regions: readonly FrameRegion[]): number 
  * finish - a script's last line ends when the routine ends, so a walk that stopped on that beat
  * would end a frame before its own last trick turned green.
  *
- * The routine's own list is left untouched, because it is what the soundtrack's timing and the
- * pass's length in seconds are measured against: stretching it would move the last line's
- * catches and lengthen the audio to match.
+ * The routine's own list is left untouched, because it is what the soundtrack's timing is
+ * measured against: stretching it could bring in catches from past the routine's end. The
+ * soundtrack is still made as long as the picture, so the place goes on being heard.
  */
 export function withSignOffTail(regions: readonly FrameRegion[], tailBeats: number): FrameRegion[] {
   if (regions.length === 0 || !(tailBeats > 0)) return [...regions];

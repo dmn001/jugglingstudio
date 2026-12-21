@@ -335,7 +335,8 @@ Type anything you like: the lists that open are only suggestions.
                   line and Esc closes the list.
   Pop out         opens the script in a window you can move and resize. Playing the
                   routine closes it.
-  Share           copies a link that opens the routine. The script is in the link itself.
+  Share           copies a link that opens the routine. The script is in the link itself,
+                  with the skill, movement, club spins and camera when you have changed them.
   Click a word    to swap it. Clicking the 5 in "5 clubs" changes how many clubs there
                   are. Clicking 645 lists other popular 5-object siteswaps, and
                   clicking x2 changes how many times the line repeats.

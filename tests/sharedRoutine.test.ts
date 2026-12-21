@@ -9,7 +9,7 @@ const firstFormat = (data: unknown) =>
 describe("routines shared in a link", () => {
   it("are readable", () => {
     expect(sharedRoutineHash({ script: "5 clubs\n645 backcrosses\n360 x2", prop: "club", location: "lawn" }))
-      .toBe("#r=5_clubs~645_backcrosses~360_x2");
+      .toBe("#r=5_clubs~645_backcrosses~360_x2&v=1");
   });
 
   it("come back exactly as they were sent", () => {
@@ -28,10 +28,27 @@ describe("routines shared in a link", () => {
   });
 
   it("name the prop only when the script does not, and the location only when it is not the lawn", () => {
-    expect(sharedRoutineHash({ script: "5\n645", prop: "ring", location: "beach" })).toBe("#r=5~645&prop=ring&location=beach");
+    expect(sharedRoutineHash({ script: "5\n645", prop: "ring", location: "beach" })).toBe("#r=5~645&prop=ring&location=beach&v=1");
     expect(readSharedRoutine("#r=5~645&prop=ring&location=beach")).toEqual({ script: "5\n645", prop: "ring", location: "beach" });
     // The first line plays with whatever the sidebar says, whatever comes later.
     expect(sharedRoutineHash({ script: "5\n5 clubs", prop: "ball", location: "lawn" })).toContain("&prop=ball");
+  });
+
+  it("carry the skill, movement and spins only when they are not the usual ones", () => {
+    const usual = { script: "5 clubs", location: "lawn" };
+    expect(sharedRoutineHash({ ...usual, skill: 4, movement: "standing", spins: "auto" })).toBe("#r=5_clubs&v=1");
+    const changed = { ...usual, skill: 3, movement: "stroll", spins: "2", view: "side" };
+    expect(sharedRoutineHash(changed)).toBe("#r=5_clubs&skill=3&movement=stroll&spins=2&view=side&v=1");
+    expect(readSharedRoutine(sharedRoutineHash(changed))).toEqual(changed);
+    // What the script sets itself, or has no clubs to use, stays out.
+    expect(sharedRoutineHash({ script: "jc 50\n5 balls", location: "lawn", skill: 3, spins: "2" })).toBe("#r=jc_50~5_balls&v=1");
+    expect(sharedRoutineHash({ ...usual, script: "5 clubs, camera back", view: "side" })).not.toContain("view");
+    expect(sharedRoutineHash({ ...usual, view: "front" })).toBe("#r=5_clubs&v=1");
+  });
+
+  it("open without a setting that makes no sense, or from before links had a version", () => {
+    expect(readSharedRoutine("#r=5_clubs&skill=9&movement=fly&spins=x&v=1")).toEqual({ script: "5 clubs", location: "lawn" });
+    expect(readSharedRoutine("#r=5_clubs")).toEqual(readSharedRoutine("#r=5_clubs&v=1"));
   });
 
   it("survive an editor that escapes underscores", () => {
