@@ -99,23 +99,19 @@ describe("routine script", () => {
       Number.isFinite(event.catchBeat) && event.beat > move.resumeBeat && event.style === "standard")).toBe(true);
   });
 
-  it("throws a turn no higher for the pattern on the line after it", () => {
-    setPropType("club");
-    /** The longest flight of the turn's own throws, in seconds. */
-    const turnFlight = (from: string, turn: string, to: string) => {
-      const { schedule, regions } = buildRoutineScript(`club\n${from}\n${turn}\n${to}`);
-      return Math.max(...regionThrows(schedule, regions[1]).filter(event => !isHoldEvent(event))
-        .map(event => (throwContactBeat(event) - throwReleaseBeat(event)) * event.secondsPerBeat!));
-    };
-    for (const from of ["5", "744", "(6x,4)*"]) {
-      for (const turn of ["360", "3 up 360"]) {
-        const intoCascade = turnFlight(from, turn, "5");
-        for (const to of ["97531", "744", "8444", "91"]) {
-          expect(turnFlight(from, turn, to), `${from}, ${turn}, ${to}`).toBeLessThan(intoCascade * 1.05);
-        }
-      }
-    }
-  });
+  // A test for each routine, because a slow GitHub runner takes too long over all of them at once.
+  it.each(["5", "744", "(6x,4)*"].flatMap(from => ["360", "3 up 360"].flatMap(turn =>
+    ["97531", "744", "8444", "91"].map(to => [from, turn, to]))))(
+    "throws a turn no higher for the pattern after it: %s, %s, %s", (from, turn, to) => {
+      setPropType("club");
+      /** The longest flight of the turn's own throws, in seconds. */
+      const turnFlight = (next: string) => {
+        const { schedule, regions } = buildRoutineScript(`club\n${from}\n${turn}\n${next}`);
+        return Math.max(...regionThrows(schedule, regions[1]).filter(event => !isHoldEvent(event))
+          .map(event => (throwContactBeat(event) - throwReleaseBeat(event)) * event.secondsPerBeat!));
+      };
+      expect(turnFlight(to)).toBeLessThan(turnFlight("5") * 1.05);
+    });
 
   it("shows only its own throws on the lines around a turn", () => {
     setPropType("club");
