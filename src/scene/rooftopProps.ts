@@ -530,7 +530,7 @@ function softRound(): THREE.CanvasTexture {
 }
 
 /** Soft spots of light that always face the camera, added to what is behind them: halos, and steam lit by the lamps. */
-function billboards(count: number): { mesh: THREE.InstancedMesh; set(i: number, at: THREE.Vector3, size: number, colour: number, strength: number): void } {
+export function billboards(count: number): { mesh: THREE.InstancedMesh; set(i: number, at: THREE.Vector3, size: number, colour: number, strength: number): void } {
   const material = new THREE.MeshBasicMaterial({
     map: softRound(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
   });

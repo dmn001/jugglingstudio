@@ -26,6 +26,8 @@ import {
   setPropType,
   throwContactBeat,
   throwReleaseBeat,
+  LONGEST_FLIGHT_BEATS,
+  throwsBetween,
 } from "../simulation/trajectory";
 import { CLUB_GRIP_Y, ProceduralJuggler } from "./ProceduralJuggler";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -38,10 +40,13 @@ import { createParkProps, onFlowerBed, PARK_BENCHES } from "./parkProps";
 import { createBeachLife } from "./beachLife";
 import { createBeachProps } from "./beachProps";
 import { createDuskSkyline } from "./duskSkyline";
+import { addHoopFrame, addWallFittings, createGymKit, createGymLamps, createGymSun, createScuffs, GYM_WINDOWS, shineLikeVarnish, wallShade } from "./gymFittings";
+import { Pieces } from "./pieces";
 import { createRooftopLife } from "./rooftopLife";
 import { createRooftopProps, ROOFTOP_SEATS } from "./rooftopProps";
 import { stepDroppedProp, type DroppedProp, type DropKind } from "../simulation/dropPhysics";
-import { heldBallOffsets } from "../simulation/heldBallLayout";
+import { heldBallOffsets, heldBallReleaseSlotOrder } from "../simulation/heldBallLayout";
+import { planWobble, SKILL_LEVELS, wobbleLean, type SkillLevel } from "../simulation/skill";
 import { pickupFootStep } from "../simulation/pickupWalk";
 import { BALL_RADIUS_METRES, EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "../simulation/physicalModel";
 import { WAVE_PERIOD, WAVELENGTH, swashEdge, swashRun, waveSize } from "../simulation/waveTiming";
@@ -159,14 +164,14 @@ export const LOCATION_LOOKS: Record<LocationId, LocationLook> = {
     exposure: 1.02,
     // The shadow covers the whole hall, so every background juggler casts a real one.
     key: {
-      colour: 0xf7fbff,
-      intensity: 2.3,
-      position: [-4.5, 9.5, 4.0],
+      colour: 0xfff4e2,
+      intensity: 2.8,
+      position: [-4.5, 6.0, 4.0],
       shadowArea: { centre: [5.5, 0, 6.5], halfSize: 25, normalBias: 0.03 },
     },
-    fill: { sky: 0xe9f1ff, ground: 0xded8ce, intensity: 0.62 },
+    fill: { sky: 0xe9f1ff, ground: 0xded8ce, intensity: 0.46 },
     environment: { ceiling: 0xdce3ec, floor: 0xa67846 },
-    environmentIntensity: 0.62,
+    environmentIntensity: 0.52,
   },
   // A hotel ballroom set up for a juggling show: warm stage lighting on the
   // black stage backdrop, white-oak linear ceiling and walls, and patterned carpet.
@@ -1189,9 +1194,9 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   yield* buildNormalCanvas(gymWallCanvas(), GYM_WALL_NORMAL_STRENGTH);
   const sideWall = gymWallMaterial(anisotropy, HALL.length);
   yield "sportshall: wall";
-  // Glossy, as a varnished sports floor is: the lights and windows shine along it.
+  // Varnished, but worn: the lights and windows only show in it softly.
   yield* paintWood("hall");
-  const floor = woodMaterial("hall", anisotropy, [HALL.width / 1.6, HALL.length / 2.2], 0.26);
+  const floor = shineLikeVarnish(woodMaterial("hall", anisotropy, [HALL.width / 1.6, HALL.length / 2.2], 0.34));
   yield "sportshall: floor";
   const group = createRoomShellWithWalls({
     width: HALL.width,
@@ -1235,8 +1240,8 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
     const wall = endWalls.get(end)!;
     const z = end * (halfL - 0.025);
     const rotY = end === -1 ? 0 : Math.PI;
-    for (const x of [-9.6, -4.8, 0, 4.8, 9.6]) {
-      addPanel(wall, 3.6, 1.9, windowMat, new THREE.Vector3(x, 9.6, z), 0, rotY);
+    for (const x of GYM_WINDOWS.across) {
+      addPanel(wall, GYM_WINDOWS.wide, GYM_WINDOWS.tall, windowMat, new THREE.Vector3(x, GYM_WINDOWS.y, z), 0, rotY);
     }
 
     // Royal-blue padded safety wall mats behind each basketball goal.
@@ -1261,8 +1266,13 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   for (const side of [-1, 1]) for (const z of [-15, -9, -3, 3, 9, 15]) {
     addColumn(sideWalls.get(side)!, side * (halfW - 0.19), z);
   }
+  yield* addWallFittings(endWalls, sideWalls, anisotropy);
   // Each wall's own pieces are merged among themselves; the hall's merge leaves them apart.
   yield "sportshall: walls";
+  for (const side of [-1, 1]) {
+    endWalls.get(side)!.add(wallShade(HALL, true, side));
+    sideWalls.get(side)!.add(wallShade(HALL, false, side));
+  }
   for (const wall of cutaways) yield* mergeStaticMeshes(wall);
   group.userData.cutaways = cutaways;
 
@@ -1292,34 +1302,59 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   // which corresponds to local (6.5, 1.5, -5.5) before the hall's 90° rotation and offset.
   yield "sportshall: bleachers";
   const gymJugglerLocal = new THREE.Vector3(6.5, 1.5, -5.5);
-  const gymSpectators: { side: -1 | 1; tier: number; z: number; style: number }[] = [
+  // In twos and threes, most watching the juggler: some sit forward, some lean back, some clap,
+  // and a few talk to whoever is beside them (`to` is that neighbour's place along the row).
+  const manners = {
+    lap: {},
+    forward: { lean: 0.36, hands: new THREE.Vector3(0.05, 0.13, 0.37) },
+    back: { lean: -0.2, hands: new THREE.Vector3(0.3, 0.0, -0.2) },
+    clap: { lean: 0.03, hands: new THREE.Vector3(0.05, 0.42, 0.27) },
+  };
+  const gymSpectators: { side: -1 | 1; tier: number; z: number; style: number; manner?: keyof typeof manners; to?: number }[] = [
     // Spectators on the rear bleachers behind the juggler (visible in Front / 3/4 / Wide views).
     { side: 1, tier: 1, z: -8.2, style: 0 },
-    { side: 1, tier: 2, z: -5.6, style: 1 },
-    { side: 1, tier: 1, z: -3.1, style: 2 },
-    { side: 1, tier: 3, z: -1.2, style: 3 },
+    { side: 1, tier: 2, z: -5.6, style: 1, manner: "forward" },
+    { side: 1, tier: 1, z: -3.1, style: 2, manner: "clap" },
+    { side: 1, tier: 3, z: -1.2, style: 3, manner: "back" },
+    { side: 1, tier: 3, z: -0.5, style: 4 },
+    { side: 1, tier: 1, z: 2.7, style: 5, to: 3.4 },
+    { side: 1, tier: 1, z: 3.4, style: 0, manner: "forward", to: 2.7 },
+    { side: 1, tier: 2, z: 6.4, style: 2, manner: "back" },
+    { side: 1, tier: 0, z: 9.3, style: 1, manner: "forward" },
     // Spectators on the front bleachers across the court that the juggler faces.
-    { side: -1, tier: 1, z: -8.6, style: 4 },
-    { side: -1, tier: 2, z: -6.2, style: 5 },
+    { side: -1, tier: 1, z: -8.6, style: 4, manner: "clap" },
+    { side: -1, tier: 1, z: -7.9, style: 3 },
+    { side: -1, tier: 2, z: -6.2, style: 5, manner: "forward" },
     { side: -1, tier: 1, z: -4.4, style: 0 },
-    { side: -1, tier: 3, z: -2.0, style: 2 },
-    { side: -1, tier: 2, z: 0.8, style: 1 },
+    { side: -1, tier: 3, z: -3.9, style: 1, to: -3.2 },
+    { side: -1, tier: 3, z: -3.2, style: 2, manner: "back", to: -3.9 },
+    { side: -1, tier: 2, z: 0.8, style: 1, manner: "clap" },
+    { side: -1, tier: 2, z: 1.5, style: 4 },
+    { side: -1, tier: 0, z: 4.1, style: 5, manner: "forward" },
+    { side: -1, tier: 3, z: 6.0, style: 0, manner: "back" },
+    { side: -1, tier: 1, z: 8.7, style: 3, to: 9.4 },
+    { side: -1, tier: 1, z: 9.4, style: 2, manner: "forward" },
   ];
-  const crowd = new THREE.Group();
+  const near = new THREE.Group(), far = new THREE.Group();
   for (const spec of gymSpectators) {
     const seatX = spec.side * (halfW - (tiers - spec.tier - 0.5) * 0.42 - 0.04);
     const footY = spec.tier * 0.38 + (spec.tier > 0 ? 0.045 : 0);
     const seatHeight = (spec.tier + 1) * 0.38 + 0.045 - footY;
-    const toJugglerX = gymJugglerLocal.x - seatX;
-    const toJugglerZ = gymJugglerLocal.z - spec.z;
-    const yaw = Math.atan2(toJugglerX, toJugglerZ);
-    addSeatedSpectator(crowd, seatX, footY, spec.z, yaw, seatHeight, gymJugglerLocal, spec.style);
+    // Their legs point straight out over the step in front, a little towards what they watch.
+    const looking = spec.to === undefined ? gymJugglerLocal
+      : new THREE.Vector3(seatX - spec.side * 0.25, footY + seatHeight + 0.72, spec.to);
+    const watched = Math.atan2(gymJugglerLocal.x - seatX, gymJugglerLocal.z - spec.z);
+    const outward = -spec.side * Math.PI / 2;
+    const yaw = outward + THREE.MathUtils.clamp(Math.atan2(Math.sin(watched - outward), Math.cos(watched - outward)), -0.55, 0.55);
+    addSeatedSpectator(spec.side === 1 && spec.z < 0 ? near : far, seatX, footY, spec.z, yaw, seatHeight, looking, spec.style, manners[spec.manner ?? "lap"]);
     yield "sportshall: spectator";
   }
   // The gym's people are all well off across the court: drawn in less detail (see distantGeometry).
   yield "sportshall: spectators";
-  instanceStillPeople(crowd, true);
-  group.add(crowd);
+  instanceStillPeople(near, true);
+  instanceStillPeople(far, true, true);
+  far.traverse(part => { part.castShadow = false; });
+  group.add(near, far);
 
   // Background jugglers walking around the rest of the open basketball court while juggling.
   yield "sportshall: crowd batches";
@@ -1331,7 +1366,6 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   yield "sportshall: gym jugglers";
   const roof = cutawayWall(new THREE.Vector3(0, HALL.height, 0), new THREE.Vector3(0, 1, 0));
   const trussMat = new THREE.MeshStandardMaterial({ color: 0x424a52, roughness: 0.7, metalness: 0.3 });
-  const light = flatMaterial(0xffffff);
   for (const z of [-15, -9, -3, 3, 9, 15]) {
     const topChord = new THREE.Mesh(new THREE.BoxGeometry(HALL.width - 0.4, 0.16, 0.18), trussMat);
     topChord.position.set(0, HALL.height - 0.12, z);
@@ -1340,16 +1374,10 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
     bottomChord.position.set(0, HALL.height - 0.85, z);
     roof.add(bottomChord);
   }
-  for (const x of [-8, -2.7, 2.7, 8]) {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 30), light);
-    strip.position.set(x, HALL.height - 0.92, 0);
-    roof.add(strip);
-  }
-  yield* mergeStaticMeshes(roof);
-
+  roof.add(createGymLamps());
   // Basketball backboards, rims and nets suspended at both ends of the court.
   yield "sportshall: roof";
-  const strutMat = new THREE.MeshStandardMaterial({ color: 0x2c3238, roughness: 0.6, metalness: 0.4 });
+  const frames = new Pieces(), braces = new Pieces();
   const boardGlass = new THREE.MeshStandardMaterial({
     color: 0xeaf2f8, roughness: 0.2, transparent: true, opacity: 0.55, side: THREE.DoubleSide,
   });
@@ -1364,11 +1392,7 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
     const boardZ = end * (14 - 1.2 + 0.02);
     const faceZ = boardZ - end * 0.03;
     const rotY = end === -1 ? 0 : Math.PI;
-    for (const sx of [-0.65, 0.65]) {
-      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, HALL.height - 3.3, 8), strutMat);
-      strut.position.set(sx, 3.3 + (HALL.height - 3.3) / 2, boardZ + end * 0.15);
-      group.add(strut);
-    }
+    addHoopFrame(frames, braces, end, boardZ);
     const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.05, 0.04), boardGlass);
     board.position.set(0, 3.42, boardZ);
     group.add(board);
@@ -1393,11 +1417,20 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
     group.add(net);
   }
 
-  // Painted multi-sport court markings on the gym floor.
+  const frameMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 });
+  group.add(frames.mesh(frameMat));
+  // Above the light from the windows, so they throw no shadow.
+  const braced = braces.mesh(frameMat);
+  braced.castShadow = false;
+  roof.add(braced);
+  yield* mergeStaticMeshes(roof);
+
+  // Painted multi-sport court markings on the gym floor, under the same varnish as the boards.
   yield "sportshall: hoops";
-  const white = lineMaterial(0xf2f5f8);
-  const keyBlue = lineMaterial(0x1f456e);
-  const yellow = lineMaterial(0xe0b636);
+  const white = shineLikeVarnish(lineMaterial(0xf2f5f8));
+  const keyBlue = shineLikeVarnish(lineMaterial(0x1f456e));
+  const yellow = shineLikeVarnish(lineMaterial(0xe0b636));
+  const green = shineLikeVarnish(lineMaterial(0x2c7d4f));
   const courtW = 15;
   const courtL = 28;
   // FIBA court markings, 5 cm lines. The 28 x 15 m playing court is measured to the inner
@@ -1473,6 +1506,19 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   for (const z of [-6.7, -1.98, 1.98, 6.7, -5.94, 5.94]) floorLine(6.1, badmintonLine, yellow, 0, z, 0.0035);
   for (const x of [-3.05, -2.59, 2.59, 3.05]) floorLine(badmintonLine, 13.4, yellow, x, 0, 0.0035);
   for (const end of [-1, 1]) floorLine(badmintonLine, 6.7 - 1.98, yellow, 0, end * (1.98 + 6.7) / 2, 0.0035);
+
+  // Volleyball court in green, 5 cm lines: 18 x 9 m, with the attack lines 3 m from the net.
+  for (const z of [-9, -3, 3, 9]) floorLine(9, line, green, 0, z, 0.003);
+  for (const x of [-4.5, 4.5]) floorLine(line, 18, green, x, 0, 0.003);
+
+  yield "sportshall: volleyball";
+  // The way the hall's key light travels, turned into the hall's own space (see the end of this function).
+  const [keyX, keyY, keyZ] = LOCATION_LOOKS["sports-hall"].key.position;
+  const sun = createGymSun({ across: keyZ / keyY, along: -keyX / keyY });
+  group.add(createScuffs(), sun.hall);
+  sideWalls.get(1)!.add(sun.wall);
+  yield "sportshall: light";
+  group.add(createGymKit());
 
   // Rotate the gymnasium 90° around Y so the juggler (facing +z at the origin) faces across
   // the court toward the bleachers instead of down the basketball court toward the hoop, and
@@ -4201,6 +4247,7 @@ function addSeatedSpectator(
   seatHeight: number,
   lookTarget: THREE.Vector3,
   styleIndex: number,
+  manner: { lean?: number; hands?: THREE.Vector3 } = {},
 ): void {
   const person = new ProceduralJuggler();
   person.group.position.set(x, footY, z);
@@ -4216,7 +4263,8 @@ function addSeatedSpectator(
     shortsColor: palette.shorts,
     capColor: palette.cap,
     bareHeaded: palette.bareHeaded,
-    lean: -0.03,
+    lean: manner.lean ?? -0.03,
+    hands: manner.hands,
   });
   // Marked for instanceStillPeople, which draws every seated person in a group together.
   person.group.userData.stillPerson = true;
@@ -5082,12 +5130,18 @@ function* addSeatedCrowd(parent: THREE.Group, seats: readonly CrowdSeat[], lookT
 }
 
 /**
- * The average gap the drops are drawn at, in seconds. A juggler who dropped recently skips the
- * next one drawn for them, so the drops land about a minute apart across the hall.
+ * How long a gym juggler of each skill usually lasts between drops with up to five props, in
+ * seconds. Every prop past five shortens it.
  */
-const GYM_DROP_MEAN_GAP = 50;
-/** How long after one of their drops a juggler is left alone, in seconds. */
-const GYM_DROP_REST = 40;
+const GYM_DROP_GAP: Record<SkillLevel["level"], number> = { 1: 28, 2: 45, 3: 80, 4: 240, 5: 400 };
+const GYM_DROP_PER_PROP = 1.2;
+/** The least time between one juggler's drops being drawn, in seconds: a walk to pick up and a start. */
+const GYM_DROP_REST = 16;
+/** The bleachers' front edge, in metres from the middle of the hall, and how far along it they run. */
+const GYM_BLEACHER_X = 11.75;
+const GYM_BLEACHER_Z = 11.2;
+/** Where the main juggler stands in the hall. */
+const GYM_MAIN_PLACE = { x: 6.5, z: -5.5 };
 /** How fast a juggler walks to a dropped prop and back, in metres a second, and the shortest walk. */
 const GYM_WALK_SPEED = 1.3;
 const GYM_SHORTEST_WALK = 0.9;
@@ -5123,6 +5177,8 @@ type HandEvent = Schedule["events"][number];
 /** A schedule with its throws sorted by hand, as the hand poses read them. */
 type GymTrack = {
   schedule: Schedule;
+  /** The throws near a beat, all and by hand: enough to pose from without looking through the whole run each frame. */
+  near: Record<"all" | Hand, (beat: number) => HandEvent[]>;
   outgoingByHand: Record<Hand, HandEvent[]>;
   incomingByReleaseBeat: Record<Hand, Map<number, HandEvent>>;
 };
@@ -5130,23 +5186,85 @@ type GymTrack = {
 function trackOf(schedule: Schedule): GymTrack {
   const outgoingByHand: Record<Hand, HandEvent[]> = { left: [], right: [] };
   const incomingByReleaseBeat: Record<Hand, Map<number, HandEvent>> = { left: new Map(), right: new Map() };
+  // A held start's props are held before it begins: marked as opening holds, and left out of the
+  // hands' own events, so the hands rest and then scoop into each first throw.
+  for (const events of schedule.eventsByBall.values()) {
+    const first = events[0];
+    if (first?.beat === 0 && first.value === 2 && Number.isFinite(first.catchBeat)) first.openingHold = true;
+  }
   for (const ev of schedule.events) {
     ev.patternBallCount = schedule.ballCount;
-    if (ev.value <= 0) continue;
+    if (ev.value <= 0 || ev.openingHold) continue;
     outgoingByHand[ev.sourceHand].push(ev);
     incomingByReleaseBeat[ev.destinationHand].set(ev.catchBeat, ev);
   }
-  // A held start's props are held before it begins: marked as opening holds, as a routine
-  // started from the hands marks them, so each hand scoops into its first throw from them.
-  for (const events of schedule.eventsByBall.values()) {
-    const first = events[0];
-    if (!first || first.beat !== 0 || first.value !== 2 || !Number.isFinite(first.catchBeat)) continue;
-    first.openingHold = true;
-    incomingByReleaseBeat[first.sourceHand].set(first.catchBeat, first);
-  }
   outgoingByHand.left.sort((a, b) => a.beat - b.beat);
   outgoingByHand.right.sort((a, b) => a.beat - b.beat);
-  return { schedule, outgoingByHand, incomingByReleaseBeat };
+  const near = { all: nearBeat(schedule.events), left: nearBeat(outgoingByHand.left), right: nearBeat(outgoingByHand.right) };
+  return { schedule, near, outgoingByHand, incomingByReleaseBeat };
+}
+
+/** Finds the throws from 16 beats before a beat to 16 after, longer than any flight or hold of the gym's patterns. */
+function nearBeat(events: readonly HandEvent[]): (beat: number) => HandEvent[] {
+  const spans = new Map<number, HandEvent[]>();
+  return beat => {
+    const span = Math.floor(beat / 8);
+    let found = spans.get(span);
+    if (!found) spans.set(span, found = events.filter(event => event.beat >= span * 8 - 16 && event.beat < span * 8 + 24));
+    return found;
+  };
+}
+
+/**
+ * Leaves a run without mistakes before `from` and after `to`: it goes round in a loop and is joined
+ * part way through after a drop, and the hands and props have to be in the same place either side.
+ * A stray too wide to reach is brought in to the edge of it: the gym's drops are planned apart.
+ */
+function steadyEnds(schedule: Schedule, from: number, to: number): void {
+  for (const events of schedule.eventsByBall.values()) {
+    events.forEach((event, index) => {
+      if (event.beat < from || event.beat >= to) {
+        delete event.landingError;
+        event.competence = 1;
+      } else if (event.landingError) {
+        const { x, y, z } = event.landingError;
+        const within = Math.min(1, 0.42 / Math.max(1e-6, Math.hypot(x, y, z)));
+        event.landingError = { x: x * within, y: y * within, z: z * within };
+      }
+      delete event.missed;
+      if (index === 0) return;
+      events[index - 1].nextLandingError = event.landingError;
+      events[index - 1].nextCompetence = event.competence;
+    });
+  }
+}
+
+/** Beats until every prop of an asynchronous pattern is back at the same throw from the same hand. */
+function roundBeats(values: readonly number[]): number {
+  let beats = values.length * 2;
+  for (let from = 0; from < values.length; from++) {
+    if (values[from] === 0) continue;
+    let orbit = 0;
+    do orbit += values[(from + orbit) % values.length]; while (orbit % values.length !== 0 || (from + orbit) % values.length !== from);
+    let both = beats;
+    while (both % orbit !== 0) both += beats;
+    beats = both;
+  }
+  return beats;
+}
+
+/** Where each prop of a held start sits in its hand, by ball, the first to be thrown on top. */
+function startSlots(schedule: Schedule): Map<number, THREE.Vector3> {
+  const slots = new Map<number, THREE.Vector3>();
+  for (const hand of ["left", "right"] as const) {
+    const held = [...schedule.eventsByBall].map(([ballId, events]) => ({ ballId, first: events[0] }))
+      .filter(({ first }) => first?.openingHold && first.sourceHand === hand)
+      .sort((a, b) => a.first.catchBeat - b.first.catchBeat);
+    const offsets = heldBallOffsets(held.length);
+    const order = heldBallReleaseSlotOrder(held.length);
+    held.forEach(({ ballId }, index) => slots.set(ballId, offsets[order[index]]));
+  }
+  return slots;
 }
 
 /**
@@ -5170,11 +5288,8 @@ type GymDropPlan = {
   /** Seconds into the drop of the bad throw, and of the collision (if any). */
   releaseAt: number;
   hitAt: number | undefined;
-  /** The props (indices) that fall: the badly thrown one, and the one it hits. */
-  bad: number;
-  hit: number | undefined;
-  /** The throw the hit prop is on. */
-  hitEvent: HandEvent | undefined;
+  /** The throws the fallen props were already on, each followed until `until` (seconds in), when it falls. */
+  flights: Map<number, { event: HandEvent; until: number }>;
   /** The juggler (index) it is. */
   actor: number;
   /** How each fallen prop sets off, and the collision that kicks it, for simulating its fall. */
@@ -5219,8 +5334,8 @@ const GYM_SQUEAK_CHANCE = 0.008;
 type GymFallSample = { at: number; position: THREE.Vector3; quaternion: THREE.Quaternion };
 
 /**
- * Adds 14 background jugglers across the open gym court who juggle balls, clubs and
- * rings using the exact same siteswap scheduler, hand trajectories, wrist/finger IK,
+ * Adds 18 background jugglers across the open gym court, from beginners chasing three props to
+ * people running seven and nine, who juggle balls, clubs and rings using the exact same siteswap scheduler, hand trajectories, wrist/finger IK,
  * club spin physics and planted-stance walking feet as the main juggler. Driven each
  * frame via `group.userData.updateLocation(beat)`.
  */
@@ -5242,21 +5357,27 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     prop: "ball" | "club" | "ring";
     color: number;
     style: number;
+    skill: SkillLevel["level"];
+    nerve?: number;
   }[] = [
-    { cx: -2.0, cz: -4.2, rx: 1.5, rz: 2.3, freqX: 0.016, freqZ: 0.032, phase: 0.4, pattern: "3", prop: "club", color: 0xe84838, style: 1 },
-    { cx: -5.4, cz: -7.6, rx: 1.4, rz: 2.2, freqX: 0.014, freqZ: 0.014, phase: 2.1, pattern: "5", prop: "ball", color: 0xf4b632, style: 2 },
-    { cx: -2.6, cz: 2.4, rx: 1.6, rz: 2.5, freqX: 0.015, freqZ: 0.030, phase: 4.0, pattern: "4", prop: "ring", color: 0x36b878, style: 3 },
-    { cx: 1.8, cz: 5.2, rx: 1.5, rz: 2.3, freqX: 0.014, freqZ: 0.028, phase: 1.2, pattern: "423", prop: "club", color: 0x4ca6f8, style: 5 },
-    { cx: -6.8, cz: -1.4, rx: 1.2, rz: 2.1, freqX: 0.015, freqZ: 0.015, phase: 0.9, pattern: "5", prop: "ring", color: 0xf06292, style: 0 },
-    { cx: -6.4, cz: 6.4, rx: 1.3, rz: 2.2, freqX: 0.013, freqZ: 0.026, phase: 3.1, pattern: "441", prop: "ball", color: 0xff8a3d, style: 4 },
-    { cx: -1.4, cz: 9.2, rx: 1.6, rz: 2.0, freqX: 0.016, freqZ: 0.016, phase: 5.0, pattern: "3", prop: "club", color: 0x9c6ade, style: 6 },
-    { cx: 4.2, cz: 9.4, rx: 1.5, rz: 1.9, freqX: 0.014, freqZ: 0.028, phase: 2.6, pattern: "531", prop: "ball", color: 0x26c6da, style: 7 },
-    { cx: 6.6, cz: 3.4, rx: 1.3, rz: 2.2, freqX: 0.015, freqZ: 0.015, phase: 1.7, pattern: "4", prop: "club", color: 0xd4e157, style: 1 },
-    { cx: 1.5, cz: -1.5, rx: 1.3, rz: 1.8, freqX: 0.014, freqZ: 0.028, phase: 4.5, pattern: "3", prop: "ring", color: 0xffca28, style: 2 },
-    { cx: 0.6, cz: -8.6, rx: 1.5, rz: 2.0, freqX: 0.015, freqZ: 0.015, phase: 0.2, pattern: "534", prop: "ball", color: 0xef5350, style: 3 },
-    { cx: 5.4, cz: -10.8, rx: 1.4, rz: 1.8, freqX: 0.013, freqZ: 0.026, phase: 3.7, pattern: "3", prop: "club", color: 0x42a5f5, style: 4 },
-    { cx: -3.8, cz: -11.6, rx: 1.5, rz: 1.8, freqX: 0.015, freqZ: 0.015, phase: 5.5, pattern: "4", prop: "ring", color: 0x66bb6a, style: 5 },
-    { cx: -6.8, cz: 11.4, rx: 1.2, rz: 1.8, freqX: 0.014, freqZ: 0.028, phase: 2.3, pattern: "645", prop: "ball", color: 0xab47bc, style: 6 },
+    { cx: -2.0, cz: -4.2, rx: 1.5, rz: 2.3, freqX: 0.016, freqZ: 0.032, phase: 0.4, pattern: "3", prop: "club", color: 0xe84838, style: 1, skill: 1 },
+    { cx: -5.4, cz: -7.6, rx: 1.4, rz: 2.2, freqX: 0.014, freqZ: 0.014, phase: 2.1, pattern: "7", prop: "ball", color: 0xf4b632, style: 2, skill: 4 },
+    { cx: -2.6, cz: 2.4, rx: 1.6, rz: 2.5, freqX: 0.015, freqZ: 0.03, phase: 4.0, pattern: "5", prop: "ring", color: 0x36b878, style: 3, skill: 4 },
+    { cx: 1.8, cz: 5.2, rx: 1.5, rz: 2.3, freqX: 0.014, freqZ: 0.028, phase: 1.2, pattern: "5", prop: "club", color: 0x4ca6f8, style: 5, skill: 4 },
+    { cx: -6.8, cz: -1.4, rx: 1.2, rz: 2.1, freqX: 0.015, freqZ: 0.015, phase: 0.9, pattern: "7", prop: "ring", color: 0xf06292, style: 0, skill: 4 },
+    { cx: -6.4, cz: 6.4, rx: 1.3, rz: 2.2, freqX: 0.013, freqZ: 0.026, phase: 3.1, pattern: "5", prop: "ball", color: 0xff8a3d, style: 4, skill: 2 },
+    { cx: -1.4, cz: 9.2, rx: 1.6, rz: 2.0, freqX: 0.016, freqZ: 0.016, phase: 5.0, pattern: "3", prop: "club", color: 0x9c6ade, style: 6, skill: 2 },
+    { cx: 4.2, cz: 9.4, rx: 1.5, rz: 1.9, freqX: 0.014, freqZ: 0.028, phase: 2.6, pattern: "9", prop: "ball", color: 0x26c6da, style: 7, skill: 4 },
+    { cx: 6.6, cz: 3.4, rx: 1.3, rz: 2.2, freqX: 0.015, freqZ: 0.015, phase: 1.7, pattern: "5", prop: "club", color: 0xd4e157, style: 1, skill: 3 },
+    { cx: 1.5, cz: -1.5, rx: 1.3, rz: 1.8, freqX: 0.014, freqZ: 0.028, phase: 4.5, pattern: "3", prop: "ball", color: 0xffca28, style: 2, skill: 1 },
+    { cx: 0.6, cz: -8.6, rx: 1.5, rz: 2.0, freqX: 0.015, freqZ: 0.015, phase: 0.2, pattern: "5", prop: "ball", color: 0xef5350, style: 3, skill: 3 },
+    { cx: 5.4, cz: -10.8, rx: 1.4, rz: 1.8, freqX: 0.013, freqZ: 0.026, phase: 3.7, pattern: "7", prop: "club", color: 0x42a5f5, style: 4, skill: 4, nerve: 0.1 },
+    { cx: -3.6, cz: -13.0, rx: 1.5, rz: 1.4, freqX: 0.015, freqZ: 0.015, phase: 5.5, pattern: "4", prop: "ring", color: 0x66bb6a, style: 5, skill: 2 },
+    { cx: -6.8, cz: 11.4, rx: 1.2, rz: 1.8, freqX: 0.014, freqZ: 0.028, phase: 2.3, pattern: "97531", prop: "ball", color: 0xab47bc, style: 6, skill: 5 },
+    { cx: 9.4, cz: 8.6, rx: 0.8, rz: 1.9, freqX: 0.014, freqZ: 0.028, phase: 3.3, pattern: "3", prop: "ball", color: 0xec407a, style: 0, skill: 1 },
+    { cx: -9.6, cz: 2.8, rx: 0.7, rz: 2.1, freqX: 0.015, freqZ: 0.03, phase: 1.1, pattern: "4", prop: "club", color: 0xff7043, style: 3, skill: 3 },
+    { cx: -9.7, cz: -6.4, rx: 0.7, rz: 2.0, freqX: 0.013, freqZ: 0.026, phase: 4.8, pattern: "8", prop: "ball", color: 0x9ccc65, style: 5, skill: 4 },
+    { cx: 1.4, cz: 14.9, rx: 2.0, rz: 0.9, freqX: 0.015, freqZ: 0.03, phase: 0.7, pattern: "645", prop: "club", color: 0x26a69a, style: 2, skill: 4 },
   ];
 
   const { ballGeo, ringGeo, clubBulbGeo, clubKnobGeo, clubHandleGeo, clubTapeGeo, clubCapGeo, whiteMat, darkMat } =
@@ -5280,7 +5401,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       else if (mat.name === "shorts") mat.color.setHex(palette.shorts);
       else if (child.parent?.name === "baseball-cap") mat.color.setHex(palette.cap);
     });
-    // Swap the bending shirt for the rigid chest so all 14 shirts instance into one draw call
+    // Swap the bending shirt for the rigid chest so all their shirts instance into one draw call
     // and stay out of the scene graph, while keeping full fingers and hands.
     useRigidShirt(juggler.group);
     // Not added to the scene: the rig is posed here and drawn through the instanced crowd
@@ -5288,7 +5409,11 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
 
     const parsed = parseSiteswap(cfg.pattern);
     const period = parsed.values.length;
-    const loopBeats = 24 * 2 * period;
+    const maxThrow = Math.max(...parsed.values);
+    // The loop ends with every prop back where it began. Below solid the throws wander, so it is
+    // longer before the same mistakes come round.
+    const round = roundBeats(parsed.values);
+    const loopBeats = round * Math.ceil((cfg.skill < 4 ? 180 : 45) / round);
     const schedule = buildSchedule(parsed, { durationBeats: 16 + loopBeats + 24 });
     const individualVariation = 1 + ((idx % 5) - 2) * 0.025;
     const spb = 60 / (defaultTempoForSiteswap(parsed.values) * individualVariation);
@@ -5297,11 +5422,13 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     // After picking up a drop the juggler starts again from the props held in the hands, as a
     // juggler does, then runs on into the loop above once the pattern has settled: at beat
     // `warm` of the start the loop takes over at `join`, a beat with the same throw and hand.
-    const maxThrow = Math.max(...parsed.values);
     const warm = 4 + schedule.ballCount + 2 * maxThrow + 2 * period;
     const cold = trackOf(buildSchedule(parsed, { coldStart: true, durationBeats: warm + 32 }));
     let join = 16 + 2 * maxThrow;
     while (((join - (warm - 4)) % period + period) % period !== 0 || (join - warm) % 2 !== 0) join += 1;
+    if (cfg.skill < 4) planWobble(schedule, SKILL_LEVELS[cfg.skill - 1].percent / 100, -1, idx);
+    steadyEnds(schedule, join + 2, 16 + loopBeats - maxThrow - 2);
+    steadyEnds(cold.schedule, Infinity, Infinity);
     // Which loop prop each started prop is from `join` on: the one making the same throw.
     const coldFromLoop = new Map<number, number>();
     for (const [ballId, events] of cold.schedule.eventsByBall) {
@@ -5339,6 +5466,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       incomingByReleaseBeat,
       loop,
       cold,
+      startSlots: startSlots(cold.schedule),
       warm,
       join,
       coldFromLoop,
@@ -5369,7 +5497,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
   }
   yield "gym: crowd";
 
-  // Scratch math objects reused across the 14 background jugglers each frame to avoid GC churn.
+  // Scratch math objects reused across the background jugglers each frame to avoid GC churn.
   const ringYawQuat = new THREE.Quaternion().setFromAxisAngle(upAxis, Math.PI * 0.5);
   const scratchRootQuat = new THREE.Quaternion();
   const scratchClubQuat = new THREE.Quaternion();
@@ -5429,28 +5557,25 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     return out;
   };
 
-  // Now and then, about once a minute across the hall, one of them drops: a throw goes wrong
-  // and hits a prop already in the air, the two fall, and every other prop carries on along
-  // its own path and is caught. The juggler waits for the fallen props to come to rest, walks
-  // over and picks each up, walks back to where they were and starts again from the props in
-  // their hands. Their own clock stands still through the drop, so their path picks up
-  // exactly where it left off. Seeded, so an export of the same routine has the same drops.
+  // Each of them drops now and then, the less skilled and those with the most props oftenest: a
+  // throw goes wrong and hits a prop already in the air, the two fall, and every other prop
+  // carries on along its own path and is caught, all but one or two of a high number. The
+  // juggler waits for the fallen props to come to rest, walks over and picks each up, walks back
+  // to where they were and starts again from the props in their hands. Their own clock stands
+  // still through the drop, so their path picks up exactly where it left off. Seeded, so an
+  // export of the same routine has the same drops.
   const drops: GymDrop[] = [];
-  {
-    const random = seededRandom(20261124);
-    const free = configs.map(() => -Infinity);
-    for (let time = 20; time < 3 * 3600;) {
-      time += -Math.log(1 - random()) * GYM_DROP_MEAN_GAP;
-      const actor = Math.floor(random() * configs.length);
-      const prop = random();
-      const direction = random() * Math.PI * 2;
-      if (time < free[actor]) continue;
-      free[actor] = time + GYM_DROP_REST;
-      drops.push({ actor, start: time, prop, direction });
+  for (const [actor, { cfg, schedule }] of actors.entries()) {
+    const random = seededRandom(20261124 + actor * 977);
+    const gap = GYM_DROP_GAP[cfg.skill] / (1 + GYM_DROP_PER_PROP * Math.max(0, schedule.ballCount - 5));
+    for (let time = 4 + random() * gap; time < 3 * 3600; time += GYM_DROP_REST + random() * 2 * Math.max(4, gap - GYM_DROP_REST)) {
+      drops.push({ actor, start: time, prop: random(), direction: random() * Math.PI * 2 });
     }
   }
-  // When each drop happens, for checking the hall without waiting for one.
+  drops.sort((a, b) => a.start - b.start);
+  // When each drop happens, and the figures and their props, for checking the hall.
   group.userData.gymDrops = drops;
+  group.userData.gymFigures = actors.map(({ cfg, juggler, props }) => ({ pattern: cfg.pattern, prop: cfg.prop, skill: cfg.skill, figure: juggler.group, props }));
   const plansByActor: GymDropPlan[][] = configs.map(() => []);
   /** Drops still to be worked out, soonest first: the seeded ones, and knocks from falling props. */
   let queue: GymDrop[] = [];
@@ -5490,7 +5615,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
         if (!drop.knock) enqueue({ ...drop, start: end + 2 });
         continue;
       }
-      const plan = makePlan(drop.actor, drop, drop.start, plans);
+      const plan = clearestPlan(drop, plans);
       plans.push(plan);
       for (const knock of plan.knocks) {
         enqueue({ actor: knock.actor, start: plan.start + knock.at, prop: 0, direction: 0, knock: { point: knock.point, velocity: knock.velocity } });
@@ -5709,9 +5834,8 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     const side = new THREE.Vector3(Math.cos(episode.direction), 0, Math.sin(episode.direction));
     const launches: GymDropPlan["launches"] = new Map();
     let bad: number;
-    let hit: number | undefined;
     let hitAt: number | undefined;
-    let hitEvent: HandEvent | undefined;
+    const flights: GymDropPlan["flights"] = new Map();
     if (!badEvent) {
       // Knocked: the prop nearest where it struck is sent on its way with some of the blow, in
       // the air or out of the hand.
@@ -5757,11 +5881,11 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       const badVelocity = new THREE.Vector3();
       if (target) {
         const [hitBall, event] = target;
-        hitEvent = event;
-        hit = entry.propOf(hitBall);
+        const hit = entry.propOf(hitBall);
         const flight = throwContactBeat(event) - releaseBeat;
         const hitBeat = releaseBeat + THREE.MathUtils.clamp(flight * 0.4, 0.6, flight - 0.6);
         hitAt = secondsAt(hitBeat);
+        flights.set(hit, { event, until: hitAt });
         const t = hitAt - releaseAt;
         const hitFrom = toWorld(sampleThrow(event, hitBeat, spb));
         // The bad throw is aimed, wrongly, so it meets the other prop side on: under gravity
@@ -5816,6 +5940,32 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       }
     }
 
+    // With a high number up, one or two more slip through the hands in the scramble.
+    if (badEvent) {
+      const scrambled = [...eventsNow]
+        .filter(([ballId, ev]) => !launches.has(entry.propOf(ballId)) && ballId !== badEvent.ballId && flying(ev) && throwContactBeat(ev) > releaseBeat + 0.8)
+        .sort((a, b) => throwContactBeat(b[1]) - throwContactBeat(a[1]))
+        .slice(0, Math.floor(Math.max(0, actor.schedule.ballCount - 5) / 2 + 0.5));
+      for (const [ballId, event] of scrambled) {
+        const contactBeat = throwContactBeat(event);
+        const until = secondsAt(contactBeat) - 0.03;
+        const at = contactBeat - 0.03 / spb;
+        const position = toWorld(sampleThrow(event, at, spb));
+        const before = toWorld(sampleThrow(event, at - 0.02, spb));
+        // Off the fingers, out in front.
+        const velocity = position.clone().sub(before).divideScalar(0.02 * spb).multiplyScalar(0.55)
+          .add(new THREE.Vector3(Math.sin(root.yaw), 0, Math.cos(root.yaw)).multiplyScalar(0.5 + episode.prop * 0.6))
+          .addScaledVector(side, 0.4);
+        const prop = entry.propOf(ballId);
+        flights.set(prop, { event, until });
+        launches.set(prop, {
+          from: until,
+          body: { position, velocity, angularVelocity: new THREE.Vector3().crossVectors(upAxis, velocity).multiplyScalar(2), quaternion: releaseQuaternion(event.destinationHand) },
+          kicks: [],
+        });
+      }
+    }
+
     // The falls. A prop that flies into another juggler bounces off them and knocks them in
     // turn; into the main juggler too, while playing live.
     const knocks: GymDropPlan["knocks"] = [];
@@ -5827,6 +5977,22 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     const struck = new Set<number>();
     let mainStruck = false;
     const bump = (at: number, body: DroppedProp): GymKick | undefined => {
+      // Off the front of the bleachers.
+      const { x, z } = body.position;
+      if (Math.abs(x) > GYM_BLEACHER_X && Math.abs(z) < GYM_BLEACHER_Z && body.position.y < 1.9 && body.velocity.x * x > 0) {
+        const velocity = body.velocity.clone();
+        velocity.x *= -0.4;
+        return { at, velocity, spin: body.angularVelocity.clone().multiplyScalar(0.5) };
+      }
+      // Off the walls, and the kit along the foot of them.
+      const outX = Math.abs(x) > HALL.width / 2 - 1.9 && body.velocity.x * x > 0;
+      const outZ = Math.abs(z) > HALL.length / 2 - 1.3 && body.velocity.z * z > 0;
+      if (outX || outZ) {
+        const velocity = body.velocity.clone();
+        if (outX) velocity.x *= -0.4;
+        if (outZ) velocity.z *= -0.4;
+        return { at, velocity, spin: body.angularVelocity.clone().multiplyScalar(0.5) };
+      }
       if (body.position.y < BODY_LOW || body.position.y > BODY_HIGH) return undefined;
       for (const other of neighbours) {
         const velocity = bounceOffBody(body.position, body.velocity, bodyAt(other, start + at));
@@ -5871,7 +6037,8 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
         kept.set(prop, { event: ev, hand, caughtAt: -Infinity });
       }
     }
-    const walkAt = Math.max(Math.max(handFree.left, handFree.right) + 0.5, (hitAt ?? releaseAt) + 1.4);
+    const nerve = seededRandom(Math.floor(start * 977) + actorIndex)() < (cfg.nerve ?? 0) ? 20 : 0;
+    const walkAt = Math.max(Math.max(handFree.left, handFree.right) + 0.5, Math.max(hitAt ?? releaseAt, ...[...flights.values()].map(flight => flight.until)) + 1) + nerve;
 
     // The fallen props go into whichever hands leave the props split as the held start wants them.
     const startHand = (ballId: number): Hand => cold.schedule.eventsByBall.get(ballId)?.[0]?.sourceHand ?? "right";
@@ -5939,11 +6106,40 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     setLiveFit(previousFit);
 
     return {
-      actor: actorIndex, start, entry, home, homeYaw: root.yaw, walkBeat, releaseAt, hitAt, bad, hit, hitEvent,
+      actor: actorIndex, start, entry, home, homeYaw: root.yaw, walkBeat, releaseAt, hitAt, flights,
       kept, handFree, walkAt, pickHands, exit, launches, fall, legs, stoops, turnAt, duration, knocks, mainHits,
     };
   };
 
+  /** How near the walk of a drop comes to anyone else in the hall, the main juggler's place or the bleachers. */
+  const walkClearance = (plan: GymDropPlan): number => {
+    let clearance = Infinity;
+    for (let elapsed = plan.walkAt; elapsed < plan.turnAt; elapsed += 0.25) {
+      const body = dropBodyAt(plan, elapsed);
+      if (Math.abs(body.x) > GYM_BLEACHER_X - 0.3 && Math.abs(body.z) < GYM_BLEACHER_Z + 0.3) return 0;
+      clearance = Math.min(clearance, Math.hypot(body.x - GYM_MAIN_PLACE.x, body.z - GYM_MAIN_PLACE.z) - 1);
+      for (let other = 0; other < actors.length; other++) {
+        if (other !== plan.actor) clearance = Math.min(clearance, bodyAt(other, plan.start + elapsed).distanceTo(body));
+      }
+    }
+    return clearance;
+  };
+  /** The drop played out so that the walk keeps clear of everyone: with the props knocked another way if need be. */
+  const clearestPlan = (drop: GymDrop, plans: readonly GymDropPlan[]): GymDropPlan => {
+    let best = makePlan(drop.actor, drop, drop.start, plans);
+    if (drop.knock) return best;
+    let clearance = walkClearance(best);
+    for (let turn = 1; turn < 10 && clearance < 1; turn++) {
+      const plan = makePlan(drop.actor, { ...drop, direction: drop.direction + turn * 2.4 }, drop.start, plans);
+      const clear = walkClearance(plan);
+      if (clear > clearance) [best, clearance] = [plan, clear];
+    }
+    return best;
+  };
+
+  /** The same kind of throw between the same hands: a prop's catch carries on as the loop comes round to it. */
+  const sameThrow = (a: HandEvent | undefined, b: HandEvent): boolean =>
+    a === b || (a !== undefined && a.value === b.value && a.sourceHand === b.sourceHand && a.destinationHand === b.destinationHand);
   /**
    * Poses one prop from its event: in the air on its path, or in a hand. `inHand` keeps it in
    * that hand whatever the event says, at `offset` from the hand's centre.
@@ -5968,7 +6164,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       if (cfg.prop === "club") {
         const grippingLocal = juggler.getPropQuaternionInHand(hand);
         const arrivingLocal =
-          ev && !isHoldEvent(ev) && propObj.userData.clubCatchEvent === ev
+          ev && !isHoldEvent(ev) && sameThrow(propObj.userData.clubCatchEvent, ev)
             ? (propObj.userData.clubCatchLocalQuat as THREE.Quaternion | undefined)
             : undefined;
         const settle =
@@ -6059,6 +6255,12 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     }
   };
 
+  /** How far a juggler leans after a wide throw, at a beat of `track`. */
+  const leanAt = (actor: (typeof actors)[number], track: GymTrack, beat: number): { side: number; forward: number } =>
+    actor.cfg.skill < 4
+      ? wobbleLean(throwsBetween(track.schedule.events, beat - LONGEST_FLIGHT_BEATS, beat), beat)
+      : { side: 0, forward: 0 };
+
   /** Poses a juggler juggling, and their props, at a phase of their pattern. */
   const poseJuggling = (
     actor: (typeof actors)[number],
@@ -6070,7 +6272,8 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
   ): void => {
     const { juggler, spb, props } = actor;
     const { track, beat: localBeat } = phase;
-    const { outgoingByHand, incomingByReleaseBeat, schedule } = track;
+    const { incomingByReleaseBeat, schedule } = track;
+    const outgoingByHand = { left: track.near.left(localBeat), right: track.near.right(localBeat) };
     juggler.group.position.set(root.x, 0, root.z);
     juggler.group.rotation.y = root.yaw;
     const rootQuat = scratchRootQuat.setFromAxisAngle(upAxis, root.yaw);
@@ -6107,12 +6310,17 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       false,
       leftFoot,
       rightFoot,
+      0, undefined, undefined, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      leanAt(actor, track, localBeat),
     );
 
     for (const [ballId, events] of schedule.eventsByBall) {
       const ev = eventAtBeat(events, localBeat);
       if (!ev) continue;
-      poseProp(actor, props[phase.propOf(ballId)], ev, localBeat, root.yaw, rootQuat);
+      // Held at a start each prop has its own place in the hand, and moves into the palm to be thrown.
+      const slot = ev.openingHold ? actor.startSlots.get(ballId) : undefined;
+      const inHand = slot && { hand: ev.sourceHand, offset: slot.clone().multiplyScalar(ease((ev.catchBeat - localBeat) / 0.8)) };
+      poseProp(actor, props[phase.propOf(ballId)], ev, localBeat, root.yaw, rootQuat, inHand);
     }
   };
 
@@ -6144,7 +6352,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     // it up, then walking back home and turning to face the way they were going.
     const position = plan.home.clone();
     let yaw = plan.homeYaw;
-    let walking: { from: THREE.Vector3; to: THREE.Vector3; travelled: number } | undefined;
+    let walking: { from: THREE.Vector3; to: THREE.Vector3; travelled: number; since: number; left: number; facing: number; heading: number; first: boolean } | undefined;
     let hinge = 0;
     let reach: THREE.Vector3 | undefined;
     let reachHand: Hand | undefined;
@@ -6154,7 +6362,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       if (elapsed < leg.end) {
         const u = ease((elapsed - leg.start) / (leg.end - leg.start));
         position.lerpVectors(leg.from, leg.to, u);
-        walking = { from: leg.from, to: leg.to, travelled: u * leg.from.distanceTo(leg.to) };
+        walking = { from: leg.from, to: leg.to, travelled: u * leg.from.distanceTo(leg.to), since: elapsed - leg.start, left: leg.end - elapsed, facing, heading: leg.heading, first: index === 0 };
         yaw = blendAngle(facing, leg.heading, (elapsed - leg.start) / 0.5);
         break;
       }
@@ -6181,7 +6389,13 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
         const along = walking.to.clone().sub(walking.from).setY(0).normalize();
         const across = new THREE.Vector3(along.z, 0, -along.x);
         const foot = pickupFootStep(walking.travelled, which > 0 ? 0 : 0.5, length);
-        return walking.from.clone().addScaledVector(along, foot.along).addScaledVector(across, which * 0.1625).setY(foot.lift);
+        const step = walking.from.clone().addScaledVector(along, foot.along).addScaledVector(across, which * 0.1625).setY(foot.lift);
+        const stood = (at: THREE.Vector3, turned: number): THREE.Vector3 =>
+          at.clone().add(new THREE.Vector3(which * 0.1625, 0, -0.025).applyAxisAngle(upAxis, turned));
+        // Out of where the feet stood before the walk, and into where they stand after it.
+        if (walking.since < 0.4) step.lerp(walking.first ? frozenFeet[index] : stood(walking.from, walking.facing), 1 - ease(walking.since / 0.4));
+        if (walking.left < 0.4) step.lerp(stood(walking.to, walking.heading), 1 - ease(walking.left / 0.4));
+        return step;
       }
       if (elapsed < plan.walkAt) return frozenFeet[index].clone();
       const standing = position.clone().addScaledVector(side, which * 0.1625).addScaledVector(forward, -0.025).setY(0);
@@ -6200,9 +6414,9 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       let palm = 0;
       if (free < 1) {
         const b = plan.entry.beat + at / spb;
-        target.copy(sampleHandTarget(hand, track.outgoingByHand[hand], track.incomingByReleaseBeat[hand], b, spb)).lerp(hold[hand], free);
-        grip = THREE.MathUtils.lerp(sampleHandGrip(track.outgoingByHand[hand], track.incomingByReleaseBeat[hand], b), 1, free);
-        palm = (1 - free) * sampleOneThrowPalmTurn(track.outgoingByHand[hand], b);
+        target.copy(sampleHandTarget(hand, track.near[hand](b), track.incomingByReleaseBeat[hand], b, spb)).lerp(hold[hand], free);
+        grip = THREE.MathUtils.lerp(sampleHandGrip(track.near[hand](b), track.incomingByReleaseBeat[hand], b), 1, free);
+        palm = (1 - free) * sampleOneThrowPalmTurn(track.near[hand](b), b);
       }
       const into = restart(at);
       if (into > 0) {
@@ -6216,13 +6430,17 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     const dt = 0.02;
     const leftVel = left.target.clone().sub(handAt("left", elapsed - dt).target).divideScalar(dt);
     const rightVel = right.target.clone().sub(handAt("right", elapsed - dt).target).divideScalar(dt);
+    // Straightening up from any lean the pattern left them in.
+    const upright = 1 - ease((elapsed - plan.releaseAt) / 0.6);
+    const lean = leanAt(actor, track, beat);
     juggler.group.position.copy(position);
     juggler.group.rotation.y = yaw;
     juggler.update(
       left.target, right.target, leftVel, rightVel, left.grip, right.grip, left.palm, right.palm,
       beat, track.schedule.ballCount, 0, -0.12, zero, zero, false,
       feet[0], feet[1], 0, reach, reach ? reachHand : undefined,
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, hinge,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, hinge, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      { side: lean.side * upright, forward: lean.forward * upright },
     );
 
     // The props: the rest on their own paths until caught, then held; the fallen ones on
@@ -6237,13 +6455,14 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     for (const [prop, hand] of plan.pickHands) {
       if (elapsed >= pickedAt.get(prop)!) holding[hand].push(prop);
     }
-    // Held props sit side by side in the hand, closing up as the held start begins.
-    const spread = 1 - restart(elapsed);
+    // Held props sit side by side in the hand, each moving to its place for the held start.
+    const settling = restart(elapsed);
+    const slotOf = new Map([...plan.exit].map(([ballId, prop]) => [prop, actor.startSlots.get(ballId)]));
     for (const hand of ["left", "right"] as const) {
       const offsets = heldBallOffsets(holding[hand].length);
       holding[hand].forEach((prop, k) => {
         const propObj = props[prop];
-        poseProp(actor, propObj, plan.kept.get(prop)?.event, beat, yaw, turn, { hand, offset: offsets[k].clone().multiplyScalar(spread) });
+        poseProp(actor, propObj, plan.kept.get(prop)?.event, beat, yaw, turn, { hand, offset: offsets[k].clone().lerp(slotOf.get(prop) ?? offsets[k], settling) });
         const at = pickedAt.get(prop);
         if (at !== undefined && elapsed < at + 0.3) {
           const from = fallSample(fall.get(prop)!, at);
@@ -6259,9 +6478,9 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       props[prop].position.copy(now.position);
       props[prop].quaternion.copy(now.quaternion);
     }
-    // The prop it hits flies on along its own path until the moment they meet.
-    if (plan.hit !== undefined && plan.hitEvent && plan.hitAt !== undefined && elapsed < plan.hitAt) {
-      poseProp(actor, props[plan.hit], plan.hitEvent, beat, yaw, turn);
+    // One hit, or about to be missed, flies on along its own path until then.
+    for (const [prop, { event, until }] of plan.flights) {
+      if (elapsed < until) poseProp(actor, props[prop], event, beat, yaw, turn);
     }
   };
 
@@ -6288,7 +6507,7 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       windows.push([now.track, Math.max(0, now.beat - (to - from) / actor.spb), now.beat]);
     }
     for (const [track, start, end] of windows) {
-      for (const sound of collectSoundEvents(track.schedule, start, end, actor.spb)) soundAt(actor, sound.type, sound.intensity, 1.3);
+      for (const sound of collectSoundEvents({ ...track.schedule, events: track.near.all(end) }, start, end, actor.spb)) soundAt(actor, sound.type, sound.intensity, 1.3);
     }
   };
   /** Now and then a trainer squeaks on the court as a step lands. Seeded by juggler and step. */

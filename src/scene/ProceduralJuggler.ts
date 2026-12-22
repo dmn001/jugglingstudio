@@ -866,6 +866,8 @@ export class ProceduralJuggler {
       capColor?: number;
       bareHeaded?: boolean;
       lean?: number;
+      /** Where the hands rest, the right mirroring the left: x out from the middle, y above the hips, z forward. In the lap if not given. */
+      hands?: THREE.Vector3;
     } = {},
   ): void {
     const hipY = seatHeight + 0.05;
@@ -907,9 +909,10 @@ export class ProceduralJuggler {
     this.updateShoulder(this.leftArm, -drop, 0, chestPitch, 0);
     this.updateShoulder(this.rightArm, -drop, 0, chestPitch, 0);
     const zero = new THREE.Vector3();
+    const hands = options.hands ?? new THREE.Vector3(0.165, 0.135, 0.20);
     this.solveArm(
       this.leftArm,
-      new THREE.Vector3(0.165, hipY + 0.135, 0.20),
+      new THREE.Vector3(hands.x, hipY + hands.y, hands.z),
       zero,
       0.35,
       0,
@@ -920,7 +923,7 @@ export class ProceduralJuggler {
     );
     this.solveArm(
       this.rightArm,
-      new THREE.Vector3(-0.165, hipY + 0.135, 0.20),
+      new THREE.Vector3(-hands.x, hipY + hands.y, hands.z),
       zero,
       0.35,
       0,
