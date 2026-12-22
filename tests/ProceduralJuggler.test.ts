@@ -40,6 +40,10 @@ describe("ProceduralJuggler body model", () => {
     juggler.setPovHeadHidden(true);
     juggler.setPovHeadHidden(true);
     for (const name of hiddenNames) expect(drawn(name)).not.toContain(true);
+    // Ambient occlusion must not swap in its own material either: that drew thin lines in the sky.
+    for (const name of hiddenNames) {
+      expect(meshes(name).map(mesh => (mesh.material as THREE.Material).allowOverride)).not.toContain(true);
+    }
     expect(drawn("neck")).toEqual([true]);
     // Still there to cast a shadow, which an invisible object does not.
     const head = juggler.group.getObjectByName("head")!;

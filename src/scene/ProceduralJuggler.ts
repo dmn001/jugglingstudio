@@ -352,6 +352,8 @@ export interface JugglerPoseHistory {
 
 /** Draws nothing on screen, but still casts a shadow. */
 const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+// Ambient occlusion draws the scene in its own material, which would bring the head back as thin lines.
+SHADOW_ONLY.allowOverride = false;
 
 export class ProceduralJuggler {
   public propType: "ball" | "club" | "ring" = "ball";
