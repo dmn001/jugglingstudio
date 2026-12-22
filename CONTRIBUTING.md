@@ -36,7 +36,7 @@ npm run build     # TypeScript check + Vite production build
 
 *(On Windows with PowerShell script restrictions, use `npm.cmd test` and `npm.cmd run build`, or run `node ./node_modules/typescript/bin/tsc --noEmit` and `node ./node_modules/vitest/vitest.mjs run`.)*
 
-If your change touches the page itself (`src/main.ts`), also run the browser test. It opens the real app in your installed Chrome, saves and plays a routine, and exports a short video:
+If your change touches the page itself (`src/main.ts`), also run the browser test. It opens the real app in your installed Chrome, saves and plays a routine, and exports a short video (CI skips the export, which is too slow without a graphics card):
 
 ```bash
 npm run test:browser

@@ -31,7 +31,7 @@ export default defineConfig({
     launchOptions: { args: ["--enable-unsafe-swiftshader"] },
   },
   webServer: {
-    command: "node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5191 --strictPort",
+    command: "node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5191 --strictPort --bypass-lock",
     url: "http://127.0.0.1:5191",
   },
 });

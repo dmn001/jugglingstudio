@@ -35,9 +35,7 @@ async function saveNewRoutine(page: Page, name: string, script: string): Promise
 const storedNames = (page: Page) => page.evaluate(() =>
   Object.keys(JSON.parse(localStorage.getItem("juggling.routines") ?? "{}")).sort());
 
-test("plays a routine, saves it and exports it as a video", async ({ page }) => {
-  // Every frame of the video is drawn by the processor on GitHub's machines.
-  test.setTimeout(300_000);
+test("saves a routine, reloads it and plays it", async ({ page }) => {
   await openApp(page);
   await saveNewRoutine(page, "Browser test", "3 balls");
   await expect(page.locator("#message")).toHaveText('Routine "Browser test" saved.');
@@ -48,12 +46,17 @@ test("plays a routine, saves it and exports it as a video", async ({ page }) => 
   await page.locator("#play-routine").click();
   await expect(page.locator("#routine-message")).toContainText("Playing routine");
   await expectFramesToAdvance(page);
+});
 
-  // A size smaller than the app offers, so the export is quick without a graphics card.
+test("exports a routine as a video", async ({ page }) => {
+  test.skip(Boolean(process.env.CI), "Takes minutes without a graphics card, so it runs on a PC only.");
+  await openApp(page);
+  await page.locator("#routine-editor").fill("3 balls");
+  // Smaller than the app offers, to be quick.
   await page.locator("#export-resolution").evaluate((select: HTMLSelectElement) => {
     select.add(new Option("test", "320", true, true));
   });
-  const downloading = page.waitForEvent("download", { timeout: 240_000 });
+  const downloading = page.waitForEvent("download");
   await page.locator("#export-video").evaluate((button: HTMLButtonElement) => button.click());
   const file = await readFile(await (await downloading).path());
   await expect(page.locator("#message")).toContainText(/^Exported \d+ frames - 320x180/);
