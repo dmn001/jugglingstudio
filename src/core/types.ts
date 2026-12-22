@@ -61,6 +61,9 @@ export type ThrowEvent = {
   nextHold?: boolean;
   nextDepthOffset?: number;
   nextSynchronous?: boolean;
+  /** One of two crossing throws of the same height made together, which would meet in the middle. */
+  crossingPair?: true;
+  nextCrossingPair?: boolean;
   /**
    * How many beats before its nominal catch the hand takes the prop, overriding
    * the value-based dwell. A cadence change can re-time a hand to throw again

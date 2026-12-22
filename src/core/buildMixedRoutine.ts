@@ -1,3 +1,4 @@
+import { markCrossingPairs } from "./crossingPairs";
 import { fountainThrowValues, handAtBeat, isOutsideSlot } from "./buildSchedule";
 import { asyncHandState, applyStep, connectMixed, mixedHorizon, syncState, type MixedMode, type MixedStep } from "./connectMixed";
 import { isHoldEvent, throwContactBeat, throwReleaseBeat } from "../simulation/trajectory";
@@ -623,6 +624,8 @@ export function buildMixedRoutine(
       ballEvents[index].nextSynchronous = next.synchronous ?? false;
     }
   }
+
+  markCrossingPairs(eventsByBall);
 
   // The synthetic opening holds belong in the event list, but the terminal holds
   // stay out so a collect keeps its own settle.

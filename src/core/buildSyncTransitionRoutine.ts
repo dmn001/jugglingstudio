@@ -1,3 +1,4 @@
+import { markCrossingPairs } from "./crossingPairs";
 import type { Hand, ParsedSiteswap, SynchronousPair, SynchronousThrow, ThrowEvent } from "./types";
 import { parseSiteswap } from "./parseSiteswap";
 import { validateSiteswap } from "./validateSiteswap";
@@ -121,6 +122,7 @@ export function buildSyncTransitionRoutine(pattern: ParsedSiteswap, options: {
     ballEvents[i].nextDestinationHand = next.destinationHand;
     ballEvents[i].nextCross = next.cross;
   }
+  markCrossingPairs(eventsByBall);
   return {
     schedule: { ballCount: count, events: stable, eventsByBall },
     connectionIn: incoming.flatMap(p => [p.right.value, p.left.value]),

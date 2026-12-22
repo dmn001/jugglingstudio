@@ -680,7 +680,20 @@ function computeThrowReleaseBeat(event: ThrowEvent): number {
   // A shoulder throw leaves the hand a little early, as the arm swings up behind, so it has
   // longer in the air for the same catch and goes up in a higher arc.
   if (isShoulderThrow(event)) offset -= SHOULDER_THROW_EARLY_BEATS;
-  return event.beat + offset + (event.staggerBeats ?? 0);
+  return event.beat + offset + (event.staggerBeats ?? 0) + pairStagger(event);
+}
+
+/**
+ * How far off the beat each hand lets go of a crossing pair, in beats: one a little early, the
+ * other a little late. Clubs and rings are as deep front to back as they are tall, so the pair's
+ * two depth lanes keep only balls apart; let go apart, they cross at different heights, as jugglers
+ * throw them. Both are still caught on the beat.
+ */
+const PAIR_STAGGER_BEATS = 0.2;
+
+function pairStagger(event: ThrowEvent): number {
+  if (!event.crossingPair || currentPropType === "ball") return 0;
+  return event.sourceHand === "left" ? -PAIR_STAGGER_BEATS : PAIR_STAGGER_BEATS;
 }
 
 /**
@@ -860,6 +873,7 @@ function followingThrow(event: ThrowEvent): ThrowEvent {
     competence: event.nextCompetence ?? event.competence,
     landingError: event.nextLandingError,
     synchronous: event.nextSynchronous ?? event.synchronous,
+    crossingPair: event.nextCrossingPair ? true : undefined,
     depthOffset: event.nextDepthOffset ?? event.depthOffset,
     fit: event.nextFit,
   };
@@ -1791,6 +1805,36 @@ export function sampleOneThrowPalmTurn(
     );
   }
   return 1 - minimumJerk((beat - oneThrow.beat) / 0.38);
+}
+
+/** Longer than any throw stays up: the highest, z, is 35 beats. */
+export const LONGEST_FLIGHT_BEATS = 40;
+/** More than any hand does while one prop is in the air. */
+const THROWS_EACH_SIDE = 24;
+
+/** The index of the first throw at or after a beat. */
+function firstThrowFrom(events: readonly ThrowEvent[], beat: number): number {
+  let low = 0;
+  let high = events.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (events[middle].beat < beat) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** The throws on either side of a beat, however far off they are: enough to place a hand between them. */
+export function throwsAround(events: ThrowEvent[], beat: number): ThrowEvent[] {
+  const index = firstThrowFrom(events, beat);
+  return events.slice(Math.max(0, index - THROWS_EACH_SIDE), index + THROWS_EACH_SIDE);
+}
+
+/** The throws made from one beat to another, both included. */
+export function throwsBetween(events: ThrowEvent[], from: number, to: number): ThrowEvent[] {
+  let end = firstThrowFrom(events, to);
+  while (end < events.length && events[end].beat <= to) end++;
+  return events.slice(firstThrowFrom(events, from), end);
 }
 
 export function eventAtBeat(

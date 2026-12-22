@@ -1,3 +1,4 @@
+import { markCrossingPairs } from "./crossingPairs";
 import type { Hand, ParsedSiteswap, Schedule, ThrowEvent } from "./types";
 import { validateSiteswap } from "./validateSiteswap";
 
@@ -263,6 +264,7 @@ export function buildSchedule(
     }
   }
 
+  markCrossingPairs(eventsByBall);
   return {
     ballCount: validation.ballCount,
     events: stableEvents,

@@ -335,6 +335,8 @@ Type anything you like: the lists that open are only suggestions.
                   line and Esc closes the list.
   Pop out         opens the script in a window you can move and resize. Playing the
                   routine closes it.
+  Random          makes up a routine from random patterns, a prop, a place and cameras, and
+                  plays it. It goes in the script box, so it can be edited, saved or shared.
   Share           copies a link that opens the routine. The script is in the link itself,
                   with the skill, movement, club spins and camera when you have changed them.
   Click a word    to swap it. Clicking the 5 in "5 clubs" changes how many clubs there

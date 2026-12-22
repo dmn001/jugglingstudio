@@ -12,6 +12,7 @@ import type { ThrowStyle } from "../core/types";
 import { sampleScheduledFacing, sampleScheduledPirouette, scheduledTurnStands, scheduledTurns } from "../core/buildFiveUp360";
 
 import { findFlightCollision, separateStyleSwitch } from "../simulation/collisions";
+import { findShapeCollision } from "../simulation/propShapes";
 
 import { RealisticComposer, createEnvironment } from "./realisticLighting";
 import { placeSound, type PlacedSound } from "../audio/backgroundSounds";
@@ -78,6 +79,9 @@ import {
   patternScale,
   setThrowStyle as setTrajectoryThrowStyle,
   launchEaseSeconds,
+  LONGEST_FLIGHT_BEATS,
+  throwsAround,
+  throwsBetween,
 } from "../simulation/trajectory";
 
 import { CLUB_GRIP_Y, ProceduralJuggler } from "./ProceduralJuggler";
@@ -439,6 +443,18 @@ export class JugglingRenderer {
     // dragged as an element.
     canvas.addEventListener("pointerdown", () => window.getSelection()?.removeAllRanges(), { capture: true });
     canvas.addEventListener("dragstart", event => event.preventDefault());
+    // A press and release in one place is a click on a prop; anything longer is moving the camera.
+    let pressed: { id: number; x: number; y: number } | undefined;
+    canvas.addEventListener("pointerdown", event => {
+      pressed = event.button === 0 && event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
+      // Picked at the press: a prop in flight has moved on by the release.
+      this.pressedProp = pressed && this.propAt(event.clientX, event.clientY);
+    });
+    canvas.addEventListener("pointerup", event => {
+      if (pressed?.id === event.pointerId && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 6 &&
+        this.pressedProp !== undefined) this.onPropClick?.(this.pressedProp);
+      pressed = undefined;
+    });
 
     canvas.addEventListener("pointerdown", event => {
       if (this.cameraView !== "first-person" || event.button !== 0) return;
@@ -1377,7 +1393,7 @@ export class JugglingRenderer {
   private upcomingApexes(horizon: number): THREE.Vector3[] {
     const apexes: THREE.Vector3[] = [];
     if (!this.schedule) return apexes;
-    for (const event of this.schedule.events) {
+    for (const event of throwsBetween(this.schedule.events, this.previousBeat - LONGEST_FLIGHT_BEATS, this.previousBeat + horizon + 2)) {
       if (isHoldEvent(event)) continue;
       const releaseBeat = throwReleaseBeat(event);
       const contactBeat = throwContactBeat(event);
@@ -1443,6 +1459,51 @@ export class JugglingRenderer {
     const order = throwLabelColours([...written, ...values]);
     this.labelColours = new Map(order.map(entry => [entry.value, entry.colour]));
     this.onLabelOrderChange?.(order);
+  }
+
+  /** Called with the prop a viewer clicks on. */
+  public onPropClick?: (ballId: number) => void;
+  private pressedProp?: number;
+  private highlighted = new Set<number>();
+
+  /** The prop drawn at a point of the page, or the nearest within a finger's width: they move fast and look small. */
+  private propAt(clientX: number, clientY: number): number | undefined {
+    if (this.imported) return undefined;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    let nearest: number | undefined;
+    let nearestDistance = 28;
+    const centre = new THREE.Vector3();
+    this.balls.forEach((prop, ballId) => {
+      if (!prop.visible) return;
+      const depth = this.camera.position.distanceTo(prop.position);
+      centre.copy(prop.position).project(this.camera);
+      if (centre.z > 1) return;
+      const x = rect.left + (centre.x + 1) / 2 * rect.width;
+      const y = rect.top + (1 - centre.y) / 2 * rect.height;
+      const radius = (this.propType === "ball" ? 0.032 : 0.16) * rect.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * depth);
+      const distance = Math.max(0, Math.hypot(x - clientX, y - clientY) - radius);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = ballId;
+      }
+    });
+    return nearest;
+  }
+
+  /** Lights one prop up so it can be followed through the pattern, or puts it back. */
+  public toggleHighlight(ballId: number): void {
+    this.mirror?.toggleHighlight(ballId);
+    if (!this.highlighted.delete(ballId)) this.highlighted.add(ballId);
+    this.showHighlight(ballId);
+  }
+
+  private showHighlight(ballId: number): void {
+    const lit = this.highlighted.has(ballId);
+    this.balls[ballId]?.traverse(child => {
+      if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshStandardMaterial)) return;
+      child.material.emissive.set(lit ? 0xffc400 : 0x000000);
+      child.material.emissiveIntensity = lit ? 0.9 : 1;
+    });
   }
 
   public setLabelsVisible(visible: boolean): void {
@@ -1679,6 +1740,7 @@ export class JugglingRenderer {
       this.scene.add(prop);
       return prop;
     });
+    for (const ballId of this.highlighted) this.showHighlight(ballId);
     this.trajectoryLines = Array.from(
       { length: schedule.ballCount },
       (_, ballId) => {
@@ -1749,9 +1811,8 @@ export class JugglingRenderer {
         }
       }
 
-      const finalThrow = [...events]
-        .reverse()
-        .find((event) => !isHoldEvent(event) && isNextHoldEvent(event));
+      const finalThrow = events
+        .findLast((event) => !isHoldEvent(event) && isNextHoldEvent(event));
       const terminalOffset = this.terminalHeldOffsets.get(ballId);
       if (!finalThrow || !terminalOffset || finalThrow.destinationHand !== hand) continue;
       const contactBeat = throwContactBeat(finalThrow);
@@ -1905,6 +1966,18 @@ export class JugglingRenderer {
     return clubFlightPlaneNormal(
       clubFlightAxis(event.style, event.value, event.sourceHand, event.destinationHand)
         .applyQuaternion(this.juggler.group.quaternion),
+    );
+  }
+
+  /** The way a club or ring is turned at a beat of the flight it is drawn on, if it is on one. */
+  private flightOrientation(event: ThrowEvent, beat: number): THREE.Quaternion | undefined {
+    if (this.propType === "ring") return RING_FLIGHT_ORIENTATION;
+    const { clubReleaseQuaternion, clubCatchQuaternion, clubFlightPlaneNormal: normal, clubCatchEvent } = this.balls[event.ballId].userData;
+    if (clubCatchEvent !== event || !clubReleaseQuaternion || !clubCatchQuaternion || !normal) return undefined;
+    const release = throwReleaseBeat(event);
+    return sampleClubFlightOrientation(
+      clubReleaseQuaternion, clubCatchQuaternion, normal, (beat - release) / (throwContactBeat(event) - release),
+      clubFlightTurns(event.value, event.style, event.patternBallCount, event.spin), new THREE.Quaternion(), turnsForwardToCatch(event),
     );
   }
 
@@ -2066,7 +2139,8 @@ export class JugglingRenderer {
         right: new Map<number, Schedule["events"][number]>(),
       };
 
-      for (const event of this.outgoingByHand.left) {
+      // Only the throws around now: a long routine has thousands, and this runs every frame.
+      for (const event of throwsAround(this.outgoingByHand.left, beat)) {
         if (!this.droppedBalls.has(event.ballId)) {
           if (event.beat > firstDropBeat) {
             activeOutgoingByHand.left.push({ ...event, value: 2, cross: false, nextValue: 2, nextCross: false, catchBeat: Infinity });
@@ -2076,7 +2150,7 @@ export class JugglingRenderer {
           }
         }
       }
-      for (const event of this.outgoingByHand.right) {
+      for (const event of throwsAround(this.outgoingByHand.right, beat)) {
         if (!this.droppedBalls.has(event.ballId)) {
           if (event.beat > firstDropBeat) {
             activeOutgoingByHand.right.push({ ...event, value: 2, cross: false, nextValue: 2, nextCross: false, catchBeat: Infinity });
@@ -2446,7 +2520,7 @@ export class JugglingRenderer {
         sampleTreblaAimBlend(activeOutgoingByHand.left, activeIncomingByReleaseBeat.left, beat) * (1 - pirouette.tuck),
         sampleTreblaAimBlend(activeOutgoingByHand.right, activeIncomingByReleaseBeat.right, beat) * (1 - pirouette.tuck),
         // Below 95 % skill the body goes after a wide throw as well as the arm.
-        wobbleLean(this.schedule.events, beat, firstDropBeat),
+        wobbleLean(throwsBetween(this.schedule.events, beat - LONGEST_FLIGHT_BEATS, beat), beat, firstDropBeat),
       );
 
       for (const [ballId, events] of this.schedule.eventsByBall) {
@@ -2482,7 +2556,7 @@ export class JugglingRenderer {
             if (this.propType === "club") {
               const heldQuat = this.juggler.getPropQuaternionInHand(event.sourceHand);
               ball.quaternion.multiplyQuaternions(this.juggler.group.quaternion, heldQuat);
-              ball.userData.clubReleaseQuaternion = ball.quaternion.clone();
+              recordHeldClub(ball, beat);
               ball.userData.clubFlightPlaneNormal = undefined;
               ball.userData.clubCatchQuaternion = undefined;
               ball.userData.releaseHandoff = { position: ball.position.clone(), beat };
@@ -2535,7 +2609,7 @@ export class JugglingRenderer {
                     .sub(handle.applyQuaternion(ball.quaternion));
                 }
 
-                ball.userData.clubReleaseQuaternion = ball.quaternion.clone();
+                recordHeldClub(ball, beat);
 
                 ball.userData.clubFlightPlaneNormal = undefined;
                 ball.userData.releaseHandoff = { position: ball.position.clone(), beat };
@@ -2579,6 +2653,11 @@ export class JugglingRenderer {
                   const rTurnQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rAngle);
                   releaseQuat.premultiply(rTurnQuat);
 
+                  ball.userData.clubReleaseQuaternion = releaseQuat.clone();
+                }
+                if (event.landingError && ball.userData.clubLetGo !== event) {
+                  ball.userData.clubLetGo = event;
+                  releaseQuat = turnedAtRelease(ball, releaseQuat, throwReleaseBeat(event));
                   ball.userData.clubReleaseQuaternion = releaseQuat.clone();
                 }
                 const turns = clubFlightTurns(event.value, event.style, event.patternBallCount, event.spin);
@@ -2652,7 +2731,7 @@ export class JugglingRenderer {
                   t,
                   turns,
                   ball.quaternion,
-                  (event.value >= 3 && event.style === "backcross" && event.sourceHand !== event.destinationHand) || albertSpin,
+                  turnsForwardToCatch(event),
                 );
 
                 // The flight is a pure spin: nothing corrects the club's
@@ -2707,7 +2786,15 @@ export class JugglingRenderer {
       if (deltaBeats > 0 && deltaBeats <= 2 && this.droppedBalls.size === 0) {
         const collision = findFlightCollision(this.schedule, beat - deltaBeats, beat,
           secondsPerBeat, this.walking);
-        if (collision) {
+        // A stray club or ring clips others by its real length and width.
+        const clash = this.propType === "ball" ? undefined : findShapeCollision(this.schedule, beat - deltaBeats, beat,
+          secondsPerBeat, this.walking, this.propType, (event, at) => this.flightOrientation(event, at));
+        if (clash && !(collision && collision.beat <= clash.beat)) {
+          for (const { ballId, ...prop } of clash.props) {
+            this.droppedBalls.set(ballId, { ...prop, dropBeat: clash.beat, knocked: true });
+          }
+          this.onCollision?.(clash.props[0].ballId, clash.props[1].ballId);
+        } else if (collision) {
           for (const [id, position, velocity] of [
             [collision.ballA, collision.positionA, collision.velocityA],
             [collision.ballB, collision.positionB, collision.velocityB],
@@ -3224,7 +3311,7 @@ export class JugglingRenderer {
   /** The first throw caught between the two beats whose catch is missed, if any. */
   private findMissedCatch(fromBeat: number, toBeat: number): ThrowEvent | undefined {
     if (!this.schedule) return undefined;
-    for (const event of this.schedule.events) {
+    for (const event of throwsBetween(this.schedule.events, fromBeat - LONGEST_FLIGHT_BEATS, toBeat)) {
       const contact = throwContactBeat(event);
       if (contact > fromBeat && contact <= toBeat && isMissedCatch(event)) return event;
     }
@@ -4027,6 +4114,9 @@ export class JugglingRenderer {
   /** Points this renderer at a second one to keep in step, or clears it. */
   public setMirror(mirror: JugglingRenderer | undefined): void {
     this.mirror = mirror;
+    if (!mirror) return;
+    mirror.highlighted = new Set(this.highlighted);
+    mirror.balls.forEach((_, ballId) => mirror.showHighlight(ballId));
   }
 
   /**
@@ -4220,6 +4310,42 @@ function createPanelTexture(): THREE.CanvasTexture {
 
 function thisRendererAnisotropyFallback(): number {
   return 4;
+}
+
+/** A ring in the air stays edge-on to the front, whichever way the juggler faces. */
+const RING_FLIGHT_ORIENTATION = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+
+/** Whether a club makes up its last part turn forwards: a crossing backcross and an Albert do. */
+function turnsForwardToCatch(event: ThrowEvent): boolean {
+  return event.value >= 3 && ((event.style === "backcross" && event.sourceHand !== event.destinationHand) || event.style === "albert");
+}
+
+type HeldClub = { quaternion: THREE.Quaternion; beat: number };
+
+/** Notes how a club is turned in the hand this frame, and keeps the frame before. */
+function recordHeldClub(club: THREE.Object3D, beat: number): void {
+  club.userData.clubReleaseQuaternion = club.quaternion.clone();
+  club.userData.clubHeldBefore = club.userData.clubHeld;
+  club.userData.clubHeld = { quaternion: club.quaternion.clone(), beat } satisfies HeldClub;
+}
+
+/**
+ * How a club is turned at the moment it is let go, carried on from its last two frames in the hand.
+ * The last frame alone is up to a frame early, so whether a stray club hits another could depend on
+ * the frame rate.
+ */
+function turnedAtRelease(club: THREE.Object3D, last: THREE.Quaternion, releaseBeat: number): THREE.Quaternion {
+  const { clubHeldBefore: before, clubHeld: held } = club.userData as { clubHeldBefore?: HeldClub; clubHeld?: HeldClub };
+  if (!before || !held) return last;
+  const step = held.beat - before.beat;
+  const onwards = releaseBeat - held.beat;
+  if (step <= 0 || step > 0.25 || onwards <= 0 || onwards > step * 1.5) return last;
+  const turn = held.quaternion.clone().multiply(before.quaternion.clone().invert());
+  if (turn.w < 0) turn.set(-turn.x, -turn.y, -turn.z, -turn.w);
+  const sine = Math.hypot(turn.x, turn.y, turn.z);
+  if (sine < 1e-6) return last;
+  const axis = new THREE.Vector3(turn.x, turn.y, turn.z).divideScalar(sine);
+  return new THREE.Quaternion().setFromAxisAngle(axis, 2 * Math.atan2(sine, turn.w) * onwards / step).multiply(held.quaternion);
 }
 
 /** Marks the part of a club or ring that takes the chosen colour. */

@@ -49,6 +49,7 @@ import type { CameraView } from "./scene/JugglingRenderer";
 import { defaultTempoForSiteswap, saveCustomSettings, getCustomSettings, exportCustomTempos, importCustomTempos, canonicalRotation } from "./simulation/defaultTempo";
 import { SimulationClock } from "./simulation/SimulationClock";
 import type { MovementPath } from "./simulation/bodyMotion";
+import { randomRoutineScript } from "./core/randomRoutine";
 import { setGlobalSpinOverride, type SpinOverride } from "./simulation/clubSwing";
 import type { VideoFileWriter } from "./export/videoFile";
 import {
@@ -115,6 +116,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <button type="button" id="restart">Restart</button>
           <button type="button" id="sound-toggle" class="icon-toggle" aria-label="Mute sound" aria-pressed="false" title="Sound on: click to mute">🔊</button>
           <select id="speed" aria-label="Playback speed" title="Playback speed">
+            <option value="0.1">0.1×</option>
             <option value="0.25">0.25×</option>
             <option value="0.5">0.5×</option>
             <option value="1" selected>1×</option>
@@ -273,6 +275,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         <div id="routine-message" class="message" role="status" hidden></div>
         <div class="script-head">
           <label for="routine-editor">Routine script</label>
+          <button type="button" id="random-routine" title="Make up a routine: random patterns, prop, place and cameras. It goes in the script box, so you can edit, save or share it">Random</button>
           <button type="button" id="script-pop-out" title="Edit the script in a window you can move and resize">Pop out</button>
         </div>
         <div class="routine-script">
@@ -648,6 +651,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
             <li><kbd>B</kbd> backcrosses, then body throws, then reverse body throws</li>
             <li><kbd>H</kbd> hide the on-screen text</li>
             <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move camera; <kbd>E</kbd>/<kbd>Q</kbd> up / down</li>
+            <li>Click a prop to highlight it, and again to clear it</li>
             <li>Drag to orbit, or to pan in POV</li>
             <li>Right-drag or <kbd>Shift</kbd>+drag to move the shot; <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> too</li>
             <li>Scroll to zoom (in POV, scroll to widen the view)</li>
@@ -1228,6 +1232,8 @@ renderer.onPickupComplete = () => {
     loadPattern(patternInput.value);
   }
 };
+
+renderer.onPropClick = ballId => renderer.toggleHighlight(ballId);
 
 renderer.onDrop = () => {
   message.textContent = propAwareText("Dropped a ball! Picking it up...");
@@ -2510,7 +2516,7 @@ window.addEventListener("keydown", (event) => {
     if (event.repeat) return;
     if (editing) return;
     event.preventDefault();
-    const speeds = [0.25, 0.5, 1, 1.5, 2];
+    const speeds = [0.1, 0.25, 0.5, 1, 1.5, 2];
     const currentIndex = speeds.indexOf(Number(speed.value));
     if (event.code === "NumpadAdd" && currentIndex < speeds.length - 1) {
       speed.value = speeds[currentIndex + 1].toString();
@@ -4807,6 +4813,7 @@ function setSecondView(view: CameraView | ""): void {
     secondRenderer = new JugglingRenderer(stageSecond, renderer.getLocation(), renderer.getCrowdDensity());
     // The picker owns this camera: dragging the stage must keep orbiting the first view.
     secondRenderer.setInteractive(false);
+    secondRenderer.onPropClick = ballId => renderer.toggleHighlight(ballId);
     // The props are the first view's, not this renderer's own default.
     secondRenderer.setPropType(renderer.propType);
     secondRenderer.clubColor = renderer.clubColor;
@@ -4890,6 +4897,20 @@ routineNextBtn.addEventListener("click", () => stepRoutine(1));
 newRoutineBtn.addEventListener("click", () => {
   routineSelect.value = "";
   pickRoutine("");
+});
+
+let lastRandomScript: string | undefined;
+
+/** Puts a made-up routine in the script box and plays it, asking first if that would lose unsaved work. */
+document.querySelector<HTMLButtonElement>("#random-routine")!.addEventListener("click", () => {
+  if (routineIsEdited() && routineEditor.value !== lastRandomScript &&
+    !confirm("Replace the script in the box? It has changes that are not saved.")) return;
+  lastRandomScript = randomRoutineScript();
+  routineSelect.value = "";
+  loadRoutineIntoEditor("", { script: lastRandomScript, name: "" });
+  rememberRoutineDraft();
+  rememberSelectedRoutine("");
+  void playRoutine(lastRandomScript);
 });
 
 /** Stores the script box under a name, asking before it replaces a different script. */

@@ -385,7 +385,8 @@ function insertTurnUnstamped(
         Object.assign(events[j], { nextValue: next.value, nextCatchBeat: next.catchBeat,
           nextDestinationHand: next.destinationHand, nextCross: next.cross ?? false,
           nextOutside: next.outside ?? false,
-          nextDepthOffset: next.depthOffset ?? 0, nextSynchronous: next.synchronous ?? false });
+          nextDepthOffset: next.depthOffset ?? 0, nextSynchronous: next.synchronous ?? false,
+          nextCrossingPair: next.crossingPair === true });
       }
       adjustable.set(cut.ballId, [previous, ...middle]);
       eventsByBall.set(cut.ballId, events);
@@ -534,7 +535,8 @@ function insertBaselineTurn(current: Schedule, template: Schedule, now: number, 
       Object.assign(events[j], { nextValue: next.value, nextCatchBeat: next.catchBeat,
         nextDestinationHand: next.destinationHand, nextCross: next.cross ?? false,
         nextOutside: next.outside ?? false,
-        nextDepthOffset: next.depthOffset ?? 0, nextSynchronous: next.synchronous ?? false });
+        nextDepthOffset: next.depthOffset ?? 0, nextSynchronous: next.synchronous ?? false,
+        nextCrossingPair: next.crossingPair === true });
     }
     eventsByBall.set(cut.ballId, events);
     adjustable.set(cut.ballId, tail.filter(e => e.beat < move.resumeBeat + shift));
