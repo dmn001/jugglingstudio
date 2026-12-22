@@ -271,6 +271,8 @@ export function eventReleasePosition(
       target.x += Math.sign(target.x) * (event.value - 3) * (event.fit?.crossingSpacing ?? crossingSpacing);
     }
     if (isFountainThrow(event)) target.x -= Math.sign(target.x) * FOUNTAIN_RELEASE_INSET;
+    const inside = event.crossingPair ? crossingGap(event.value).release : undefined;
+    if (inside !== undefined) target.x = Math.sign(target.x) * inside;
     if (event.outside && (event.style === undefined || event.style === "standard")) {
       target.x = getCatchX(event.sourceHand, event.fit?.catchWidth);
       if (event.sourceHand === event.destinationHand) {
@@ -333,7 +335,7 @@ export function eventReleasePosition(
       target.set(side * (isClub ? -0.01 : 0.03), isClub ? TREBLA_CLUB_RELEASE_Y : TREBLA_BALL_RELEASE_Y, isClub ? TREBLA_CLUB_RELEASE_Z : 0);
     }
   }
-  if (event.synchronous) target.z += event.sourceHand === "left" ? -0.045 : 0.045;
+  if (event.synchronous) target.z += synchronousLane(event);
   target.z += event.depthOffset ?? 0;
   if (isOverheadThrow(event) && !isHoldEvent(event)) {
     target.z += overheadLaneDepth(event);
@@ -417,7 +419,7 @@ export function eventCatchPosition(
       target.set(side * (isClub ? 0.40 : 0.34), isClub ? 0.92 : 0.90, isClub ? 0.38 : 0.32);
     }
   }
-  if (event.synchronous) target.z += event.sourceHand === "left" ? -0.045 : 0.045;
+  if (event.synchronous) target.z += synchronousLane(event);
   target.z += event.depthOffset ?? 0;
   if (!isHoldEvent(event) && isOverheadCatch(event)) {
     target.z += overheadLaneDepth(event);
@@ -684,16 +686,28 @@ function computeThrowReleaseBeat(event: ThrowEvent): number {
 }
 
 /**
- * How far off the beat each hand lets go of a crossing pair, in beats: one a little early, the
- * other a little late. Clubs and rings are as deep front to back as they are tall, so the pair's
- * two depth lanes keep only balls apart; let go apart, they cross at different heights, as jugglers
- * throw them. Both are still caught on the beat.
+ * How a crossing pair of clubs or rings gets past itself: `apart` is how many beats the left
+ * hand's throw is ahead of the right's, and `lane` how far each flies from the middle, front to
+ * back, in metres. Each throw is caught as much early or late as it was let go, so the two arcs
+ * mirror each other with the same peak. A club's tumble as it crosses depends on the tempo, the
+ * spins and how it left the hand, so its values are ones that clear at any angle: `release` lets
+ * it go near the middle, to cross while it is rising fast and a short delay sets it well apart.
  */
-const PAIR_STAGGER_BEATS = 0.2;
+function crossingGap(value: number): { apart: number; lane: number; release?: number } {
+  if (currentPropType === "ball") return { apart: 0, lane: 0.045 };
+  if (currentPropType === "ring") return { apart: 0.1, lane: 0.17 };
+  return { apart: value <= 4 || value >= 10 ? 0.35 : 0.3, lane: 0.18, release: 0.075 };
+}
 
 function pairStagger(event: ThrowEvent): number {
-  if (!event.crossingPair || currentPropType === "ball") return 0;
-  return event.sourceHand === "left" ? -PAIR_STAGGER_BEATS : PAIR_STAGGER_BEATS;
+  if (!event.crossingPair) return 0;
+  return crossingGap(event.value).apart * (event.sourceHand === "left" ? -0.5 : 0.5);
+}
+
+/** How far behind or in front of the middle a synchronous throw flies, in metres. */
+function synchronousLane(event: ThrowEvent): number {
+  const lane = event.crossingPair ? crossingGap(event.value).lane : 0.045;
+  return event.sourceHand === "left" ? -lane : lane;
 }
 
 /**
@@ -714,7 +728,7 @@ function computeThrowContactBeat(event: ThrowEvent): number {
      catchDelay -= 0.015 * clumsiness; // right hand catches slightly early
   }
 
-  return event.catchBeat - eventDwellBeats(event) + catchDelay;
+  return event.catchBeat - eventDwellBeats(event) + catchDelay + pairStagger(event);
 }
 
 function eventFlightBeats(event: ThrowEvent): number {
@@ -1837,11 +1851,16 @@ export function throwsBetween(events: ThrowEvent[], from: number, to: number): T
   return events.slice(firstThrowFrom(events, from), end);
 }
 
+/** When a prop's throw takes over from the hold before it: on the beat, or as a crossing pair's hand lets go. */
+function takesOverAt(event: ThrowEvent): number {
+  return event.beat + pairStagger(event);
+}
+
 export function eventAtBeat(
   events: ThrowEvent[],
   beat: number,
 ): ThrowEvent | undefined {
-  if (events.length > 0 && beat < events[0].beat) {
+  if (events.length > 0 && beat < takesOverAt(events[0])) {
     // Generate a pseudo-hold event so balls start in hand
     return {
       beat: -10000,
@@ -1861,9 +1880,10 @@ export function eventAtBeat(
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
     const event = events[middle];
-    if (beat < event.beat) {
+    const next = events[middle + 1];
+    if (beat < takesOverAt(event)) {
       high = middle - 1;
-    } else if (beat >= event.catchBeat) {
+    } else if (beat >= (next?.crossingPair ? takesOverAt(next) : event.catchBeat)) {
       low = middle + 1;
     } else {
       return event;
