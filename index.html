@@ -32,6 +32,31 @@
       content="Turn siteswaps, routine scripts, or plain-English prompts into 3D juggling performances with real physics, spatial sound, and up to 4K 60 fps MP4 export."
     />
     <meta name="twitter:image" content="https://jugglingstudio.com/og-banner.jpg" />
+    <script>
+      // For a minute after an update the site can hand out a page whose script or styles are not on
+      // the server that is asked for them. Try again a few times rather than stay blank.
+      (() => {
+        const key = "juggling.loadRetries";
+        let failed = false;
+        const tries = () => { try { return Number(sessionStorage.getItem(key)) || 0; } catch { return Infinity; } };
+        addEventListener("error", event => {
+          const part = event.target;
+          if (failed || !(part instanceof HTMLScriptElement || (part instanceof HTMLLinkElement && part.rel === "stylesheet"))) return;
+          // Only the app's own files: ad blockers stop the visitor counter Cloudflare adds, and the app runs without it.
+          const file = new URL(part.src || part.href, location.href);
+          if (file.origin !== location.origin || !/^\/(assets|src)\//.test(file.pathname)) return;
+          failed = true;
+          const used = tries();
+          if (used < 4) {
+            sessionStorage.setItem(key, String(used + 1));
+            setTimeout(() => location.reload(), 1000 * 2 ** used);
+          } else addEventListener("load", () => {
+            document.getElementById("app").textContent = "Juggling Studio could not load. Please reload the page in a minute.";
+          });
+        }, true);
+        addEventListener("load", () => { if (!failed) try { sessionStorage.removeItem(key); } catch { /* No storage. */ } });
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

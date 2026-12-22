@@ -31,6 +31,8 @@ type Sky = {
    * the glow is a halo round the sun, and broad at sunset, when half the horizon is lit by it.
    */
   horizonGlow: number;
+  /** Layers of sunset cloud, streaks high up and heaped banks low down, in place of fair-weather clumps. */
+  layered?: true;
 };
 
 function direction(x: number, y: number, z: number): Sky["sun"] {
@@ -54,19 +56,19 @@ export const SKIES: Record<SkyKind, Sky> = {
     horizonGlow: 0,
   },
   // A low sun over the sea, behind the juggler and a little to one side (see the beach's key
-  // light): blue overhead still, going through pink to orange round the sun. Its soft
-  // gradients need fewer pixels than the day's crisp clouds.
+  // light): blue overhead still, going through pink to orange round the sun.
   "sunset": {
     sun: direction(-4.5, 0.7, -8.8),
-    width: 2048,
-    zenith: [0.13, 0.22, 0.50],
-    midSky: [0.36, 0.38, 0.62],
-    horizon: [0.86, 0.56, 0.50],
+    width: 3072,
+    zenith: [0.10, 0.17, 0.42],
+    midSky: [0.42, 0.36, 0.60],
+    horizon: [0.92, 0.55, 0.47],
     below: [0.60, 0.42, 0.36],
-    sunGlow: [1.0, 0.74, 0.36],
-    cloudLit: [1.0, 0.62, 0.42],
-    cloudShade: [0.34, 0.27, 0.44],
-    horizonGlow: 0.9,
+    sunGlow: [1.0, 0.68, 0.30],
+    cloudLit: [1.0, 0.52, 0.30],
+    cloudShade: [0.33, 0.24, 0.42],
+    horizonGlow: 0.8,
+    layered: true,
   },
   // The hour after: the sun just under the horizon in the same quarter, a band of orange
   // left where it went down and deep blue everywhere else.
@@ -99,7 +101,7 @@ function smoothstep(x: number, min: number, max: number): number {
 export function paintSkyPixels(kind: SkyKind, width = SKIES[kind].width): Uint8ClampedArray<ArrayBuffer> {
   const palette = SKIES[kind];
   const { sun, zenith: ZENITH, midSky: MID_SKY, horizon: HORIZON, below: BELOW, sunGlow: SUN_GLOW,
-    cloudLit: CLOUD_LIT, cloudShade: CLOUD_SHADE, horizonGlow } = palette;
+    cloudLit: CLOUD_LIT, cloudShade: CLOUD_SHADE, horizonGlow, layered } = palette;
   const height = width / 2;
   const data = new Uint8ClampedArray(width * height * 4);
   // The sun's direction along the cloud layer, for lighting the clouds from its side.
@@ -155,7 +157,9 @@ export function paintSkyPixels(kind: SkyKind, width = SKIES[kind].width): Uint8C
       for (let c = 0; c < 3; c++) sky[c] = rowSky[c] + (SUN_GLOW[c] - rowSky[c]) * glow;
 
       let cover = 0;
-      if (cloudFade > 0) {
+      if (layered) {
+        paintSunsetClouds(sky, columnCos[x], columnSin[x], latitude, scale, glow, toSun, palette);
+      } else if (cloudFade > 0) {
         const px = columnCos[x] * scale, pz = columnSin[x] * scale;
         const density = cloudDensity(px, pz);
         if (density > 0.001) {
@@ -183,6 +187,66 @@ function write(data: Uint8ClampedArray, i: number, colour: number[]): void {
   data[i + 1] = colour[1] * 255;
   data[i + 2] = colour[2] * 255;
   data[i + 3] = 255;
+}
+
+/**
+ * Lays a sunset's clouds over the clear `sky` in one direction, the farthest layer first: long
+ * streaks high up, a broken sheet under them burning at its edges, and banks heaped up along the
+ * horizon, dark against the light with bright rims.
+ */
+function paintSunsetClouds(
+  sky: number[], cos: number, sin: number, latitude: number, scale: number, glow: number, toSun: number, palette: Sky,
+): void {
+  const { cloudLit, cloudShade, sunGlow } = palette;
+  // How far towards the sun's side of the sky this is: its clouds are gold there, rose across from it.
+  const near = toSun * toSun;
+  const lay = (cover: number, light: number, gold: number) => {
+    for (let c = 0; c < 3; c++) {
+      let v = cloudShade[c] + (cloudLit[c] - cloudShade[c]) * light;
+      v += (sunGlow[c] * 1.04 - v) * gold;
+      sky[c] += (v - sky[c]) * cover;
+    }
+  };
+  const px = cos * scale, pz = sin * scale;
+  const high = smoothstep(latitude, 0.06, 0.2);
+  if (high > 0) {
+    // Streaks combed out along the wind.
+    const along = px * 0.82 + pz * 0.57, across = pz * 0.82 - px * 0.57;
+    const bend = noise(along * 0.5 + 3.1, across * 0.5) - 0.5;
+    const streak = fbm(along * 0.42 + 11, (across + bend * 0.9) * 2.6, 5);
+    const wisps = smoothstep(streak, 0.5, 0.74) * high * 0.62;
+    if (wisps > 0) lay(wisps, 0.85, near * 0.5);
+    // The broken sheet: thick and thin parts of it, crisp at the edges.
+    const gather = fbm(along * 0.2 + 40.3, across * 0.34 - 8.7, 2);
+    const threshold = 0.76 - gather * 0.46;
+    const body = fbm(along * 0.8 + bend * 0.7, across * 1.7 - bend * 0.5, 6);
+    const thick = body - threshold;
+    if (thick > 0) {
+      const cover = smoothstep(thick, 0, 0.1) * high * 0.96;
+      // The low sun lights them from one side and through their thin edges; the middles are in
+      // shade, with every billow in them showing.
+      const across2 = fbm((along + 0.05) * 0.8 + bend * 0.7, (across + 0.05) * 1.7 - bend * 0.5, 5);
+      const relief = (body - across2) * 5;
+      const light = Math.min(1, Math.max(0, 0.95 - smoothstep(thick, 0.02, 0.2) * 0.8 + relief));
+      lay(cover, light, Math.min(1, Math.max(0, (1 - smoothstep(thick, 0.02, 0.11)) * (0.15 + near * 0.75) + relief * near)));
+    }
+  }
+  if (latitude < 0.42) {
+    // Out along the horizon, on a cylinder round the viewer, so the picture's edges still meet.
+    const out = 6.5 * Math.exp(latitude * 1.5);
+    const heap = fbm(cos * out + 71.2, sin * out + 13.9, 6);
+    const tall = 0.05 + 0.24 * smoothstep(noise(cos * 1.9 + 7.7, sin * 1.9 + 2.2), 0.34, 0.72);
+    const thick = heap - 0.4 - smoothstep(latitude, 0.01, tall) * 0.34;
+    if (thick > 0) {
+      // Lit on their tops, and sinking into the haze towards the horizon.
+      const higher = 6.5 * Math.exp((latitude + 0.012) * 1.5);
+      const relief = (heap - fbm(cos * higher + 71.2, sin * higher + 13.9, 5)) * 6;
+      const cover = smoothstep(thick, 0, 0.07) * (0.25 + 0.6 * smoothstep(latitude, 0.0, 0.12));
+      const rim = 1 - smoothstep(thick, 0.01, 0.09);
+      const lit = Math.min(1, Math.max(0, 0.22 + rim * 0.5 + relief + 0.3 * smoothstep(latitude, 0.03, 0.25)));
+      lay(cover, lit, Math.min(1, rim * (0.1 + near * 0.7) + glow * 0.4));
+    }
+  }
 }
 
 /** Fair-weather cumulus: clumps of cloud with clear blue between, 0 (none) to 1 (thick). */

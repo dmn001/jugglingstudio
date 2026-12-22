@@ -90,6 +90,11 @@ function showFullSky(kind: SkyKind, pixels: Uint8ClampedArray<ArrayBuffer>): voi
   if (!picture) return;
   const { canvas } = picture;
   canvas.getContext("2d")!.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
-  for (const texture of picture.waiting ?? []) texture.needsUpdate = true;
+  for (const texture of picture.waiting ?? []) {
+    // three.js turns a sky into a cube map the first time it is drawn and keeps that, whatever
+    // happens to the picture: only letting go of the texture has it made again.
+    texture.dispose();
+    texture.needsUpdate = true;
+  }
   picture.waiting = undefined;
 }

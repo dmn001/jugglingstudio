@@ -23,7 +23,7 @@ export type RoutineWord = {
 /** Kinds that are plain words, in the order they are looked for. */
 const WORDS: readonly [RoutineWordKind, RegExp][] = [
   ["setting", /^\s*(?:start|stop|(?:competence|comp|jc)\s*\d{1,3}\s*%?)\s*$/g],
-  ["location", /\b(?:squash[\s-]court|squash|sports[\s-]hall|gym|conference[\s-]room|conference|ballroom|lawn|sunset\s+beach|beach|rooftop|roof|studio|black[\s-]box)\b/g],
+  ["location", /\b(?:squash[\s-]court|squash|sports[\s-]hall|gym|conference[\s-]room|conference|ballroom|lawn|park|sunset\s+beach|beach|rooftop|roof|studio|black[\s-]box)\b/g],
   ["turn", /\b(?:(?:\d+|n)\s*-?\s*up\s+|(?:2|two)[\s-]?stage\s+|staged\s+)?(?:180|360|720)\b/g],
   ["style", /\b(?:backcrosses|backcross|overhead throws|overheads?|mills(?:\s+mess)?|(?:reverse )?body throws?|alberts?|treblas?|(?:normal|standard)(?: throws)?)\b/g],
   ["spin", /\b(?:(?:flats?|singles?|doubles?|triples?|trebles?|quads?|quadruples?|fours?|fives?|quintuples?|auto)(?:\s+spins?)?|no\s+spins?)\b/g],

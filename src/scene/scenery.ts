@@ -189,6 +189,32 @@ export function fbm(x: number, z: number, seed: number): number {
   return sum / total;
 }
 
+/** The park lake behind the juggler from the Front camera: its middle, and how far it reaches along x and z. */
+const LAKE = { x: 4, z: -44, reachX: 23, reachZ: 18 };
+/** The height of its water. */
+export const LAKE_LEVEL = -0.6;
+/** The little round island in it, which the bandstand stands on. */
+export const ISLAND = { x: 8, z: -42, radius: 5.6 };
+
+/** How far out from the middle of the lake a point is: 1 at the water's edge, more on land. The island counts as lake. */
+export function lakeEdge(x: number, z: number): number {
+  const dx = (x - LAKE.x) / LAKE.reachX, dz = (z - LAKE.z) / LAKE.reachZ;
+  const angle = Math.atan2(dz, dx);
+  return Math.hypot(dx, dz) / (1 + 0.06 * Math.sin(angle * 3 + 1) + 0.045 * Math.sin(angle * 5 + 2));
+}
+
+/** The ground at a point that would be `height` metres up, with the lake and its banks cut into it. */
+function withLake(x: number, z: number, height: number): number {
+  if (Math.abs(x - LAKE.x) > LAKE.reachX * 1.7 || Math.abs(z - LAKE.z) > LAKE.reachZ * 1.7) return height;
+  const edge = lakeEdge(x, z);
+  if (edge >= 1.5) return height;
+  const bank = LAKE_LEVEL + 0.24 + 0.4 * THREE.MathUtils.smoothstep(edge, 1, 1.5);
+  const shore = THREE.MathUtils.lerp(bank, height, THREE.MathUtils.smoothstep(edge, 1.1, 1.5));
+  const bed = shore - 1.5 * (1 - THREE.MathUtils.smoothstep(edge, 0.88, 1.05));
+  const out = Math.hypot(x - ISLAND.x, z - ISLAND.z);
+  return Math.max(bed, LAKE_LEVEL - 1.2 + 1.85 * (1 - THREE.MathUtils.smoothstep(out, ISLAND.radius - 1.4, ISLAND.radius + 1.2)));
+}
+
 /**
  * The height of the lawn's ground at a point, in metres. Level mown lawn round the juggler,
  * out to LAWN_RADIUS; beyond it a meadow with a gentle swell, which rises from about 40 m out
@@ -203,6 +229,13 @@ export function lawnGroundHeight(x: number, z: number): number {
   const roll = fbm(x * 0.018, z * 0.018, 23);
   return meadow * swell * 0.45 + hills * (3 + roll * 14);
 }
+
+/** The height of the park's ground at a point: the lawn's, with the lake cut into the meadow. */
+export function parkGroundHeight(x: number, z: number): number {
+  return withLake(x, z, lawnGroundHeight(x, z));
+}
+
+type GroundHeight = typeof lawnGroundHeight;
 
 /**
  * The colour the grass texture is tinted at a point: uniform natural park grass with gentle
@@ -231,10 +264,13 @@ function groundTint(x: number, z: number, r: number, out: THREE.Color): void {
  * together over the lawn (so the mowing stripes hold their shape) and spread out with
  * distance. The grass texture tiles over it, tinted by groundTint.
  */
-export function* createTerrain(anisotropy: number): Build<THREE.Mesh> {
+export function* createTerrain(anisotropy: number, park = false): Build<THREE.Mesh> {
+  const groundAt = park ? parkGroundHeight : lawnGroundHeight;
   const radii: number[] = [];
   for (let r = 0; r <= 20 + 1e-6; r += 0.4) radii.push(r);
   let r = 20;
+  // The park's stay close together as far as the lake reaches, for a smooth shore.
+  while (park && r < 66) radii.push(r += 0.92);
   while (r < TERRAIN_RADIUS) {
     r = Math.min(TERRAIN_RADIUS, r * 1.055 + 0.3);
     radii.push(r);
@@ -250,11 +286,14 @@ export function* createTerrain(anisotropy: number): Build<THREE.Mesh> {
     for (let s = 0; s <= segments; s++) {
       const angle = s / segments * Math.PI * 2;
       const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-      positions.push(x, lawnGroundHeight(x, z), z);
+      const height = groundAt(x, z);
+      positions.push(x, height, z);
       // The same mapping as a CircleGeometry of the terrain's radius, which is what
       // createGrassMaterial sizes its tiling for.
       uvs.push(x / (2 * TERRAIN_RADIUS) + 0.5, -z / (2 * TERRAIN_RADIUS) + 0.5);
       groundTint(x, z, radius, tint);
+      // Bare, damp earth at the water's edge.
+      if (park && height < LAKE_LEVEL + 0.2) tint.lerp(COLOUR.setRGB(1.25, 0.72, 0.8), 1 - THREE.MathUtils.smoothstep(height, LAKE_LEVEL + 0.05, LAKE_LEVEL + 0.2));
       colours.push(tint.r, tint.g, tint.b);
     }
   }
@@ -262,7 +301,10 @@ export function* createTerrain(anisotropy: number): Build<THREE.Mesh> {
     for (let s = 0; s < segments; s++) {
       const a = ring * (segments + 1) + s;
       const b = a + segments + 1;
-      indices.push(a, a + 1, b, b, a + 1, b + 1);
+      // Nothing under the water: the park's reflection is drawn there (see createLake).
+      const dry = (i: number) => !park || positions[i * 3 + 1] > LAKE_LEVEL - 0.06;
+      if (dry(a) || dry(b) || dry(a + 1)) indices.push(a, a + 1, b);
+      if (dry(b) || dry(a + 1) || dry(b + 1)) indices.push(b, a + 1, b + 1);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -282,6 +324,15 @@ export function* createTerrain(anisotropy: number): Build<THREE.Mesh> {
   yield* paintGrassTextures();
   const material = createGrassMaterial(TERRAIN_RADIUS, anisotropy);
   material.vertexColors = true;
+  // Cut off exactly at the water, whichever way its triangles run down into the lake.
+  if (park) material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vGroundY;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGroundY = position.y;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vGroundY;")
+      .replace("#include <map_fragment>", `if (vGroundY < ${(LAKE_LEVEL - 0.005).toFixed(3)}) discard;\n#include <map_fragment>`);
+  };
   const ground = new THREE.Mesh(geometry, material);
   ground.name = "terrain";
   ground.receiveShadow = true;
@@ -311,7 +362,13 @@ type Species = "spruce" | "scots-pine" | "oak" | "beech" | "birch";
  * is left open: a hedge and a park bench once stood at its edge, and both read as props set
  * down on the grass rather than as part of the park.
  */
-export function* createScenery(clear: (x: number, z: number) => boolean = () => true): Build<{ group: THREE.Group; update(seconds: number): void }> {
+export function* createScenery(clear: (x: number, z: number) => boolean = () => true, park = false): Build<{
+  group: THREE.Group;
+  /** The park's woods across the lake from the juggler, which it reflects. */
+  acrossLake: THREE.Mesh[];
+  update(seconds: number): void;
+}> {
+  const groundAt = park ? parkGroundHeight : lawnGroundHeight;
   const scenery = new THREE.Group();
   scenery.name = "scenery";
   const random = seededRandom(7);
@@ -329,7 +386,7 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
     into = { trunks, needles, leaves },
     addGroundShadow = true,
   ) => {
-    const ground = lawnGroundHeight(x, z) - 0.25;
+    const ground = groundAt(x, z) - 0.25;
     const base = new THREE.Vector3(x, ground, z);
     // Everything this tree adds bends with the wind, more the higher up it is (see addWind).
     const lists = [into.trunks, into.needles, into.leaves];
@@ -344,12 +401,13 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
         base,
         BROADLEAF[species],
         seed,
-        random,
+        // Numbers of its own, so a change to how a tree grows never moves the others.
+        seededRandom(seed * 31 + 5),
         into.trunks,
         species === "scots-pine" ? into.needles : into.leaves,
       );
     }
-    if (addGroundShadow) addTreeGroundShadow(shadows, x, z, shadowRadius);
+    if (addGroundShadow) addTreeGroundShadow(shadows, x, z, shadowRadius, groundAt);
     const parts = lists.flatMap((list, index) => list.slice(before[index]));
     let top = base.y + 1;
     for (const part of parts) {
@@ -362,10 +420,10 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
   // could hide behind it (see the giant rabbit in parkLife). Its own numbers, so the woods are
   // as they were.
   const [hideX, hideZ] = HIDING_TREE;
-  const hideBase = new THREE.Vector3(hideX, lawnGroundHeight(hideX, hideZ) - 0.25, hideZ);
+  const hideBase = new THREE.Vector3(hideX, groundAt(hideX, hideZ) - 0.25, hideZ);
   const hideParts = [trunks.length, needles.length];
   buildConifer(hideBase, 21, 4242, seededRandom(4242), trunks, needles, 0.03);
-  addTreeGroundShadow(shadows, hideX, hideZ, 4.6);
+  addTreeGroundShadow(shadows, hideX, hideZ, 4.6, groundAt);
   for (const part of [...trunks.slice(hideParts[0]), ...needles.slice(hideParts[1])]) setSway(part, hideBase.y, 21);
   // Room round it, and a clear way out towards the lawn for the rabbit to come by.
   placed.push({ x: hideX, z: hideZ, r: 6 });
@@ -414,7 +472,7 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
   // Low woodland-edge undergrowth & shrubs tucked around the front line of the trees,
   // filling bare gaps between trunks while keeping the central sky valley and footpaths clear.
   const undergrowthFrom = leaves.length;
-  addWoodlandUndergrowth(placed, leaves, shadows, random, clear);
+  addWoodlandUndergrowth(placed, leaves, shadows, random, clear, groundAt);
   for (const part of leaves.slice(undergrowthFrom)) {
     part.computeBoundingBox();
     const minY = part.boundingBox!.min.y;
@@ -425,7 +483,7 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
 
   // Rustic weathered timber post-and-rail fencing tracing the woodland borders behind the path.
   const fenceFrom = trunks.length;
-  addParkFence(trunks, clear, random);
+  addParkFence(trunks, clear, random, groundAt);
   for (const part of trunks.slice(fenceFrom)) setSway(part, 0, Infinity);
   yield "scenery: fence";
 
@@ -458,10 +516,15 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
     alphaTest: FOLIAGE_ALPHA_TEST,
     side: THREE.DoubleSide,
   }), 0.06), wind, "wind-conifer");
+  const acrossLake: THREE.Mesh[] = [];
+  const across = (part: THREE.BufferGeometry) => park && part.getAttribute("position").getZ(0) < -34;
   for (const [parts, material, casts, skipAo] of [
-    [trunks, bark, false, false],
-    [needles, coniferMat, false, true],
-    [leaves, broadleafMat, false, true],
+    [trunks.filter(across), bark, false, false],
+    [needles.filter(across), coniferMat, false, true],
+    [leaves.filter(across), broadleafMat, false, true],
+    [trunks.filter(part => !across(part)), bark, false, false],
+    [needles.filter(part => !across(part)), coniferMat, false, true],
+    [leaves.filter(part => !across(part)), broadleafMat, false, true],
     [lone.trunks, bark, true, false],
     [lone.leaves, broadleafMat, true, true],
   ] as const) {
@@ -471,6 +534,7 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
     mesh.castShadow = casts;
     if (skipAo) mesh.userData.skipAo = true;
     scenery.add(mesh);
+    if (across(parts[0])) acrossLake.push(mesh);
     for (const part of parts) part.dispose();
     yield "scenery: merge";
   }
@@ -490,7 +554,7 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
     scenery.add(shadowMesh);
     for (const part of shadows) part.dispose();
   }
-  return { group: scenery, update: seconds => { wind.value = seconds; } };
+  return { group: scenery, acrossLake, update: seconds => { wind.value = seconds; } };
 }
 
 /**
@@ -499,7 +563,7 @@ export function* createScenery(clear: (x: number, z: number) => boolean = () => 
  * half the cards as if the sun were behind them. A card seen edge-on is a dark splinter, so it
  * is not drawn.
  */
-function foliageShading<T extends THREE.MeshStandardMaterial>(material: T, edgeOn: number): T {
+export function foliageShading<T extends THREE.MeshStandardMaterial>(material: T, edgeOn: number): T {
   material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
@@ -555,7 +619,7 @@ function setSway(geometry: THREE.BufferGeometry, baseY: number, height: number):
  * that roll across the woods. Worked out from the scene's time, so a routine plays and exports
  * the same every time.
  */
-function addWind<T extends THREE.MeshStandardMaterial>(material: T, time: { value: number }, cacheKey = "wind"): T {
+export function addWind<T extends THREE.MeshStandardMaterial>(material: T, time: { value: number }, cacheKey = "wind"): T {
   const shading = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     shading.call(material, shader, renderer);
@@ -574,6 +638,27 @@ function addWind<T extends THREE.MeshStandardMaterial>(material: T, time: { valu
   // The patched shader is its own program, not shared with plain materials.
   material.customProgramCacheKey = () => cacheKey;
   return material;
+}
+
+/**
+ * `mesh` upside down under the lake's surface, as the water shows it. It is lit as the real one
+ * is, so its normals are turned back up.
+ */
+export function mirroredInLake(mesh: THREE.Mesh): THREE.Mesh {
+  const source = mesh.material as THREE.MeshStandardMaterial;
+  const material = source.clone();
+  material.onBeforeCompile = (shader, renderer) => {
+    source.onBeforeCompile.call(source, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_begin>", `
+      normal = normalize((viewMatrix * vec4(inverseTransformDirection(normal, viewMatrix) * vec3(1.0, -1.0, 1.0), 0.0)).xyz);
+      #include <lights_fragment_begin>`);
+  };
+  material.customProgramCacheKey = () => `lake-${source.customProgramCacheKey()}`;
+  const mirrored = new THREE.Mesh(mesh.geometry, material);
+  mirrored.scale.y = -1;
+  mirrored.position.y = 2 * LAKE_LEVEL;
+  mirrored.userData.skipAo = true;
+  return mirrored;
 }
 
 /** Sun direction on the lawn (matches LOCATION_LOOKS.lawn.key.position = [-3, 7, 4]). */
@@ -824,7 +909,7 @@ function getTreeShadowTexture(): THREE.CanvasTexture | null {
  * All woodland shadows merge into one single draw call so the whole forest feels grounded
  * without expanding the sun's real-time shadow map.
  */
-function addTreeGroundShadow(shadows: THREE.BufferGeometry[], x: number, z: number, radius: number): void {
+function addTreeGroundShadow(shadows: THREE.BufferGeometry[], x: number, z: number, radius: number, groundAt: GroundHeight): void {
   const cx = x + radius * 0.55 * SHADOW_SHIFT_X;
   const cz = z + radius * 0.55 * SHADOW_SHIFT_Z;
   const rx = radius * 1.15;
@@ -832,7 +917,7 @@ function addTreeGroundShadow(shadows: THREE.BufferGeometry[], x: number, z: numb
   const segs = 16;
   const positions: number[] = [];
   const uvs: number[] = [];
-  const cy = lawnGroundHeight(cx, cz) + 0.035;
+  const cy = groundAt(cx, cz) + 0.035;
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * Math.PI * 2;
     const a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -840,8 +925,8 @@ function addTreeGroundShadow(shadows: THREE.BufferGeometry[], x: number, z: numb
     const x1 = cx + Math.cos(a1) * rx, z1 = cz + Math.sin(a1) * rz;
     positions.push(
       cx, cy, cz,
-      x1, lawnGroundHeight(x1, z1) + 0.035, z1,
-      x0, lawnGroundHeight(x0, z0) + 0.035, z0,
+      x1, groundAt(x1, z1) + 0.035, z1,
+      x0, groundAt(x0, z0) + 0.035, z0,
     );
     uvs.push(
       0.5, 0.5,
@@ -866,6 +951,7 @@ function addWoodlandUndergrowth(
   shadows: THREE.BufferGeometry[],
   random: () => number,
   clear: (x: number, z: number) => boolean,
+  groundAt: GroundHeight,
 ): void {
   const behind = Math.PI;
   // Place shrubs tucked near the front-edge woodland trees (r between 26 and 56 m),
@@ -889,7 +975,7 @@ function addWoodlandUndergrowth(
       const z = tree.z + Math.sin(a) * dist;
       if (Math.hypot(x, z) < 23 || !clear(x, z)) continue;
 
-      const ground = lawnGroundHeight(x, z) - 0.12;
+      const ground = groundAt(x, z) - 0.12;
       const bushH = 1.15 + random() * 1.15;
       const bushW = bushH * (1.25 + random() * 0.45);
       const centre = new THREE.Vector3(x, ground + bushH * 0.52, z);
@@ -902,7 +988,7 @@ function addWoodlandUndergrowth(
         leafClump(cards, { centre: at, radius: bushH * (0.42 + random() * 0.16), flatten: 0.85, cards: 9 }, crown, leaf, random);
       }
       leaves.push(cards.geometry());
-      addTreeGroundShadow(shadows, x, z, bushW * 0.55);
+      addTreeGroundShadow(shadows, x, z, bushW * 0.55, groundAt);
       added++;
     }
   }
@@ -917,6 +1003,7 @@ function addParkFence(
   trunks: THREE.BufferGeometry[],
   clear: (x: number, z: number) => boolean,
   random: () => number,
+  groundAt: GroundHeight,
 ): void {
   const runs: [number, number][][] = [
     // Left woodland border behind the rear gravel path (from Front camera).
@@ -951,7 +1038,7 @@ function addParkFence(
         posts.push(null);
         continue;
       }
-      const y = lawnGroundHeight(pt.x, pt.z);
+      const y = groundAt(pt.x, pt.z);
       posts.push(new THREE.Vector3(pt.x, y, pt.z));
 
       const post = new THREE.BoxGeometry(0.11, postHeight + 0.18, 0.11);
@@ -1004,17 +1091,21 @@ function pick(mix: [Species, number][], roll: number): Species {
  */
 function* addHorizonTrees(needles: THREE.BufferGeometry[], leaves: THREE.BufferGeometry[], random: () => number): Build<void> {
   const conifersFrom = Math.PI - 1.4, conifersTo = Math.PI - 0.1;
-  for (const [row, ringRadius] of [[0, 122], [1, 136]] as const) {
+  // Copses standing out in front on the slopes, then two unbroken rows behind, so the far woods
+  // have near and far parts and a skyline that rises and falls.
+  for (const [row, ringRadius] of [[2, 102], [0, 122], [1, 136]] as const) {
     const count = Math.round(Math.PI * 2 * ringRadius / 4.0);
     for (let i = 0; i < count; i++) {
       const angle = (i + (row ? 0.5 : 0) + (random() - 0.5) * 0.6) / count * Math.PI * 2;
-      const radius = ringRadius + (random() - 0.5) * 8;
+      const stand = fbm(Math.sin(angle) * 4.5 + row * 9, Math.cos(angle) * 4.5, 61);
+      if (row === 2 && stand < 0.52) continue;
+      const radius = ringRadius + (random() - 0.5) * (row === 2 ? 16 : 8);
       const x = Math.sin(angle) * radius, z = Math.cos(angle) * radius;
       const ground = lawnGroundHeight(x, z) - 0.5;
       const wrapped = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       const conifer = wrapped > conifersFrom && wrapped < conifersTo ? random() < 0.82 : random() < 0.14;
-      const height = 12 + random() * 8;
-      const shade = 0.72 + random() * 0.34;
+      const height = (9 + random() * 8) * (0.65 + stand * 0.8);
+      const shade = (row === 2 ? 0.62 : 0.72) + random() * 0.5;
       const width = conifer ? height * (0.55 + random() * 0.16) : height * (0.88 + random() * 0.28);
       const centerY = ground + height * (conifer ? 0.5 : 0.54);
       const yaw = random() * Math.PI;
@@ -1032,7 +1123,7 @@ function* addHorizonTrees(needles: THREE.BufferGeometry[], leaves: THREE.BufferG
           cards.add(at, inward, random() * Math.PI * 2, size, size, (p, normal, colour) => {
             normal.set(inward.x * 0.3, 0.82, inward.z * 0.3).normalize();
             const high = THREE.MathUtils.clamp((p.y - ground) / height, 0, 1);
-            colour.setRGB(baseRgb[0], baseRgb[1], baseRgb[2]).multiplyScalar(shade * (0.55 + high * 0.65));
+            colour.setRGB(baseRgb[0], baseRgb[1], baseRgb[2]).multiplyScalar(shade * (0.3 + high * 1.05));
           });
         }
         leaves.push(cards.geometry());
@@ -1045,7 +1136,7 @@ function* addHorizonTrees(needles: THREE.BufferGeometry[], leaves: THREE.BufferG
         for (let k = 0; k < nAttr.count; k++) nAttr.setXYZ(k, 0, 0.82, 0.57);
         paint(card, (p, colour) => {
           const up = THREE.MathUtils.clamp((p.y - ground) / height, 0, 1);
-          colour.setRGB(baseRgb[0], baseRgb[1], baseRgb[2]).multiplyScalar(shade * (0.55 + up * 0.65));
+          colour.setRGB(baseRgb[0], baseRgb[1], baseRgb[2]).multiplyScalar(shade * (0.3 + up * 1.05));
         });
         needles.push(tidy(card, true));
       }
@@ -1083,7 +1174,7 @@ function tidy(geometry: THREE.BufferGeometry, keepUv = false): THREE.BufferGeome
 
 /**
  * A tapering trunk with a subtle root flare at the foot and a gentle lean. `bark` picks its colour:
- * brown, the smooth grey of a beech, the white of a birch with dark lenticels, or a Scots pine's orange-brown.
+ * brown, the smooth warm grey of a beech, the white of a birch with dark lenticels, or a Scots pine's orange-brown.
  */
 function trunk(base: THREE.Vector3, height: number, radius: number, lean: THREE.Vector3, tone: number,
   bark: Bark = "brown"): THREE.BufferGeometry {
@@ -1111,7 +1202,7 @@ function trunk(base: THREE.Vector3, height: number, radius: number, lean: THREE.
       const foot = THREE.MathUtils.clamp((p.y - base.y) / 1.2, 0.35, 1);
       out.setRGB(0.86, 0.85, 0.8).multiplyScalar(mark * foot * (0.9 + streak * 0.15));
     } else if (bark === "grey") {
-      out.setRGB(0.2 + streak * 0.06, 0.19 + streak * 0.055, 0.165 + streak * 0.05).multiplyScalar(tone);
+      out.setRGB(0.23 + streak * 0.07, 0.185 + streak * 0.055, 0.135 + streak * 0.04).multiplyScalar(tone);
     } else if (bark === "pine") {
       // A Scots pine is grey-brown low down and orange where the bark thins higher up.
       const up = THREE.MathUtils.clamp((p.y - base.y) / height, 0, 1);
@@ -1256,6 +1347,68 @@ class FoliageCards {
   }
 }
 
+/** A lump of a crown or bush: where it is and how big. */
+export type LeafLump = { centre: THREE.Vector3; radius: number };
+
+/**
+ * Leaves over the outside of a plant made of `lumps`, for crowns and bushes away from the lawn's own
+ * trees: pale, so a material or instance colour gives them their green. Drawn with leafMaterial, over
+ * a dark, solid core so no light shows through the middle.
+ */
+export function leafyLumps(lumps: readonly LeafLump[], cards: number, random: () => number): THREE.BufferGeometry {
+  const box = new THREE.Box3();
+  for (const { centre, radius } of lumps) box.expandByPoint(centre.clone().addScalar(radius)).expandByPoint(centre.clone().addScalar(-radius));
+  const size = box.getSize(new THREE.Vector3());
+  const crown = { centre: box.getCenter(new THREE.Vector3()), radius: Math.max(size.x, size.z) / 2, halfHeight: size.y / 2 };
+  const into = new FoliageCards();
+  for (const { centre, radius } of lumps) leafClump(into, { centre, radius, flatten: 0.9, cards }, crown, [1.7, 1.7, 1.7], random);
+  return into.geometry();
+}
+
+/** A conifer's drooping boughs in tiers round its stem, about 1.6 m tall at scale 1, for coniferMaterial. */
+export function coniferBoughs(random: () => number): THREE.BufferGeometry {
+  const position: number[] = [], normal: number[] = [], colour: number[] = [], uv: number[] = [];
+  for (const [y, reach, count] of [[0.45, 0.85, 7], [0.75, 0.72, 7], [1.02, 0.56, 6], [1.27, 0.4, 5], [1.48, 0.24, 4]]) {
+    const turn = random() * Math.PI * 2;
+    for (let i = 0; i < count; i++) {
+      const angle = turn + (i + random() * 0.4) / count * Math.PI * 2;
+      const out = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+      const side = new THREE.Vector3(-out.z, 0, out.x);
+      const length = reach * (0.85 + random() * 0.3), wide = length * 0.62;
+      for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
+        const p = out.clone().multiplyScalar(v * length).addScaledVector(side, (u - 0.5) * 2 * wide);
+        position.push(p.x, y + 0.16 - v * reach * 0.75 - Math.abs(u - 0.5) * 0.1, p.z);
+        const n = out.clone().setY(0.75).normalize();
+        normal.push(n.x, n.y, n.z);
+        const shade = (0.75 + v * 0.65) * (0.7 + y * 0.35);
+        colour.push(shade, shade, shade);
+        uv.push(u, v);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colour, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  return geometry;
+}
+
+/** The leaves' own material, still (no wind). `kind` picks the spray of leaves or the needled bough. */
+export function leafMaterial(kind: "broadleaf" | "conifer", colour = 0xffffff): THREE.MeshStandardMaterial {
+  const edgeOn = kind === "conifer" ? 0.06 : 0.2;
+  const material = foliageShading(new THREE.MeshStandardMaterial({
+    color: colour,
+    vertexColors: true,
+    roughness: 0.88,
+    map: kind === "conifer" ? getConiferTexture() : getBroadleafTexture(),
+    alphaTest: FOLIAGE_ALPHA_TEST,
+    side: THREE.DoubleSide,
+  }), edgeOn);
+  material.customProgramCacheKey = () => `still-leaves-${edgeOn}`;
+  return material;
+}
+
 /** Point `i` of `count` spread evenly over a unit sphere. */
 function spherePoint(i: number, count: number, turn: number): THREE.Vector3 {
   const y = 1 - (i + 0.5) / count * 2;
@@ -1339,17 +1492,17 @@ type BroadleafSpecies = {
 const BROADLEAF: Record<Exclude<Species, "spruce">, BroadleafSpecies> = {
   "oak": {
     height: [11, 16], trunk: [0.2, 0.26], trunkRadius: 0.034, crown: [0.35, 0.43],
-    clumps: [22, 28], clumpSize: 0.36, cardsPerClump: 17, flatten: 0.8,
+    clumps: [15, 19], clumpSize: 0.31, cardsPerClump: 21, flatten: 0.6,
     leaf: [0.2, 0.31, 0.085], bark: "brown",
   },
   "beech": {
     height: [13.5, 19], trunk: [0.2, 0.27], trunkRadius: 0.027, crown: [0.27, 0.33],
-    clumps: [24, 30], clumpSize: 0.38, cardsPerClump: 15, flatten: 0.88,
+    clumps: [17, 21], clumpSize: 0.33, cardsPerClump: 18, flatten: 0.66,
     leaf: [0.24, 0.37, 0.1], bark: "grey",
   },
   "birch": {
     height: [12, 17], trunk: [0.24, 0.32], trunkRadius: 0.014, crown: [0.18, 0.23],
-    clumps: [18, 23], clumpSize: 0.42, cardsPerClump: 12, flatten: 1.15,
+    clumps: [14, 18], clumpSize: 0.4, cardsPerClump: 13, flatten: 0.95,
     leaf: [0.3, 0.41, 0.13], bark: "birch",
   },
   "scots-pine": {
@@ -1360,50 +1513,66 @@ const BROADLEAF: Record<Exclude<Species, "spruce">, BroadleafSpecies> = {
 };
 
 const LIMB_COLOUR: Record<Bark, readonly [number, number, number]> = {
-  brown: [0.17, 0.13, 0.09], grey: [0.2, 0.19, 0.165], birch: [0.55, 0.53, 0.48], pine: [0.4, 0.22, 0.11],
+  brown: [0.17, 0.13, 0.09], grey: [0.23, 0.185, 0.135], birch: [0.55, 0.53, 0.48], pine: [0.4, 0.22, 0.11],
 };
 
 /**
  * A broadleaf (or Scots pine) tree: a trunk running up into the crown, limbs reaching to its
- * clumps of leaves, and the clumps overlapping so the crown holds together with a lumpy outline.
+ * clumps of leaves. A broadleaf's clumps stand apart in layers, with sky and limbs showing between.
  * Returns an estimated canopy radius for grounding shadow placement.
  */
 function buildBroadleaf(base: THREE.Vector3, kind: BroadleafSpecies, seed: number, random: () => number,
   trunks: THREE.BufferGeometry[], foliage: THREE.BufferGeometry[]): number {
   const between = ([low, high]: [number, number]) => low + random() * (high - low);
-  const height = between(kind.height);
-  const lean = new THREE.Vector3((random() - 0.5) * 0.9, 0, (random() - 0.5) * 0.9);
-  const trunkHeight = height * between(kind.trunk);
+  // What makes this tree its own: size, spread, lean, how low its crown hangs, its lopsidedness and
+  // its green.
+  const own = seededRandom(seed * 7919 + 17);
+  const vary = (low: number, high: number) => low + own() * (high - low);
+  const height = between(kind.height) * vary(0.74, 1.2);
+  const lean = new THREE.Vector3((random() - 0.5) * 0.9, 0, (random() - 0.5) * 0.9).multiplyScalar(vary(0.6, 2.8));
+  const trunkHeight = height * between(kind.trunk) * (kind.bark === "pine" ? 1 : vary(0.45, 1.15));
   const halfHeight = (height - trunkHeight) / 2;
-  const radius = height * between(kind.crown);
+  const radius = height * between(kind.crown) * vary(0.82, 1.28);
+  const heavySide = own() * Math.PI * 2, lopsided = vary(0.05, 0.28), lobes = own() * Math.PI * 2;
   const crown = { centre: new THREE.Vector3(base.x + lean.x, base.y + trunkHeight + halfHeight, base.z + lean.z), radius, halfHeight };
   const trunkTop = trunkHeight + halfHeight * 1.2;
   trunks.push(trunk(base, trunkTop, height * kind.trunkRadius, lean, 0.85 + random() * 0.25, kind.bark));
 
+  // From a yellowish, sunny green to a deep, cooler one, and lighter or darker as a whole.
   const tint = (random() - 0.5) * 0.05;
-  const leaf: [number, number, number] = [kind.leaf[0] + tint, kind.leaf[1] + tint * 0.7, kind.leaf[2] + tint * 0.3];
+  const warm = vary(-1, 1), light = vary(0.78, 1.16);
+  const leaf: [number, number, number] = [
+    (kind.leaf[0] + tint) * light * (1 + warm * 0.24),
+    (kind.leaf[1] + tint * 0.7) * light * (1 + warm * 0.03),
+    (kind.leaf[2] + tint * 0.3) * light * (1 - warm * 0.2),
+  ];
   const cards = new FoliageCards();
-  const count = Math.round(between(kind.clumps));
+  // Some trees are thinner than others.
+  const count = Math.round(between(kind.clumps) * vary(0.8, 1.15));
   for (let i = 0; i < count; i++) {
     const out = spherePoint(i, count, seed);
-    const reach = 0.56 + random() * 0.2;
+    // Fuller on one side, with a few boughs reaching out past the rest, but none standing clear of the top.
+    const angle = Math.atan2(out.z, out.x);
+    const reach = Math.min(out.y > 0.6 ? 0.74 : 0.94, (0.66 + random() * 0.24) * (1 + lopsided * Math.cos(angle - heavySide) + 0.12 * Math.sin(angle * 3 + out.y * 4 + lobes)));
     const size = radius * kind.clumpSize * (0.82 + random() * 0.36);
     // The crown is fuller above its middle than a ball is, and narrower at its foot.
     const wide = out.y < -0.3 ? 0.8 : 1;
     const centre = crown.centre.clone().add(new THREE.Vector3(out.x * radius * wide, out.y * halfHeight, out.z * radius * wide).multiplyScalar(reach));
     leafClump(cards, { centre, radius: size, flatten: kind.flatten, cards: kind.cardsPerClump }, crown, leaf, random);
-    if (i % 3 === 0 && out.y < 0.75) {
-      // The limb leaves the trunk below its clump and rises to it.
+    if (kind.bark !== "pine" || i % 3 === 0) {
+      // A limb to each clump, seen through the gaps between them: it leaves the trunk below and rises to it.
       const from = THREE.MathUtils.clamp((centre.y - base.y - Math.hypot(centre.x - base.x, centre.z - base.z) * 0.9) / trunkTop, trunkHeight * 0.85 / trunkTop, 0.9);
       const start = new THREE.Vector3(base.x + lean.x * from * from, base.y + trunkTop * from, base.z + lean.z * from * from);
       const via = start.clone().lerp(centre, 0.5);
       via.y -= start.distanceTo(centre) * 0.1;
-      trunks.push(limb(start, via, centre, height * kind.trunkRadius * 0.42 * (1 - from * 0.5), LIMB_COLOUR[kind.bark]));
+      trunks.push(limb(start, via, centre, height * kind.trunkRadius * (kind.bark === "birch" ? 0.42 : 0.5) * (1 - from * 0.5), LIMB_COLOUR[kind.bark]));
     }
   }
-  // One clump in the middle, so no sky shows through the heart of the crown.
-  leafClump(cards, { centre: crown.centre, radius: radius * 0.75, flatten: halfHeight / radius, cards: 22 },
-    { ...crown, radius: radius * 0.5, halfHeight: halfHeight * 0.5 }, [leaf[0] * 0.6, leaf[1] * 0.6, leaf[2] * 0.6], random);
+  if (kind.bark === "pine") {
+    // One clump in the middle, so no sky shows through the heart of the crown.
+    leafClump(cards, { centre: crown.centre, radius: radius * 0.75, flatten: halfHeight / radius, cards: 22 },
+      { ...crown, radius: radius * 0.5, halfHeight: halfHeight * 0.5 }, [leaf[0] * 0.6, leaf[1] * 0.6, leaf[2] * 0.6], random);
+  }
   foliage.push(cards.geometry());
   return radius * 0.95;
 }

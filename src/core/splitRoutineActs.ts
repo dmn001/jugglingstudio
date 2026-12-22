@@ -15,7 +15,7 @@ export interface RoutineActSpec {
 
 const PROP_WORD = /\b(clubs?|balls?|rings?)\b/i;
 const COMPETENCE_WORD = /\b(competence|comp|jc)\b/i;
-const LOCATION_LINE = /^(?:location\s*:?\s*)?(lawn|squash(?:\s+court)?|gym|sports\s+hall|conference(?:\s+room)?|ballroom|beach|sunset\s+beach|rooftop|roof|studio|black\s+box)$/i;
+const LOCATION_LINE = /^(?:location\s*:?\s*)?(lawn|park|squash(?:\s+court)?|gym|sports\s+hall|conference(?:\s+room)?|ballroom|beach|sunset\s+beach|rooftop|roof|studio|black\s+box)$/i;
 const SHOWER_COUNT = /\b([1-9]\d?)\b[\s\S]*\b(?:half\s+)?shower\b/i;
 const TURN_LINE = /\b(180|360|720|turn)\b/i;
 const LOOK_OR_SETTING_WORDS = /\b(club|clubs|ball|balls|ring|rings|object|objects|backcrosses|backcross|overheads|overhead|mills|mess|reverse|body|alberts?|treblas?|normal|standard|throws|throw|auto|single|singles|double|doubles|triple|triples|treble|trebles|quad|quads|quadruple|quadruples|four|fours|five|fives|quintuple|quintuples|flat|flats|no\s+spins?|spins?|left|right|half|shower)\b/gi;

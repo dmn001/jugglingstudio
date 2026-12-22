@@ -1,4 +1,5 @@
 import { finish, sliceUsed, type Build } from "./buildSteps";
+import { leafMaterial, leafyLumps } from "./scenery";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -46,6 +47,8 @@ const REACH = 360;
  * and moving lights are drawn.
  */
 const DETAIL = 230;
+/** How far out buildings have parapets, piers, brackets and roof plant of their own. */
+const CLOSE = 170;
 
 /** A car's length, and how hard cars speed up and brake, in metres and metres per second squared. */
 const CAR_LENGTH = 4.5;
@@ -109,6 +112,8 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
   const group = new THREE.Group();
   group.name = "city";
   const random = seededRandom(20261130);
+  // The finer detail draws its own numbers, so adding to it never moves the buildings.
+  const detail = seededRandom(20261222);
 
   const masonry: THREE.BufferGeometry[] = [];
   const glass: THREE.BufferGeometry[] = [];
@@ -136,6 +141,10 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
   const addSolid = (geometry: THREE.BufferGeometry, colour: THREE.Color): void => {
     solid.push(tinted(geometry, colour));
   };
+  /** Something that shines by its own light: a crown, a doorway, a skylight. */
+  const addGlow = (geometry: THREE.BufferGeometry, hex: number): void => {
+    crowns.push(tinted(geometry, srgb(hex)));
+  };
 
   /** A storefront storey along the foot of a building, its shops facing the streets it fronts. */
   const shopfront = (w: number, d: number, x: number, z: number, walls: Walls, colour: THREE.Color): void => {
@@ -157,16 +166,83 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
     (stone ? masonry : glass).push(tinted(geometry, colour));
   };
 
-  /** A flat roof inside a low parapet, and the plant that stands on it. */
-  const roof = (w: number, d: number, x: number, z: number, top: number, clutter: boolean): void => {
+  /** A flat roof inside its parapet, and the plant that stands on it. `wall` is the building's own colour. */
+  const roof = (w: number, d: number, x: number, z: number, top: number, clutter: boolean, wall: THREE.Color): void => {
     addSolid(box(w - 0.5, top, top + 0.1, d - 0.5, x, z), ROOFING[Math.floor(random() * ROOFING.length)]);
+    const near = Math.hypot(x, z) < CLOSE;
+    if (near) {
+      // The parapet, a wall right round with a paler coping on it.
+      const coping = wall.clone().lerp(new THREE.Color(0.75, 0.72, 0.68), 0.5);
+      for (const [pw, pd, px, pz] of [
+        [w, 0.35, x, z + d / 2 - 0.175], [w, 0.35, x, z - d / 2 + 0.175],
+        [0.35, d - 0.7, x + w / 2 - 0.175, z], [0.35, d - 0.7, x - w / 2 + 0.175, z],
+      ]) {
+        addSolid(box(pw, top - 0.02, top + 0.95, pd, px, pz), wall);
+        addSolid(box(pw + 0.12, top + 0.95, top + 1.07, pd + 0.12, px, pz), coping);
+      }
+    }
     if (!clutter) return;
-    const spot = () => [x + (random() - 0.5) * Math.max(0, w - 5), z + (random() - 0.5) * Math.max(0, d - 5)];
+    const spot = (from = random) => [x + (from() - 0.5) * Math.max(0, w - 5), z + (from() - 0.5) * Math.max(0, d - 5)];
     const [bx, bz] = spot();
-    addSolid(box(3, top, top + 2.8, 3.6, bx, bz), srgb(0x77706a));
+    // The stair head: a hut with a flat cap, and a lit doorway on many.
+    addSolid(box(3, top, top + 2.8, 3.6, bx, bz), wall.clone().multiplyScalar(0.75));
+    addSolid(box(3.4, top + 2.8, top + 3, 4, bx, bz), srgb(0x4b4a4a));
+    if (near && detail() < 0.5) addGlow(box(0.9, top + 0.1, top + 2, 0.06, bx, bz + 1.82), 0xffc27a);
     for (let unit = Math.floor(random() * 3); unit > 0; unit--) {
       const [ux, uz] = spot();
       addSolid(box(1.4, top, top + 1.1, 1, ux, uz), srgb(0xa4a6a8));
+    }
+    if (!near) return;
+    // Air conditioners on their stands, a run of ducting, a vent or two, an aerial and a skylight.
+    for (let unit = 1 + Math.floor(detail() * 3); unit > 0; unit--) {
+      const [ux, uz] = spot(detail);
+      addSolid(box(1.9, top + 0.35, top + 1.6, 1.5, ux, uz), srgb(0x8f9294));
+      addSolid(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 12).translate(ux, top + 1.66, uz), srgb(0x2b2d30));
+    }
+    const [dx, dz] = spot(detail);
+    const run = Math.min(w * 0.4, 7);
+    addSolid(box(run, top + 0.4, top + 1, 0.7, THREE.MathUtils.clamp(dx, x - w / 2 + run / 2 + 1, x + w / 2 - run / 2 - 1), dz), srgb(0x9da0a2));
+    for (let vent = Math.floor(detail() * 4); vent > 0; vent--) {
+      const [vx, vz] = spot(detail);
+      addSolid(new THREE.CylinderGeometry(0.16, 0.16, 1.5, 7).translate(vx, top + 0.75, vz), srgb(0x6f7274));
+      addSolid(new THREE.ConeGeometry(0.32, 0.3, 8).translate(vx, top + 1.65, vz), srgb(0x6f7274));
+    }
+    if (detail() < 0.4) {
+      const [ax, az] = spot(detail);
+      addSolid(box(0.07, top, top + 4.6, 0.07, ax, az), srgb(0x3a3c3e));
+      for (const [h, length] of [[4.4, 1.5], [4, 1.9], [3.6, 2.3]]) addSolid(box(length, top + h, top + h + 0.05, 0.05, ax, az), srgb(0x3a3c3e));
+    }
+    if (detail() < 0.35) {
+      const [gx, gz] = spot(detail);
+      addSolid(box(2.6, top, top + 0.55, 1.8, gx, gz), srgb(0x5a5753));
+      addGlow(box(2.3, top + 0.55, top + 0.62, 1.5, gx, gz), 0xd99a55);
+    }
+  };
+
+  /**
+   * Upright piers standing proud of a wall between its bays, front and back and on any side in
+   * `walls`, so the light and the eye find some depth in it. `every` is how many bays apart.
+   */
+  const piers = (
+    w: number, y0: number, y1: number, d: number, x: number, z: number, walls: Walls,
+    tile: Tile, every: number, wide: number, deep: number, colour: THREE.Color,
+  ): void => {
+    const lines = (length: number) => {
+      const bays = Math.max(1, Math.round((length / tile.width) * tile.cells));
+      const at: number[] = [];
+      for (let bay = 0; bay < bays; bay += every) at.push(-length / 2 + bay / bays * length);
+      at.push(length / 2);
+      return at;
+    };
+    for (const along of lines(w)) {
+      const px = x + THREE.MathUtils.clamp(along, -w / 2 + wide / 2, w / 2 - wide / 2);
+      if (walls.north) addSolid(box(wide, y0, y1, deep, px, z + d / 2 + deep / 2 - 0.02), colour);
+      if (walls.south) addSolid(box(wide, y0, y1, deep, px, z - d / 2 - deep / 2 + 0.02), colour);
+    }
+    for (const along of lines(d)) {
+      const pz = z + THREE.MathUtils.clamp(along, -d / 2 + wide / 2, d / 2 - wide / 2);
+      if (walls.east) addSolid(box(deep, y0, y1, wide, x + w / 2 + deep / 2 - 0.02, pz), colour);
+      if (walls.west) addSolid(box(deep, y0, y1, wide, x - w / 2 - deep / 2 + 0.02, pz), colour);
     }
   };
 
@@ -181,17 +257,40 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
     const w = x1 - x0, d = z1 - z0, x = (x0 + x1) / 2, z = (z0 + z1) / 2;
     const colour = BRICK[Math.floor(random() * BRICK.length)];
     const top = street + SHOP + floors * STOREY;
-    // Shops along the street front, and round the corner on a corner lot. Windows front and
-    // back; a side wall has them only on a corner, and is otherwise a blank party wall.
+    // Shops along the street front, and round the corner on a corner lot. Windows all round, so
+    // where a side stands above its neighbour it is brick and windows rather than a blank slab.
     shopfront(w, d, x, z, { ...corner, north: front === 1, south: front === -1 }, colour);
-    facade(w, street + SHOP, top, d, x, z, { ...corner, north: true, south: true }, colour, true);
+    facade(w, street + SHOP, top, d, x, z, ALL_WALLS, colour, true);
     const trim = colour.clone().multiplyScalar(0.82);
     addSolid(box(w + 0.3, street + SHOP, street + SHOP + 0.4, d + 0.3, x, z), trim);
     // The cornice stops just under the facade's top, so the two never share a face and flicker.
     if (random() < 0.7) addSolid(box(w + 0.8, top - 0.7, top - 0.05, d + 0.8, x, z), trim);
     const near = inDetail(x, z);
-    roof(w, d, x, z, top, !plain && near && floors >= 4);
+    roof(w, d, x, z, top, !plain && near && floors >= 4, colour);
     if (plain || !near) return;
+    if (Math.hypot(x, z) < CLOSE) {
+      const walls: Walls = { ...corner, north: true, south: true };
+      const style = detail();
+      if (style < 0.4) {
+        // Piers from the shops to the cornice.
+        piers(w, street + SHOP + 0.4, top - 0.7, d, x, z, walls, MASONRY_TILE, 2 + Math.floor(detail() * 2), 0.42, 0.22, colour.clone().multiplyScalar(0.94));
+      } else if (style < 0.8) {
+        // Stone courses every few storeys, and stone corners.
+        const stone = colour.clone().lerp(new THREE.Color(0.7, 0.66, 0.58), 0.55);
+        const every = 2 + Math.floor(detail() * 3);
+        for (let floor = every; floor < floors - 1; floor += every) {
+          const y = street + SHOP + floor * STOREY;
+          addSolid(box(w + 0.24, y - 0.14, y + 0.14, d + 0.24, x, z), stone);
+        }
+        piers(w, street + SHOP + 0.4, top - 0.7, d, x, z, walls, MASONRY_TILE, 99, 0.6, 0.1, stone);
+      }
+      if (style < 0.8) {
+        // A deeper cornice carried on brackets, on the street front.
+        const face = front === 1 ? z1 : z0;
+        addSolid(box(w + 1.1, top - 0.28, top + 0.02, 0.9, x, face + front * 0.4), trim);
+        for (let at = x0 + 0.5; at < x1; at += 1.3) addSolid(box(0.28, top - 1.15, top - 0.28, 0.55, at, face + front * 0.3), trim);
+      }
+    }
     if (floors >= 6 && w >= LOT * 0.9 && random() < 0.45) {
       tanks.push(new THREE.Matrix4().makeRotationY(random() * Math.PI).setPosition(
         x + (random() - 0.5) * Math.max(0, w - 4), top + 0.1, z + (random() - 0.5) * Math.max(0, d - 4)));
@@ -218,6 +317,8 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
 
   /** A tower on a podium, stepping back as it rises: glass, or stone in the older manner. */
   const tallest = { x: 0, z: 0, top: -Infinity };
+  /** The tops of the towers' masts, for the red lamps on them. */
+  const masts: THREE.Vector3[] = [];
   const tower = (x0: number, x1: number, z0: number, z1: number, walls: Walls, downtown: number): void => {
     const w = x1 - x0, d = z1 - z0, x = (x0 + x1) / 2, z = (z0 + z1) / 2;
     const stone = random() < 0.3;
@@ -225,9 +326,11 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
     const podiumColour = BRICK[3 + Math.floor(random() * 4)];
     shopfront(w, d, x, z, walls, podiumColour);
     const podium = street + SHOP + (2 + Math.floor(random() * 5)) * STOREY;
-    facade(w, street + SHOP, podium, d, x, z, walls, podiumColour, true);
+    facade(w, street + SHOP, podium, d, x, z, ALL_WALLS, podiumColour, true);
     addSolid(box(w + 0.6, podium - 0.6, podium - 0.05, d + 0.6, x, z), podiumColour.clone().multiplyScalar(0.8));
-    roof(w, d, x, z, podium, false);
+    roof(w, d, x, z, podium, false, podiumColour);
+    const frame = stone ? colour.clone().multiplyScalar(0.95) : srgb([0x59616b, 0x3c4148, 0x776b5c][Math.floor(detail() * 3)]);
+    const every = stone ? 2 : 4;
     const floors = 26 + Math.floor(random() * 22 + downtown * random() * 32);
     const storey = stone ? STOREY : TOWER_STOREY;
     const tiers = 1 + Math.floor(random() * 3);
@@ -240,14 +343,39 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
       const tierFloors = Math.max(4, Math.round(floors * (tier === 0 ? (tiers === 1 ? 1 : 0.6) : 0.4 / (tiers - 1))));
       const top = bottom + tierFloors * storey;
       facade(tw, bottom, top, td, x, z, ALL_WALLS, colour, stone);
-      roof(tw, td, x, z, top, false);
+      roof(tw, td, x, z, top, false, frame);
+      // Stone towers rise in piers; glass ones carry thin fins, with a louvred plant floor part way up.
+      piers(tw, bottom, top + (stone ? 1.2 : 0.3), td, x, z, ALL_WALLS, stone ? MASONRY_TILE : GLASS_TILE, every, stone ? 0.6 : 0.16, stone ? 0.4 : 0.3, frame);
+      if (!stone && tierFloors > 14) {
+        const y = bottom + Math.round(tierFloors * (0.45 + detail() * 0.2)) * storey;
+        addSolid(box(tw + 0.2, y, y + storey * 1.5, td + 0.2, x, z), srgb(0x23262b));
+      }
       bottom = top;
       inset += 2 + random() * 2;
     }
-    // Plant on top, and on some a band of light round the crown.
-    addSolid(box(tw * 0.55, bottom, bottom + 5, td * 0.55, x, z), srgb(0x2b2d31));
-    if (!stone && random() < 0.4) crowns.push(box(tw + 0.3, bottom - 1.6, bottom - 0.9, td + 0.3, x, z));
-    if (bottom + 5 > tallest.top) Object.assign(tallest, { x, z, top: bottom + 5 });
+    // The top: a stone tower steps in to a lit lantern under a copper spire; a glass one has its plant
+    // behind a screen, a mast, and on some a band of light round the crown.
+    let peak = bottom + 5;
+    const lit = !stone && random() < 0.4;
+    if (stone) {
+      const side = Math.min(tw, td);
+      addSolid(box(side * 0.74, bottom, bottom + 4.5, side * 0.74, x, z), colour);
+      piers(side * 0.74, bottom, bottom + 5.2, side * 0.74, x, z, ALL_WALLS, MASONRY_TILE, 2, 0.5, 0.3, colour);
+      addGlow(box(side * 0.5, bottom + 4.5, bottom + 7.5, side * 0.5, x, z), 0xe8a45c);
+      piers(side * 0.5, bottom + 4.5, bottom + 7.8, side * 0.5, x, z, ALL_WALLS, MASONRY_TILE, 1, 0.55, 0.3, colour);
+      const rise = side * (0.45 + detail() * 0.5);
+      const copper = srgb(detail() < 0.6 ? 0x4f8a78 : 0x5b5f66);
+      addSolid(new THREE.ConeGeometry(side * 0.43, rise, 4).rotateY(Math.PI / 4).translate(x, bottom + 7.8 + rise / 2, z), copper);
+      addSolid(new THREE.CylinderGeometry(0.05, 0.22, 7, 6).translate(x, bottom + 7.8 + rise + 3, z), copper);
+      peak = bottom + 7.8 + rise + 6;
+    } else {
+      addSolid(box(tw * 0.55, bottom, bottom + 5, td * 0.55, x, z), srgb(0x2b2d31));
+      piers(tw * 0.8, bottom, bottom + 6, td * 0.8, x, z, ALL_WALLS, GLASS_TILE, 1, 0.12, 0.5, frame);
+      addSolid(new THREE.CylinderGeometry(0.08, 0.3, 14, 6).translate(x + tw * 0.15, bottom + 12, z), srgb(0x2b2d31));
+    }
+    if (lit) addGlow(box(tw + 0.3, bottom - 1.6, bottom - 0.9, td + 0.3, x, z), 0xbfd6ff);
+    masts.push(stone ? new THREE.Vector3(x, peak + 0.4, z) : new THREE.Vector3(x + tw * 0.15, bottom + 19.3, z));
+    if (peak > tallest.top) Object.assign(tallest, { x, z, top: peak });
   };
 
   // The blocks, avenue by avenue and street by street.
@@ -318,7 +446,7 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
   yield "city: blocks";
   const homeColour = srgb(0xd4c6ae);
   shopfront(home.width, home.depth, 0, 0, { east: false, west: false, north: true, south: false }, homeColour);
-  facade(home.width, street + SHOP, home.top, home.depth, 0, 0, { east: false, west: false, north: true, south: true }, homeColour, true);
+  facade(home.width, street + SHOP, home.top, home.depth, 0, 0, ALL_WALLS, homeColour, true);
   addSolid(box(home.width + 0.3, street + SHOP, street + SHOP + 0.4, home.depth + 0.3, 0, 0), homeColour.clone().multiplyScalar(0.82));
   addSolid(box(home.width + 0.8, home.top - 0.7, home.top - 0.05, home.depth + 0.8, 0, 0), homeColour.clone().multiplyScalar(0.82));
 
@@ -330,6 +458,19 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
     beacon.position.set(tallest.x, tallest.top + 18.4, tallest.z);
     group.add(beacon);
   }
+  // Smaller ones on the other masts, each coming up and dying away in its own time.
+  const mastLamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3a2a, fog: false }), masts.length);
+  mastLamps.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mastLamps.frustumCulled = false;
+  group.add(mastLamps);
+  const mastPlace = new THREE.Matrix4();
+  const blinkMasts = (seconds: number): void => {
+    masts.forEach((at, index) => {
+      const size = THREE.MathUtils.smoothstep(Math.sin(seconds * 1.9 + index * 2.3), -0.35, 0.5);
+      mastLamps.setMatrixAt(index, mastPlace.makeScale(size, size, size).setPosition(at));
+    });
+    mastLamps.instanceMatrix.needsUpdate = true;
+  };
 
   // The walls, each kind one mesh.
   yield "city: home";
@@ -340,9 +481,11 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
   const shopLook = yield* wallTextures(paintShops, 1024, 160, anisotropy);
   yield "city: shops";
   addMerged(group, masonry, new THREE.MeshStandardMaterial({ ...masonryLook, emissive: 0xffffff, emissiveIntensity: 1.25, roughness: 0.88, vertexColors: true }));
-  addMerged(group, glass, new THREE.MeshStandardMaterial({ ...glassLook, emissive: 0xffffff, emissiveIntensity: 1.2, roughness: 0.28, metalness: 0.55, vertexColors: true }));
+  const glassMaterial = new THREE.MeshStandardMaterial({ ...glassLook, emissive: 0xffffff, emissiveIntensity: 1, roughness: 0.28, metalness: 0.55, vertexColors: true });
+  glassMaterial.onBeforeCompile = duskReflection;
+  addMerged(group, glass, glassMaterial);
   addMerged(group, shops, new THREE.MeshStandardMaterial({ ...shopLook, emissive: 0xffffff, emissiveIntensity: 1.4, roughness: 0.6, vertexColors: true }));
-  addMerged(group, crowns, new THREE.MeshBasicMaterial({ color: 0xbfd6ff }));
+  addMerged(group, crowns, new THREE.MeshBasicMaterial({ vertexColors: true }));
 
   // Roofs, cornices, belt courses, plant and the like, each in its own colour.
   yield "city: facades";
@@ -467,9 +610,16 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
 
   // Street trees.
   addInstances(group, new THREE.CylinderGeometry(0.1, 0.14, 2.8, 5).translate(0, 1.4, 0), new THREE.MeshStandardMaterial({ color: 0x3a2f27, roughness: 0.9 }), trees);
-  const canopy = addInstances(group, new THREE.IcosahedronGeometry(2, 1).scale(1, 0.85, 1).translate(0, 4.1, 0),
-    new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), trees);
-  trees.forEach((_, index) => canopy.setColorAt(index, srgb([0x2f4a2a, 0x3b5530, 0x2a4230, 0x46592f][index % 4])));
+  const leafRandom = seededRandom(20261226);
+  const lumps = [0, 1, 2, 3, 4].map(i => ({
+    centre: new THREE.Vector3(Math.cos(i * 1.57) * (i ? 0.9 : 0), 4 + (i ? leafRandom() * 0.6 : 0.8), Math.sin(i * 1.57) * (i ? 0.9 : 0)),
+    radius: 1.05 + leafRandom() * 0.3,
+  }));
+  const leaves = addInstances(group, leafyLumps(lumps, 14, leafRandom), leafMaterial("broadleaf"), trees);
+  leaves.userData.skipAo = true;
+  trees.forEach((_, index) => leaves.setColorAt(index, srgb([0x4a6f40, 0x5a7d48, 0x436548, 0x6b8455][index % 4])));
+  addInstances(group, new THREE.IcosahedronGeometry(1.35, 1).scale(1, 0.8, 1).translate(0, 4.2, 0),
+    new THREE.MeshStandardMaterial({ color: 0x141f12, roughness: 0.95 }), trees);
 
   // Parked cars along the kerbs.
   yield "city: street furniture";
@@ -681,8 +831,35 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
     update(seconds: number) {
       moveTraffic(seconds);
       if (beacon) beacon.visible = seconds % 2.4 < 1.2;
+      blinkMasts(seconds);
     },
   };
+}
+
+/**
+ * The evening sky mirrored in a glass wall: the sunset's orange low in the way it lies (-z), dusk
+ * blue the other way, darkening overhead. Each pane is set a little out of true, so the reflection
+ * breaks from pane to pane as a real curtain wall's does.
+ */
+function duskReflection(shader: { fragmentShader: string }): void {
+  shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        {
+          vec2 paneAt = vMapUv * ${GLASS_TILE.cells.toFixed(1)};
+          vec2 pane = floor(paneAt);
+          vec2 tilt = fract(sin(vec2(dot(pane, vec2(127.1, 311.7)), dot(pane, vec2(269.5, 183.3)))) * 43758.5453) - 0.5;
+          vec3 toEye = normalize(vViewPosition);
+          vec3 paneNormal = normalize(normal + vec3(tilt * 0.07, 0.0));
+          vec3 mirrored = inverseTransformDirection(reflect(-toEye, paneNormal), viewMatrix);
+          float sunset = smoothstep(-0.35, 0.95, -mirrored.z);
+          vec3 low = mix(vec3(0.13, 0.12, 0.27), vec3(1.0, 0.4, 0.13), sunset);
+          vec3 high = mix(vec3(0.025, 0.04, 0.14), vec3(0.16, 0.12, 0.24), sunset);
+          vec3 sky = mix(low, high, smoothstep(0.0, 0.6, mirrored.y));
+          // Below the skyline it is other buildings that are mirrored.
+          sky = mix(sky, vec3(0.03, 0.03, 0.05), smoothstep(0.02, -0.12, mirrored.y));
+          float facing = 1.0 - clamp(dot(paneNormal, toEye), 0.0, 1.0);
+          float glazed = step(0.25, fract(paneAt.y));
+          totalEmissiveRadiance += sky * mix(vec3(1.0), vColor.rgb, 0.4) * (0.3 + 0.7 * facing * facing * facing) * glazed * 0.8;
+        }`);
 }
 
 /**
@@ -897,6 +1074,7 @@ function* grain(context: CanvasRenderingContext2D, width: number, height: number
  */
 const paintMasonry: Painter = function* (paint, lit, width, height) {
   const random = seededRandom(20261131);
+  const shades = seededRandom(20261223);
   yield* grain(paint, width, height, random, 200, 26, [1, 0.98, 0.95], 3);
   const cell = width / MASONRY_TILE.cells;
   for (let row = 0; row < MASONRY_TILE.cells; row++) {
@@ -907,6 +1085,13 @@ const paintMasonry: Painter = function* (paint, lit, width, height) {
       paint.fillRect(x0 + cell * 0.21, y0 + cell * 0.16, cell * 0.58, cell * 0.06);
       paint.fillRect(x0 + cell * 0.21, wy + wh, cell * 0.58, cell * 0.045);
       paint.fillStyle = "#1a1f27";
+      paint.fillRect(wx, wy, ww, wh);
+      // The glass, set back in the wall: the evening sky in its lower half, the reveal's shade above.
+      const pane = paint.createLinearGradient(0, wy, 0, wy + wh);
+      pane.addColorStop(0, "#0c0f15");
+      pane.addColorStop(0.25, "#1f2733");
+      pane.addColorStop(1, ["#3a475a", "#4a4a5c", "#2b3442"][Math.floor(shades() * 3)]);
+      paint.fillStyle = pane;
       paint.fillRect(wx, wy, ww, wh);
       const blind = random() < 0.35 ? 0.2 + random() * 0.45 : 0;
       if (blind > 0) {
@@ -920,6 +1105,23 @@ const paintMasonry: Painter = function* (paint, lit, width, height) {
         const [r, g, b] = kind < 0.84 ? [255, 190 + random() * 35, 115 + random() * 45] : kind < 0.96 ? [215, 225, 255] : [120, 150, 255];
         lit.fillStyle = `rgb(${Math.round(r * level)},${Math.round(g * level)},${Math.round(b * level)})`;
         lit.fillRect(wx, wy, ww, wh);
+        // A room rather than a lit card: brightest round its lamp, dim in the corners, a curtain or two.
+        const lampX = wx + ww * (0.25 + shades() * 0.5), lampY = wy + wh * (0.15 + shades() * 0.35);
+        const falloff = lit.createRadialGradient(lampX, lampY, 0, lampX, lampY, wh * 0.95);
+        falloff.addColorStop(0, "rgba(0,0,0,0)");
+        falloff.addColorStop(1, `rgba(30,8,0,${(0.5 + shades() * 0.35).toFixed(2)})`);
+        lit.fillStyle = falloff;
+        lit.fillRect(wx, wy, ww, wh);
+        if (shades() < 0.45) {
+          lit.fillStyle = "rgba(40,16,4,0.55)";
+          lit.fillRect(wx, wy, ww * 0.2, wh);
+          lit.fillRect(wx + ww * 0.8, wy, ww * 0.2, wh);
+        }
+        if (shades() < 0.3) {
+          // Something on the sill, or someone.
+          lit.fillStyle = "rgba(10,4,2,0.85)";
+          lit.fillRect(wx + ww * (0.15 + shades() * 0.5), wy + wh * 0.68, ww * 0.18, wh * 0.32);
+        }
         if (blind > 0) {
           // Light through the blind is soft and dim.
           lit.fillStyle = `rgba(0,0,0,0.7)`;
@@ -950,6 +1152,7 @@ const paintMasonry: Painter = function* (paint, lit, width, height) {
  */
 const paintGlass: Painter = function* (paint, lit, width) {
   const random = seededRandom(20261132);
+  const shades = seededRandom(20261224);
   const cell = width / GLASS_TILE.cells;
   for (let row = 0; row < GLASS_TILE.cells; row++) {
     const floorLit = random() < 0.6 ? 0.2 + random() * 0.7 : random() * 0.1;
@@ -967,13 +1170,24 @@ const paintGlass: Painter = function* (paint, lit, width) {
       paint.fillStyle = "#2a2f36";
       paint.fillRect(x0, y0 + pane, cell, cell - pane);
       if (on) {
-        const level = 0.45 + random() * 0.5;
-        const [r, g, b] = random() < 0.85 ? [232, 238, 255] : [255, 236, 205];
+        const level = 0.3 + random() * 0.4;
+        const [r, g, b] = random() < 0.45 ? [214, 226, 255] : [255, 214, 158];
         lit.fillStyle = `rgb(${Math.round(r * level)},${Math.round(g * level)},${Math.round(b * level)})`;
         lit.fillRect(x0, y0, cell, pane);
         // The ceiling's light fittings, brighter along the top of the pane.
         lit.fillStyle = `rgb(${Math.round(r * Math.min(1, level + 0.3))},${Math.round(g * Math.min(1, level + 0.3))},${Math.round(b * Math.min(1, level + 0.3))})`;
         lit.fillRect(x0, y0 + 3, cell, 3);
+        // The room falls away into shade below, with desks, screens and people against it.
+        const room = lit.createLinearGradient(0, y0 + pane * 0.25, 0, y0 + pane);
+        room.addColorStop(0, "rgba(8,6,10,0)");
+        room.addColorStop(1, "rgba(8,6,10,0.72)");
+        lit.fillStyle = room;
+        lit.fillRect(x0, y0, cell, pane);
+        lit.fillStyle = "rgba(6,5,8,0.8)";
+        for (let thing = 0; thing < 3; thing++) {
+          const tall = pane * (0.12 + shades() * 0.26);
+          lit.fillRect(x0 + shades() * cell * 0.8, y0 + pane - tall, cell * (0.08 + shades() * 0.2), tall);
+        }
       }
       paint.fillStyle = "#8a95a2";
       paint.fillRect(x0, y0, 2, cell);

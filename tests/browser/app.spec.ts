@@ -119,3 +119,39 @@ test("carries on after a frame that fails, and says what happened", async ({ pag
   await page.locator("#beat").evaluate(beat => { delete (beat as { textContent?: unknown }).textContent; });
   await expectFramesToAdvance(page);
 });
+
+test("tries again when its script is missing just after an update", async ({ page }) => {
+  let asked = 0;
+  // The site answers for a missing file with the page itself.
+  await page.route("**/src/main.ts*", route => ++asked === 1
+    ? route.fulfill({ contentType: "text/html", body: "<!doctype html>" })
+    : route.continue());
+  await openApp(page);
+  expect(asked).toBe(2);
+  expect(await page.evaluate(() => sessionStorage.getItem("juggling.loadRetries"))).toBeNull();
+});
+
+test("says so when its script stays missing", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("juggling.loadRetries", "4"));
+  await page.route("**/src/main.ts*", route => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  await page.goto("/");
+  await expect(page.locator("#app")).toHaveText(/could not load/);
+});
+
+test("keeps running when a script that is not its own is blocked", async ({ page }) => {
+  // Cloudflare adds its visitor counter to the page, and ad blockers stop it.
+  const counter = "https://static.cloudflareinsights.com/beacon.min.js";
+  let blocked = 0, opened = 0;
+  await page.route(counter, route => { blocked++; return route.abort(); });
+  page.on("request", request => { if (request.isNavigationRequest()) opened++; });
+  await page.route("http://127.0.0.1:5191/", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace("</body>", `<script type="module" src="${counter}"></script></body>`) });
+  });
+  await openApp(page);
+  // Longer than the first retry waits.
+  await page.waitForTimeout(1500);
+  await expectFramesToAdvance(page);
+  expect(blocked).toBe(1);
+  expect(opened).toBe(1);
+});

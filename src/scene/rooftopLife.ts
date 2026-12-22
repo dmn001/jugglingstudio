@@ -1,8 +1,9 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { blobs, PLAN_LENGTH, seededRandom, spellAt } from "./parkLife";
 
 /**
- * Life on the rooftop: a ginger tabby that patrols the coping of the back parapet, behind the
+ * Life on the rooftop: a black and white tuxedo cat that patrols the coping of the back parapet, behind the
  * juggler from the Front camera, stopping to sit, to wash, or to settle down in a loaf for a
  * while; and pigeons along the side parapets, bobbing and pottering about. All worked out from
  * the scene's time, so a routine plays and exports the same every time.
@@ -38,6 +39,9 @@ type CatDoing = "walk" | "turn" | "sit" | "wash" | "loaf";
 type CatSpell = { start: number; end: number; doing: CatDoing; from: number; to: number; facing: 1 | -1 };
 
 const CAT_WALK = 0.42;
+/** Her strides a second, and the share of each that a paw is on the ground. */
+const CAT_STEPS = 1.45;
+const PLANTED = 0.62;
 const TURN_SECONDS = 0.9;
 
 function planCat(from: number, to: number, seed: number): CatSpell[] {
@@ -75,28 +79,30 @@ function planCat(from: number, to: number, seed: number): CatSpell[] {
   return plan;
 }
 
-/** The cat's pose: one set of numbers per thing she does, eased from one to the next. */
+/** The cat's pose: one set of numbers per thing she does, eased from one to the next. Metres and radians. */
 type Pose = {
   /** How high her middle is, and how far her front is tipped up (sitting). */
   height: number;
   pitch: number;
-  /** Front and hind legs: swung forward (+) or back, from the hip. */
+  /** Where her front and hind paws stand, ahead of her middle. */
   front: number;
   hind: number;
-  /** One front paw lifted to wash with. */
+  /** One front paw lifted to wash with, 0 to 1. */
   paw: number;
+  /** Which way her face points, against level. */
   headPitch: number;
   headYaw: number;
-  /** The tail: lowered from the base (+; raised when below 0), and curled along it. */
-  tailLift: number;
-  tailCurl: number;
+  /** The tail: dropped from level at its root (raised when below 0), bent up or down and wrapped round her at each joint. */
+  tailRoot: number;
+  tailBend: number;
+  tailWrap: number;
 };
 
 const POSES: Record<Exclude<CatDoing, "walk" | "turn">, Pose> & { stand: Pose } = {
-  stand: { height: 0.25, pitch: 0, front: 0, hind: 0, paw: 0, headPitch: 0.05, headYaw: 0, tailLift: -0.9, tailCurl: 0.35 },
-  sit: { height: 0.16, pitch: 0.7, front: -0.7, hind: 0.87, paw: 0, headPitch: -0.6, headYaw: 0, tailLift: 1.3, tailCurl: 0.5 },
-  wash: { height: 0.16, pitch: 0.7, front: -0.7, hind: 0.87, paw: 1, headPitch: -1.0, headYaw: 0.35, tailLift: 1.3, tailCurl: 0.5 },
-  loaf: { height: 0.1, pitch: 0, front: 1.45, hind: -1.45, paw: 0, headPitch: 0.1, headYaw: 0, tailLift: 0.15, tailCurl: 0.9 },
+  stand: { height: 0.235, pitch: 0, front: 0.14, hind: -0.15, paw: 0, headPitch: -0.05, headYaw: 0, tailRoot: -0.75, tailBend: -0.13, tailWrap: 0 },
+  sit: { height: 0.168, pitch: 0.85, front: 0.12, hind: 0.03, paw: 0, headPitch: 0, headYaw: 0, tailRoot: 0.27, tailBend: 0, tailWrap: 0.8 },
+  wash: { height: 0.168, pitch: 0.85, front: 0.12, hind: 0.03, paw: 1, headPitch: -0.4, headYaw: 0.15, tailRoot: 0.27, tailBend: 0, tailWrap: 0.8 },
+  loaf: { height: 0.083, pitch: 0.06, front: 0.185, hind: 0.06, paw: 0, headPitch: -0.03, headYaw: 0, tailRoot: 1.15, tailBend: 0, tailWrap: 0.8 },
 };
 
 function poseOf(doing: CatDoing): Pose {
@@ -109,66 +115,192 @@ function mixPose(a: Pose, b: Pose, t: number): Pose {
   return out;
 }
 
-const FUR = 0xc9874d, SADDLE = 0xa9672f, PALE = 0xf0d9b5, DARK = 0x8f5a2e;
+/** Her coat: black, a shade up from true black so its shape still shows at dusk, and white. */
+const BLACK = new THREE.Color(0x1f1f24), WHITE = new THREE.Color(0xf4f1ec);
+type Fur = (p: THREE.Vector3, out: THREE.Color) => void;
+
+/** Colours a geometry point by point, ready to merge. */
+function furred(geometry: THREE.BufferGeometry, fur: Fur | number): THREE.BufferGeometry {
+  const flat = geometry.index ? geometry.toNonIndexed() : geometry;
+  const position = flat.getAttribute("position");
+  const colours = new Float32Array(position.count * 3);
+  const p = new THREE.Vector3(), out = new THREE.Color();
+  for (let i = 0; i < position.count; i++) {
+    if (typeof fur === "number") out.set(fur);
+    else fur(p.fromBufferAttribute(position, i), out);
+    out.toArray(colours, i * 3);
+  }
+  flat.setAttribute("color", new THREE.BufferAttribute(colours, 3));
+  flat.deleteAttribute("uv");
+  return flat;
+}
+
+/**
+ * A smooth skin over oval ribs along a line, each rib [x, y, half height, half width], lying
+ * along x. `rings` ribs are drawn between them, so her markings have points enough to show a clean edge.
+ */
+function skin(ribs: readonly (readonly [number, number, number, number])[], rings: number, sides = 20): THREE.BufferGeometry {
+  const line = new THREE.CatmullRomCurve3(ribs.map(([x, y]) => new THREE.Vector3(x, y, 0)));
+  const girth = new THREE.CatmullRomCurve3(ribs.map(([, , high, wide]) => new THREE.Vector3(high, wide, 0)));
+  const geometry = new THREE.CylinderGeometry(1, 1, 1, sides, rings, true);
+  const position = geometry.getAttribute("position");
+  const centre = new THREE.Vector3(), size = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const t = THREE.MathUtils.clamp(0.5 - position.getY(i), 0, 1);
+    line.getPoint(t, centre);
+    girth.getPoint(t, size);
+    position.setXYZ(i, centre.x, centre.y + position.getX(i) * Math.max(0.0005, size.x), position.getZ(i) * Math.max(0.0005, size.y));
+  }
+  geometry.computeVertexNormals();
+  // The seam's two edges are one line of points: they share a normal, or it shows as a crease.
+  const normal = geometry.getAttribute("normal");
+  const mean = new THREE.Vector3(), other = new THREE.Vector3();
+  for (let ring = 0; ring <= rings; ring++) {
+    const first = ring * (sides + 1), last = first + sides;
+    mean.fromBufferAttribute(normal, first).add(other.fromBufferAttribute(normal, last)).normalize();
+    normal.setXYZ(first, mean.x, mean.y, mean.z);
+    normal.setXYZ(last, mean.x, mean.y, mean.z);
+  }
+  return geometry;
+}
+
+/** An oval, turned and placed. */
+function oval(at: [number, number, number], size: [number, number, number], tilt: [number, number, number] = [0, 0, 0], detail = 12): THREE.BufferGeometry {
+  return new THREE.SphereGeometry(1, detail * 2, detail).scale(...size)
+    .rotateX(tilt[0]).rotateY(tilt[1]).rotateZ(tilt[2]).translate(...at);
+}
+
+/** Her body, +x forward: deep at the chest, tucked at the waist, round over the haunches. */
+function catBody(): THREE.BufferGeometry {
+  return furred(skin([
+    [-0.215, 0.012, 0.004, 0.004], [-0.195, 0.008, 0.05, 0.046], [-0.14, 0.002, 0.079, 0.066], [-0.06, 0, 0.074, 0.062],
+    [0.03, -0.004, 0.077, 0.061], [0.11, -0.002, 0.083, 0.06], [0.165, 0.022, 0.07, 0.052], [0.205, 0.055, 0.05, 0.044], [0.235, 0.08, 0.02, 0.02],
+  ], 64, 28), (p, out) => {
+    // Black over the back and sides, with a white bib running down her chest into a white belly.
+    const bib = THREE.MathUtils.smoothstep(p.x, 0.115, 0.15) * (1 - THREE.MathUtils.smoothstep(p.y - (p.x - 0.13) * 0.55, 0.0, 0.016));
+    const belly = 1 - THREE.MathUtils.smoothstep(p.y, -0.06, -0.047);
+    out.copy(BLACK).lerp(WHITE, Math.max(bib, belly));
+  });
+}
+
+/** Her head, facing +x: a round skull and cheeks, a short white muzzle, pricked ears, green slit-pupilled eyes and whiskers. */
+function catHead(): THREE.BufferGeometry {
+  const face: Fur = (p, out) => {
+    const side = Math.abs(p.z);
+    // A black mask, with white over the muzzle and chin running up to a point between her eyes.
+    const blaze = (1 - THREE.MathUtils.smoothstep(side - Math.max(0, 0.034 - p.y) * 0.62 + 0.012, 0, 0.004)) * THREE.MathUtils.smoothstep(p.x, 0.044, 0.05);
+    out.copy(BLACK).lerp(WHITE, blaze);
+  };
+  const parts = [
+    furred(oval([0.032, 0.004, 0], [0.056, 0.052, 0.057], [0, 0, 0], 22), face),
+    furred(oval([0.05, -0.014, 0], [0.042, 0.032, 0.05], [0, 0, 0], 16), face),
+    furred(oval([0.086, -0.021, 0.011], [0.019, 0.014, 0.016]), WHITE.getHex()),
+    furred(oval([0.086, -0.021, -0.011], [0.019, 0.014, 0.016]), WHITE.getHex()),
+    furred(oval([0.08, -0.034, 0], [0.017, 0.01, 0.014]), WHITE.getHex()),
+    furred(oval([0.084, -0.004, 0], [0.018, 0.012, 0.011], [0, 0, -0.35]), face),
+    furred(oval([0.1035, -0.011, 0], [0.005, 0.0048, 0.0075]), 0xc07a72),
+  ];
+  for (const side of [1, -1]) {
+    // Ears: flat-fronted cones, pink within.
+    const ear = (radius: number, height: number, forward: number) => new THREE.ConeGeometry(radius, height, 14, 3).scale(0.5, 1, 1)
+      .translate(forward, height / 2, 0).rotateX(side * 0.34).rotateY(-side * 0.35).translate(0.02, 0.036, side * 0.031);
+    parts.push(furred(ear(0.027, 0.056, 0), BLACK.getHex()));
+    parts.push(furred(ear(0.018, 0.042, 0.0075), 0xcf9a8c));
+    parts.push(furred(oval([0.0765, 0.011, side * 0.0265], [0.0095, 0.0115, 0.0125], [0, -side * 0.42, 0]), 0x2a1d12));
+    parts.push(furred(oval([0.0785, 0.011, side * 0.0272], [0.0088, 0.0098, 0.0107], [0, -side * 0.42, 0]), 0xb9c24a));
+    parts.push(furred(oval([0.0855, 0.011, side * 0.0293], [0.0024, 0.0088, 0.0032], [0, -side * 0.42, 0], 8), 0x080a06));
+    parts.push(furred(oval([0.0872, 0.0152, side * 0.0272], [0.0012, 0.0018, 0.0018], [0, 0, 0], 6), 0xffffff));
+    for (const droop of [-0.12, 0.04, 0.2]) {
+      parts.push(furred(new THREE.BoxGeometry(0.0008, 0.0008, 0.062).translate(0, 0, 0.031)
+        .rotateX(droop).rotateY(-0.45).scale(1, 1, side).translate(0.09, -0.02, side * 0.018), 0xe9e4da));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** Upper and lower leg lengths, and how high the ankle is off the ground. */
+const THIGH = 0.122, SHIN = 0.118, ANKLE = 0.018;
+
+/** A black leg segment hanging from its joint; the lower one ends in a white sock. */
+function legSegment(length: number, top: [number, number], end: [number, number], sock: boolean): THREE.BufferGeometry {
+  // Built along x and turned to hang down -y.
+  const geometry = skin([
+    [-0.022, 0, 0.004, 0.004], [-0.004, 0, top[0] * 0.9, top[1] * 0.9], [length * 0.3, 0, top[0], top[1]],
+    [length * 0.75, 0, end[0], end[1]], [length, 0, end[0] * 0.95, end[1] * 0.95], [length + 0.012, 0, 0.004, 0.004],
+  ], 26, 14);
+  geometry.rotateZ(-Math.PI / 2);
+  return furred(geometry, (p, out) => {
+    out.copy(BLACK);
+    if (sock) out.lerp(WHITE, 1 - THREE.MathUtils.smoothstep(p.y, -length * 0.58, -length * 0.52));
+  });
+}
 
 function createCat(roof: { copingTop: number; backZ: number; catFrom: number; catTo: number }): { group: THREE.Group; update(seconds: number): void } {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-  const part = (geometry: THREE.BufferGeometry, parent: THREE.Object3D, x = 0, y = 0, z = 0): THREE.Mesh => {
+  // The sheen of a glossy coat, which also picks a black cat out from the dark city behind her.
+  const material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.6, sheen: 1, sheenColor: 0x6f7690, sheenRoughness: 0.45 });
+  const part = (geometry: THREE.BufferGeometry, parent: THREE.Object3D): void => {
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x, y, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
-    return mesh;
+  };
+  const joint = (parent: THREE.Object3D, x: number, y: number, z: number): THREE.Group => {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    parent.add(group);
+    return group;
   };
   const cat = new THREE.Group();
   cat.name = "cat";
-  // Her body, +x forward, from its middle: a ginger back, darker along the spine, a pale belly.
-  const body = new THREE.Group();
-  cat.add(body);
-  part(blobs([
-    { at: [0, 0, 0], size: [0.2, 0.085, 0.075], colour: FUR },
-    { at: [-0.01, 0.012, 0], size: [0.185, 0.076, 0.058], colour: SADDLE },
-    { at: [0.02, -0.035, 0], size: [0.16, 0.05, 0.06], colour: PALE },
-    { at: [-0.1, 0.01, 0], size: [0.1, 0.08, 0.08], colour: FUR },
-  ]), body);
-  // Her head, on the neck.
-  const head = new THREE.Group();
-  head.position.set(0.2, 0.07, 0);
-  body.add(head);
-  part(blobs([
-    { at: [0.04, 0, 0], size: [0.065, 0.06, 0.068], colour: FUR },
-    { at: [0.095, -0.022, 0], size: [0.03, 0.025, 0.035], colour: PALE },
-    { at: [0.03, 0.055, 0.035], size: [0.022, 0.04, 0.012], colour: FUR, tilt: [0.3, 0, -0.1] },
-    { at: [0.03, 0.055, -0.035], size: [0.022, 0.04, 0.012], colour: FUR, tilt: [-0.3, 0, -0.1] },
-    { at: [0.093, 0.012, 0.026], size: [0.008, 0.012, 0.012], colour: 0x2f3a18 },
-    { at: [0.093, 0.012, -0.026], size: [0.008, 0.012, 0.012], colour: 0x2f3a18 },
-    { at: [0.125, -0.015, 0], size: [0.007, 0.006, 0.008], colour: 0xc98a8a },
-  ]), head);
-  // Four legs, each hung from its hip.
-  const legGeometry = blobs([
-    { at: [0, -0.1, 0], size: [0.022, 0.11, 0.022], colour: FUR },
-    { at: [0.01, -0.205, 0], size: [0.03, 0.014, 0.022], colour: PALE },
-  ]);
-  const hips = [[0.13, 0.04], [0.13, -0.04], [-0.12, 0.045], [-0.12, -0.045]].map(([x, z]) => {
-    const hip = new THREE.Group();
-    hip.position.set(x, -0.02, z);
-    body.add(hip);
-    part(legGeometry, hip);
-    return hip;
+  const body = joint(cat, 0, 0, 0);
+  part(catBody(), body);
+  const head = joint(body, 0.205, 0.088, 0);
+  part(catHead(), head);
+
+  // Four legs, front pair first, left then right: each a hip, a knee and a paw.
+  const upperFront = legSegment(THIGH, [0.03, 0.022], [0.019, 0.016], false);
+  const upperHind = legSegment(THIGH, [0.054, 0.032], [0.022, 0.018], false);
+  const lower = legSegment(SHIN, [0.018, 0.016], [0.0125, 0.0125], true);
+  const paw = mergeGeometries([
+    furred(oval([0.012, -0.004, 0], [0.026, 0.014, 0.018]), WHITE.getHex()),
+    ...[-0.009, 0, 0.009].map(z => furred(oval([0.031, -0.006, z], [0.01, 0.009, 0.0055], [0, 0, 0], 6), WHITE.getHex())),
+  ])!;
+  const legs = ([[0.125, 0.036], [0.125, -0.036], [-0.13, 0.034], [-0.13, -0.034]] as const).map(([x, z], index) => {
+    const at = new THREE.Vector2(x, -0.02);
+    const hip = joint(body, at.x, at.y, z);
+    part(index < 2 ? upperFront : upperHind, hip);
+    const knee = joint(hip, 0, -THIGH, 0);
+    part(lower, knee);
+    const foot = joint(knee, 0, -SHIN, 0);
+    part(paw, foot);
+    // An elbow bends back, a hind knee forward.
+    return { at, hip, knee, foot, bend: index < 2 ? 1 : -1 };
   });
-  // The tail in three joints, so it can curl.
+
+  /** Bends a leg so its ankle is at (x, y) from under her middle, by the two sides of the triangle it makes. */
+  const reach = (leg: (typeof legs)[number], x: number, y: number, height: number, pitch: number, footTilt: number): void => {
+    const cos = Math.cos(pitch), sin = Math.sin(pitch);
+    const dx = x - (leg.at.x * cos - leg.at.y * sin), dy = y - (height + leg.at.x * sin + leg.at.y * cos);
+    const span = THREE.MathUtils.clamp(Math.hypot(dx, dy), 0.02, THIGH + SHIN - 0.001);
+    const inner = Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + span * span - SHIN * SHIN) / (2 * THIGH * span), -1, 1));
+    const fold = Math.PI - Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + SHIN * SHIN - span * span) / (2 * THIGH * SHIN), -1, 1));
+    // Angles from hanging straight down, forward being +.
+    const upper = Math.atan2(dx, -dy) - leg.bend * inner;
+    leg.hip.rotation.z = upper - pitch;
+    leg.knee.rotation.z = leg.bend * fold;
+    leg.foot.rotation.z = footTilt - upper - leg.bend * fold;
+  };
+
+  // The tail in short joints, each tapering into the next, so it curves.
   const tailJoints: THREE.Group[] = [];
-  let tailParent: THREE.Object3D = body;
-  let tailAt = new THREE.Vector3(-0.19, 0.03, 0);
-  for (let joint = 0; joint < 3; joint++) {
-    const pivot = new THREE.Group();
-    pivot.position.copy(tailAt);
-    tailParent.add(pivot);
-    part(blobs([{ at: [-0.05, 0, 0], size: [0.055, 0.016, 0.016], colour: joint === 2 ? DARK : FUR }]), pivot);
+  const TAIL = 8, link = 0.038;
+  for (let index = 0; index < TAIL; index++) {
+    const pivot = index === 0 ? joint(body, -0.196, 0.022, 0) : joint(tailJoints[index - 1], -link, 0, 0);
+    const wide = 0.0165 - index * 0.0008, next = wide - 0.0008;
+    const tip = index === TAIL - 1;
+    part(furred(skin([[0.012, 0, 0.003, 0.003], [0, 0, wide, wide], [-link, 0, next, next], [-link - (tip ? 0.018 : 0.01), 0, 0.003, 0.003]], 12, 12),
+      BLACK.getHex()), pivot);
     tailJoints.push(pivot);
-    tailParent = pivot;
-    tailAt = new THREE.Vector3(-0.1, 0, 0);
   }
 
   const plan = planCat(roof.catFrom, roof.catTo, 20261240);
@@ -177,9 +309,9 @@ function createCat(roof: { copingTop: number; backZ: number; catFrom: number; ca
     const spell = spellAt(plan, time);
     const index = plan.indexOf(spell);
     const u = THREE.MathUtils.clamp((time - spell.start) / (spell.end - spell.start), 0, 1);
-    // Eased from what she was doing into this, over half a second.
+    // Eased from what she was doing into this, over most of a second.
     const previous = plan[index - 1];
-    const ease = THREE.MathUtils.smoothstep(time - spell.start, 0, 0.5);
+    const ease = THREE.MathUtils.smoothstep(time - spell.start, 0, 0.7);
     const pose = previous ? mixPose(poseOf(previous.doing), poseOf(spell.doing), ease) : poseOf(spell.doing);
     const x = THREE.MathUtils.lerp(spell.from, spell.to, u);
     let yaw = spell.facing === 1 ? 0 : Math.PI;
@@ -187,28 +319,49 @@ function createCat(roof: { copingTop: number; backZ: number; catFrom: number; ca
     cat.position.set(x, roof.copingTop, roof.backZ);
     cat.rotation.y = yaw;
 
-    // Sitting tips her up about her haunches, which stay on the stone.
-    body.position.set(0, pose.height, 0);
-    body.rotation.z = pose.pitch;
     const walking = spell.doing === "walk" || spell.doing === "turn";
-    const stride = walking ? seconds * (spell.doing === "walk" ? 6.5 : 4) : 0;
-    const swing = walking ? 0.45 : 0;
-    // A walk: diagonal pairs of legs together, front and back half a stride apart.
-    hips[0].rotation.z = pose.front + swing * Math.sin(stride) + pose.paw * 1.3;
-    hips[1].rotation.z = pose.front + swing * Math.sin(stride + Math.PI);
-    hips[2].rotation.z = pose.hind + swing * Math.sin(stride + Math.PI);
-    hips[3].rotation.z = pose.hind + swing * Math.sin(stride);
-    // Her body bobs with each step.
-    if (walking) body.position.y += 0.008 * Math.abs(Math.sin(stride));
+    // Steps start and stop with her, at a pace that keeps a planted paw still on the stone.
+    const cycle = (time - spell.start) * CAT_STEPS;
+    const pace = walking ? Math.min(1, ease, THREE.MathUtils.smoothstep(spell.end - time, 0, 0.3) + 0.15) : 0;
+    const stride = spell.doing === "turn" ? 0.03 : CAT_WALK / CAT_STEPS * PLANTED / 2;
+    // Breathing, slower and easier to see when she is settled.
+    const breath = walking ? 0 : 0.0015 * Math.sin(seconds * 2.1);
+    const height = pose.height + breath + pace * 0.004 * Math.sin(cycle * Math.PI * 4);
+    body.position.set(0, height, 0);
+    body.rotation.z = pose.pitch;
+    legs.forEach((leg, i) => {
+      // Cats walk hind paw then front paw on one side, then the other: a quarter of the cycle each.
+      const at = ((cycle + [0.25, 0.75, 0, 0.5][i]) % 1 + 1) % 1;
+      const swing = Math.max(0, (at - PLANTED) / (1 - PLANTED));
+      const along = at < PLANTED ? 1 - 2 * at / PLANTED : -1 + 2 * THREE.MathUtils.smoothstep(swing, 0, 1);
+      const lift = Math.sin(Math.PI * swing) * 0.035 * pace;
+      let footX = (i < 2 ? pose.front : pose.hind) + along * stride * pace;
+      let footY = ANKLE + lift, tilt = -lift * 14;
+      if (i === 0 && pose.paw > 0) {
+        // The paw she is washing, held up at her mouth.
+        footX = THREE.MathUtils.lerp(footX, 0.175, pose.paw);
+        footY = THREE.MathUtils.lerp(footY, 0.315 + 0.008 * Math.sin(seconds * 7), pose.paw);
+        tilt = 0.9 * pose.paw;
+      }
+      reach(leg, footX, footY, height, pose.pitch, tilt);
+    });
     // The head: looking about now and then; washing, licking at the lifted paw.
-    const glance = 0.5 * Math.sin(seconds * 0.37) * Math.max(0, Math.sin(seconds * 0.13 + 1));
-    const lick = spell.doing === "wash" ? 0.18 * Math.sin(seconds * 7) : 0;
-    head.rotation.set(0, pose.headYaw + (walking ? 0 : glance), pose.headPitch + lick, "YXZ");
-    // The tail swishes slowly, more at the tip.
-    const swish = Math.sin(seconds * 1.3);
-    tailJoints[0].rotation.set(0.25 * swish, 0, pose.tailLift, "XYZ");
-    tailJoints[1].rotation.set(0.35 * swish, 0, pose.tailCurl * 0.6);
-    tailJoints[2].rotation.set(0.45 * Math.sin(seconds * 1.3 - 0.8), 0, pose.tailCurl);
+    const glance = 0.7 * Math.sin(seconds * 0.37) * Math.max(0, Math.sin(seconds * 0.13 + 1));
+    const lick = pose.paw * 0.13 * Math.sin(seconds * 7);
+    head.rotation.set(0, pose.headYaw + (walking ? 0 : glance), pose.headPitch - pose.pitch + lick, "ZYX");
+    // The tail sways as she walks; settled, it lies round her and only its tip flicks.
+    const down = pose.tailWrap / POSES.sit.tailWrap, up = 1 - down;
+    tailJoints.forEach((pivot, i) => {
+      const share = i / (TAIL - 1);
+      const sway = Math.sin(seconds * 1.9 - i * 0.5) * up * 0.09;
+      const flick = down * share ** 3 * 0.5 * Math.max(0, Math.sin(seconds * 1.1)) * Math.sin(seconds * 3.1);
+      // Raised, it bends over the other way towards the tip, like a walking stick.
+      const bend = pose.tailBend * (share > 0.6 ? -2.4 : 1);
+      // Laid down, two joints drop to the stone, then it levels off and turns forward along her side.
+      const level = i === 2 ? -pose.tailRoot * down : 0;
+      const wrap = pose.tailWrap * [0, 0, 1, 1, 1, 0.35, 0.1, 0.1][i];
+      pivot.rotation.set(0, wrap + sway + flick, i === 0 ? pose.tailRoot - pose.pitch : bend + level, "ZYX");
+    });
   };
   update(0);
   return { group: cat, update };

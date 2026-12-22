@@ -4,7 +4,10 @@ import { buildRoutineScript, routineLocation, withoutLineSettings } from "../src
 import { scheduledTurns } from "../src/core/buildFiveUp360";
 import { addConferenceVirtualScreens, isLocation, LOCATION_IDS, LOCATION_LABELS, LOCATION_LOOKS, ROAM_BOUNDS, ROOM_BOUNDS } from "../src/scene/locations";
 import { createParkLife } from "../src/scene/parkLife";
-import { HIDING_TREE, LAWN_RADIUS, lawnGroundHeight } from "../src/scene/scenery";
+import { createDuskSkyline } from "../src/scene/duskSkyline";
+import { PARK_BENCHES, WILLOWS } from "../src/scene/parkProps";
+import { ROOFTOP_SEATS } from "../src/scene/rooftopProps";
+import { HIDING_TREE, LAKE_LEVEL, lakeEdge, LAWN_RADIUS, lawnGroundHeight, parkGroundHeight } from "../src/scene/scenery";
 import { ProceduralJuggler } from "../src/scene/ProceduralJuggler";
 import { setMovementPath, setRoamBounds, walkingRoot } from "../src/simulation/bodyMotion";
 
@@ -198,6 +201,67 @@ describe("locations", () => {
     } finally {
       setRoamBounds(ROAM_BOUNDS.lawn);
     }
+  });
+
+  it("cuts the park's lake well clear of the level lawn, with an island in it", () => {
+    for (let angle = 0; angle < 6.28; angle += 0.1) for (const out of [0, 6, LAWN_RADIUS - 0.5]) {
+      expect(parkGroundHeight(Math.sin(angle) * out, Math.cos(angle) * out)).toBeCloseTo(0, 6);
+    }
+    expect(parkGroundHeight(-8, -45)).toBeLessThan(LAKE_LEVEL - 0.5);
+    expect(parkGroundHeight(8, -42)).toBeGreaterThan(LAKE_LEVEL + 0.4);
+    for (const [x, z] of [...WILLOWS, ...PARK_BENCHES.map(bench => [bench.x, bench.z] as const)]) {
+      expect(parkGroundHeight(x, z)).toBeGreaterThan(LAKE_LEVEL);
+    }
+  });
+
+  it("leaves the lawn without the park's lake, and takes park as a place in a routine", () => {
+    for (const [x, z] of [[-8, -45], [8, -42], [0, -30]]) expect(lawnGroundHeight(x, z)).toBeGreaterThan(LAKE_LEVEL + 0.1);
+    expect(routineLocation("park\n5\nstop")).toBe("park");
+    expect(buildRoutineScript("balls\n3 park\nstop").regions[0].locationSwitch?.location).toBe("park");
+    expect(LOCATION_LOOKS.park).toEqual(LOCATION_LOOKS.lawn);
+  });
+
+  it("seats the rooftop's guests clear of the floor the juggler strolls", () => {
+    const { minX, maxX, minZ, maxZ } = ROAM_BOUNDS.rooftop!;
+    for (const [x, z] of ROOFTOP_SEATS) {
+      // Their feet reach half a metre in front of them, and a club swings a metre wide of the juggler.
+      const away = Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ));
+      expect(away, `guest at ${x}, ${z}`).toBeGreaterThan(1.5);
+    }
+  });
+
+  it("flies the rooftop's helicopter over between the airliner's visits, the same at a given moment however it is reached", () => {
+    const skyline = createDuskSkyline(-60);
+    const helicopter = skyline.group.children.find(child => !child.visible)!;
+    const at = (seconds: number) => {
+      skyline.update(seconds);
+      return helicopter.visible ? helicopter.position.toArray() : undefined;
+    };
+    const middle = at(44);
+    expect(middle).toBeDefined();
+    // The airliner has the first 28 seconds of every minute.
+    for (let seconds = 0; seconds < 240; seconds++) if (seconds % 60 < 28) expect(at(seconds), `${seconds} s`).toBeUndefined();
+    expect(at(44)).toEqual(middle);
+    at(170);
+    expect(at(44)).toEqual(middle);
+  });
+
+  it("still brings the giant rabbit out from behind its tree, and keeps every rabbit out of the lake", () => {
+    const life = createParkLife(parkGroundHeight, LAWN_RADIUS, HIDING_TREE, true);
+    const bodies = life.group.children[0].children[0] as THREE.InstancedMesh;
+    const at = new THREE.Matrix4();
+    let nearest = Infinity, driest = Infinity;
+    for (let seconds = 0; seconds < 3600; seconds += 0.5) {
+      life.update(seconds);
+      for (let i = 0; i < bodies.count; i++) {
+        bodies.getMatrixAt(i, at);
+        const x = at.elements[12], z = at.elements[14];
+        driest = Math.min(driest, lakeEdge(x, z));
+        if (i === bodies.count - 1) nearest = Math.min(nearest, Math.hypot(x, z));
+      }
+    }
+    expect(driest).toBeGreaterThan(1.08);
+    expect(nearest).toBeLessThan(Math.hypot(...HIDING_TREE) - 12);
   });
 
   it("keeps the lawn's giant rabbit hidden behind the tree for at least 10 seconds and hides it on routines", () => {

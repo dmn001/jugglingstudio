@@ -17,7 +17,7 @@ VALID SYNTAX (one command per line):
 - Prop setting (on its own line, applies to the whole routine; default to club if unspecified): club | ball | ring
 - Competence setting (optional, 0-100): competence 100 | jc 100
 - Location setting (on its own line, applies from the next line onward):
-  lawn | squash court | gym | conference room | beach | rooftop | studio
+  lawn | park | squash court | gym | conference room | beach | rooftop | studio
 - Pattern line: <siteswap> [style] [spin] [xN]
   * NEVER prefix a siteswap with the object count! Write "744" (NOT "5 744"), write "(6x,4)*" (NOT "5 (6x,4)*").
   * VERIFIED SITESWAPS BY OBJECT COUNT (all patterns in one routine MUST come from the SAME object count):

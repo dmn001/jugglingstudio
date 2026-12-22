@@ -58,7 +58,8 @@ const CAMERA_OPTIONS: readonly AutocompleteItem[] = [
 ];
 
 const LOCATION_OPTIONS: readonly AutocompleteItem[] = [
-  { insert: "lawn", label: "lawn", hint: "Outdoor park lawn" },
+  { insert: "lawn", label: "lawn", hint: "Open lawn and woods" },
+  { insert: "park", label: "park", hint: "Park with a lake" },
   { insert: "gym", label: "gym", hint: "Sports hall" },
   { insert: "conference room", label: "conference room", hint: "Ballroom stage" },
   { insert: "squash court", label: "squash court", hint: "Indoor squash court" },

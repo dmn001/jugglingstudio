@@ -1,6 +1,6 @@
 import { presetGroups } from "./presets";
 
-const PLACES = ["lawn", "squash court", "gym", "conference room", "beach", "rooftop", "studio"];
+const PLACES = ["lawn", "park", "squash court", "gym", "conference room", "beach", "rooftop", "studio"];
 const PROPS = ["club", "ball", "ring"];
 /** Mostly the numbers people juggle; the big ones now and then. */
 const COUNTS = [3, 3, 4, 4, 5, 5, 5, 6, 7];

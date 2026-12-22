@@ -32,15 +32,19 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { PartBatcher, type PartDraw } from "./partBatcher";
 import { finish, sliceUsed, slicing, type Build } from "./buildSteps";
 import { SimplifyModifier } from "three/addons/modifiers/SimplifyModifier.js";
-import { createScenery, createTerrain, fbm, HIDING_TREE, LAWN_RADIUS, lawnGroundHeight } from "./scenery";
+import { createScenery, createTerrain, fbm, HIDING_TREE, LAKE_LEVEL, lakeEdge, LAWN_RADIUS, lawnGroundHeight, mirroredInLake, parkGroundHeight, leafMaterial, leafyLumps, type LeafLump } from "./scenery";
 import { createParkLife } from "./parkLife";
+import { createParkProps, onFlowerBed, PARK_BENCHES } from "./parkProps";
 import { createBeachLife } from "./beachLife";
+import { createBeachProps } from "./beachProps";
+import { createDuskSkyline } from "./duskSkyline";
 import { createRooftopLife } from "./rooftopLife";
+import { createRooftopProps, ROOFTOP_SEATS } from "./rooftopProps";
 import { stepDroppedProp, type DroppedProp, type DropKind } from "../simulation/dropPhysics";
 import { heldBallOffsets } from "../simulation/heldBallLayout";
 import { pickupFootStep } from "../simulation/pickupWalk";
 import { BALL_RADIUS_METRES, EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "../simulation/physicalModel";
-import { WAVE_PERIOD, WAVELENGTH, swashEdge, swashRun } from "../simulation/waveTiming";
+import { WAVE_PERIOD, WAVELENGTH, swashEdge, swashRun, waveSize } from "../simulation/waveTiming";
 import { createSkyTexture, type SkyKind } from "./sky";
 import { createCity } from "./cityscape";
 import { collectSoundEvents } from "../audio/JugglingAudio";
@@ -51,12 +55,13 @@ import { collectSoundEvents } from "../audio/JugglingAudio";
  * own backdrop and its own light, because an indoor court lit by a lawn's sun and sky
  * reads as a stage set rather than a room.
  */
-export const LOCATION_IDS = ["lawn", "squash-court", "sports-hall", "conference-room", "beach", "rooftop", "studio"] as const;
+export const LOCATION_IDS = ["lawn", "park", "squash-court", "sports-hall", "conference-room", "beach", "rooftop", "studio"] as const;
 
 export type LocationId = (typeof LOCATION_IDS)[number];
 
 export const LOCATION_LABELS: Record<LocationId, string> = {
   "lawn": "Lawn",
+  "park": "Park",
   "squash-court": "Squash court",
   "sports-hall": "Gym",
   "conference-room": "Conference room",
@@ -111,23 +116,26 @@ export type LocationLook = {
   fog?: { colour: number; near: number; far: number };
 };
 
-export const LOCATION_LOOKS: Record<LocationId, LocationLook> = {
-  // The values the realistic lighting was tuned with.
-  "lawn": {
-    backdrop: "sky",
-    exposure: 1,
-    // The shadow reaches the lone trees out on the meadow, so they shade the grass under them.
-    key: {
-      colour: 0xffefd6,
-      intensity: 2.8,
-      position: [-3, 7, 4],
-      shadowArea: { centre: [0, 0, 0], halfSize: 34, normalBias: 0.03 },
-    },
-    fog: { colour: 0xbdd4e8, near: 30, far: 230 },
-    fill: { sky: 0xc9e6ff, ground: 0x8d8065, intensity: 0.45 },
-    environment: { ceiling: 0xffffff, floor: 0x4f6a3e },
-    environmentIntensity: 0.85,
+/** Daylight on the lawn and in the park: the values the realistic lighting was tuned with. */
+const OPEN_AIR: LocationLook = {
+  backdrop: "sky",
+  exposure: 1,
+  // The shadow reaches the lone trees out on the meadow, so they shade the grass under them.
+  key: {
+    colour: 0xffefd6,
+    intensity: 2.8,
+    position: [-3, 7, 4],
+    shadowArea: { centre: [0, 0, 0], halfSize: 34, normalBias: 0.03 },
   },
+  fog: { colour: 0xbdd4e8, near: 45, far: 300 },
+  fill: { sky: 0xc9e6ff, ground: 0x8d8065, intensity: 0.45 },
+  environment: { ceiling: 0xffffff, floor: 0x4f6a3e },
+  environmentIntensity: 0.85,
+};
+
+export const LOCATION_LOOKS: Record<LocationId, LocationLook> = {
+  "lawn": OPEN_AIR,
+  "park": OPEN_AIR,
   // A squash court is white and close: a warm ceiling key, a strong bounce off the walls
   // and a pale beech/maple strip floor underfoot.
   "squash-court": {
@@ -192,8 +200,8 @@ export const LOCATION_LOOKS: Record<LocationId, LocationLook> = {
       position: [-4.5, 0.7, -8.8],
       shadowArea: { centre: [0, 0, 0], halfSize: 19, normalBias: 0.03 },
     },
-    // A light evening haze: the mountain across the bay stays clear, a little softened.
-    fog: { colour: 0xe2a184, near: 90, far: 700 },
+    // A light evening haze: the mountains stay clear, a little softened.
+    fog: { colour: 0xe2a184, near: 150, far: 900 },
     fill: { sky: 0xc3bcdc, ground: 0xb08a66, intensity: 0.8 },
     environment: { ceiling: 0xffffff, floor: 0x8a6a4c },
     environmentIntensity: 1,
@@ -269,6 +277,7 @@ export type RoomBounds = {
  */
 export const ROOM_BOUNDS: Record<LocationId, RoomBounds | undefined> = {
   "lawn": undefined,
+  "park": undefined,
   "squash-court": { halfWidth: 2.95, minZ: -4.55, maxZ: 4.55, maxY: 9.1 },
   "sports-hall": { minX: -12.7, maxX: 23.7, halfWidth: 12.7, minZ: -6.7, maxZ: 19.7, maxY: 11.4 },
   "conference-room": { halfWidth: 12.2, minZ: -4.6 + CONFERENCE_ROOM_SHIFT, maxZ: 28.0 + CONFERENCE_ROOM_SHIFT, maxY: 9.4 },
@@ -314,6 +323,7 @@ export const WIDE_SHOTS: Partial<Record<LocationId, WideShot>> = {
  */
 export const ROAM_BOUNDS: Record<LocationId, RoamBounds> = {
   "lawn": { minX: -3.8, maxX: 3.8, minZ: -2.2, maxZ: 3.8 },
+  "park": { minX: -3.8, maxX: 3.8, minZ: -2.2, maxZ: 3.8 },
   // Squash court is 6.4 m × 9.75 m (x ∈ [-3.2, 3.2], z ∈ [-4.875, 4.875]): inset by ~1.15 m.
   "squash-court": { minX: -2.05, maxX: 2.05, minZ: -3.65, maxZ: 3.65 },
   // The patch of court none of the background jugglers walks into (see addGymBackgroundJugglers:
@@ -390,7 +400,8 @@ const SKY_BACKDROPS: Record<Exclude<LocationLook["backdrop"], number>, SkyKind> 
 
 /** What builds each location's scenery. Only the one asked for is ever built. */
 const LOCATION_BUILDERS: Record<LocationId, (anisotropy: number, crowdDensity: CrowdDensity) => Build<THREE.Group>> = {
-  "lawn": createLawn,
+  "lawn": anisotropy => createLawn(anisotropy),
+  "park": anisotropy => createLawn(anisotropy, true),
   "squash-court": createSquashCourt,
   "sports-hall": createSportsHall,
   "conference-room": createConferenceRoom,
@@ -399,20 +410,27 @@ const LOCATION_BUILDERS: Record<LocationId, (anisotropy: number, crowdDensity: C
   "studio": createStudio,
 };
 
-/** The open lawn: one even grass floor, hills, trees, topiary and a few low clouds. */
-function* createLawn(anisotropy: number): Build<THREE.Group> {
+/**
+ * The open lawn: one even grass floor, hills, trees, topiary and a few low clouds. The `park` is
+ * the same meadow with a lake in it and everything in parkProps.ts.
+ */
+function* createLawn(anisotropy: number, park = false): Build<THREE.Group> {
   const group = new THREE.Group();
-  group.add(yield* createTerrain(anisotropy));
+  const groundAt = park ? parkGroundHeight : lawnGroundHeight;
+  const terrain = yield* createTerrain(anisotropy, park);
+  group.add(terrain);
   yield "lawn: terrain";
-  // Trees, swaying in the wind, kept off the footpaths.
-  const scenery = yield* createScenery((x, z) => !nearFootpath(x, z, 1.2));
+  // Trees, swaying in the wind, kept off the footpaths and out of the lake.
+  const scenery = yield* createScenery((x, z) => !nearFootpath(x, z, 1.2, park) && !(park && lakeEdge(x, z) <= 1.3), park);
   group.add(scenery.group);
+  const parkOnly = park ? yield* createParkOnly(anisotropy, terrain, scenery.acrossLake) : undefined;
+  if (parkOnly) group.add(parkOnly.group);
   yield "lawn: scenery";
   const random = seededRandom(20261122);
   yield* paintGravel();
-  group.add(yield* createFootpath(anisotropy));
+  group.add(yield* createFootpath(anisotropy, park));
   yield "lawn: footpath";
-  group.add(createWildflowers(random));
+  group.add(createWildflowers(random, park));
   yield "lawn: wildflowers";
   // Grass tufts: a few short ones in the mown lawn round the juggler, growing thicker and taller
   // out into the meadow, in patches, with no edge to where they start.
@@ -420,12 +438,12 @@ function* createLawn(anisotropy: number): Build<THREE.Group> {
     count: 3000,
     colour: 0x4d7a2b,
     lawn: true,
-    groundAt: lawnGroundHeight,
+    groundAt,
     place: () => {
       const angle = random() * Math.PI * 2;
       const radius = 0.85 + Math.sqrt(random()) * 47.0;
       const x = Math.sin(angle) * radius, z = Math.cos(angle) * radius;
-      if (nearFootpath(x, z, 0.15)) return undefined;
+      if (nearFootpath(x, z, 0.15, park) || (park && takenInPark(x, z))) return undefined;
       const patch = fbm(x * 0.11, z * 0.11, 47);
       const out = THREE.MathUtils.smoothstep(radius, 3, 22);
       const chance = (0.12 + out * 0.88) * THREE.MathUtils.smoothstep(patch, 0.25, 0.65);
@@ -446,7 +464,7 @@ function* createLawn(anisotropy: number): Build<THREE.Group> {
   for (const flock of flocks) group.add(flock.group);
   yield "lawn: birds";
   // Rabbits on the meadow and butterflies over the flowers.
-  const life = createParkLife(lawnGroundHeight, LAWN_RADIUS, HIDING_TREE);
+  const life = createParkLife(groundAt, LAWN_RADIUS, HIDING_TREE, park);
   group.add(life.group);
   yield "lawn: park life";
   group.userData.setPreloading = (preloading: boolean) => life.holdGiant(preloading);
@@ -456,46 +474,138 @@ function* createLawn(anisotropy: number): Build<THREE.Group> {
     const seconds = environmentSeconds ?? beat * secondsPerBeat;
     for (const flock of flocks) flock.fly(seconds);
     scenery.update(seconds);
+    parkOnly?.update(seconds);
     life.update(seconds);
   };
   // The renderer keeps the camera above this ground, so the landscape is never seen from below.
-  group.userData.groundHeightAt = lawnGroundHeight;
+  group.userData.groundHeightAt = park ? (x: number, z: number) => Math.max(LAKE_LEVEL, parkGroundHeight(x, z)) : lawnGroundHeight;
   return group;
 }
 
 /**
- * The park's gravel footpaths across the meadow, as [x, z] points along each: an arc behind
+ * The gravel footpaths across the meadow, as [x, z] points along each: an arc behind
  * the juggler from the Front camera and its twin behind the Back camera, both following the
- * curve of the lawn a few metres out and running off into the woods either side; a path down
- * each side joining them into a loop round the lawn; and one off up into the hills.
+ * curve of the lawn a few metres out and running off through the woods and over the hills; a path down
+ * each side joining them into a loop round the lawn; one off up into the hills; and, only in the park, the last of
+ * them to the bridge.
  */
 const FOOTPATHS: [number, number][][] = [
-  [[-46, -36], [-28, -24], [-13, -20], [0, -19.4], [13, -20], [28, -24], [41, -33], [52, -46]],
-  [[-50, 32], [-31, 25], [-15, 21.5], [0, 21], [15, 21.5], [31, 25.5], [47, 35]],
+  [[-104, -88], [-74, -52], [-46, -36], [-28, -24], [-13, -20], [0, -19.4], [13, -20], [28, -24], [41, -33], [52, -46], [70, -78], [88, -106]],
+  [[-112, 72], [-78, 40], [-50, 32], [-31, 25], [-15, 21.5], [0, 21], [15, 21.5], [31, 25.5], [47, 35], [66, 58], [92, 98]],
   [[-28, -24], [-22.5, -11], [-21, 0], [-22, 12], [-31, 25]],
   [[28, -24], [21, -12], [18.8, 0], [19, 9], [23, 18], [31, 25.5]],
-  [[18.8, 0], [30, 2.5], [44, 8], [60, 11], [74, 18]],
+  [[18.8, 0], [30, 2.5], [44, 8], [60, 11], [74, 18], [102, 22], [136, 40]],
+  // Round to the bridge over the lake.
+  [[41, -33], [36, -38.5], [31, -41.5], [27.6, -42]],
 ];
 const FOOTPATH_WIDTH = 1.4;
 
 const footpathCurves = FOOTPATHS.map(points => new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z))));
+const lawnFootpathCurves = footpathCurves.slice(0, -1);
 /** Points every metre or so along every footpath, for keeping trees and flowers off them. */
-const footpathPoints = footpathCurves.flatMap(curve => curve.getSpacedPoints(Math.ceil(curve.getLength())));
+const pointsAlong = (curves: readonly THREE.CatmullRomCurve3[]) => curves.flatMap(curve => curve.getSpacedPoints(Math.ceil(curve.getLength())));
+const lawnFootpathPoints = pointsAlong(lawnFootpathCurves), parkFootpathPoints = pointsAlong(footpathCurves);
 
 /** Whether a point is on a footpath, or within `margin` metres of its edge. */
-function nearFootpath(x: number, z: number, margin = 0.4): boolean {
+function nearFootpath(x: number, z: number, margin: number, park: boolean): boolean {
   const reach = FOOTPATH_WIDTH / 2 + margin + 0.6;
-  return footpathPoints.some(point => Math.abs(point.x - x) < reach && Math.abs(point.z - z) < reach &&
+  return (park ? parkFootpathPoints : lawnFootpathPoints).some(point => Math.abs(point.x - x) < reach && Math.abs(point.z - z) < reach &&
     Math.hypot(point.x - x, point.z - z) < reach);
 }
 
+/** What only the park has: the lake with its reeds, the things in parkProps.ts, and people on the benches watching. */
+function* createParkOnly(anisotropy: number, terrain: THREE.Mesh, acrossLake: readonly THREE.Mesh[]): Build<{ group: THREE.Group; update(seconds: number): void }> {
+  const group = new THREE.Group();
+  const props = yield* createParkProps();
+  group.add(props.group);
+  const watchers = new THREE.Group();
+  const juggler = new THREE.Vector3(0, 1.5, 0);
+  for (const [index, { x, z, seats }] of PARK_BENCHES.entries()) {
+    const yaw = Math.atan2(-x, -z);
+    for (const [seat, along] of seats.entries()) {
+      addSeatedSpectator(watchers, x + Math.cos(yaw) * along, parkGroundHeight(x, z), z - Math.sin(yaw) * along, yaw, 0.44, juggler, 2 + index * 3 + seat * 5);
+      yield "park: watcher";
+    }
+  }
+  instanceStillPeople(watchers, true);
+  group.add(watchers);
+  const lake = yield* createLake(anisotropy, [terrain, ...acrossLake, ...props.lakeside]);
+  group.add(lake.group);
+  yield "park: lake";
+  // Reeds in clumps at the water's edge, leaving the near shore open between them.
+  group.add(yield* createGrassTufts(seededRandom(20270210), {
+    count: 420,
+    colour: 0x7d9446,
+    groundAt: parkGroundHeight,
+    place: reedPlace(seededRandom(20270211)),
+    heightScaleAt: () => 1.5,
+  }));
+  return {
+    group,
+    update(seconds: number) {
+      lake.update(seconds);
+      props.update(seconds);
+    },
+  };
+}
+
+/** Whether a point in the park is in the lake or a flower bed, so nothing grows wild there. */
+function takenInPark(x: number, z: number): boolean {
+  return lakeEdge(x, z) < 1.06 || onFlowerBed(x, z);
+}
+
+/** Picks spots for reeds: along the lake's edge, where the noise gathers them, away from the bridge and the jetty. */
+function reedPlace(random: () => number): () => [number, number] | undefined {
+  return () => {
+    const x = -22 + random() * 52, z = -66 + random() * 44;
+    const edge = lakeEdge(x, z);
+    if (edge < 0.97 || edge > 1.08) return undefined;
+    if ((x > 24 && Math.abs(z + 42) < 3) || (Math.abs(x + 10.4) < 4.5 && z > -34)) return undefined;
+    return fbm(x * 0.2, z * 0.2, 83) > (z > -36 ? 0.56 : 0.46) ? [x, z] : undefined;
+  };
+}
+
+/**
+ * The park lake: the `reflected` things upside down below the hole in the ground, and over them a
+ * sheet of water with a light breeze on it, clear enough at a glancing angle to show them and deep
+ * green looked down into.
+ */
+function* createLake(anisotropy: number, reflected: readonly THREE.Mesh[]): Build<{ group: THREE.Group; update(seconds: number): void }> {
+  const group = new THREE.Group();
+  for (const mesh of reflected) group.add(mirroredInLake(mesh));
+  yield* buildNormalCanvas(waterCanvas(), WATER_NORMAL_STRENGTH);
+  const ripples = makeTiledTextures(waterCanvas(), anisotropy, [1, 1], THREE.RepeatWrapping, WATER_NORMAL_STRENGTH);
+  ripples.map.dispose();
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x3d6a62, roughness: 0.12, normalMap: ripples.normalMap, normalScale: new THREE.Vector2(0.16, 0.16),
+    transparent: true, depthWrite: false,
+  });
+  material.onBeforeCompile = shader => {
+    rippleShading(shader);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_begin>", `
+      float steep = abs(dot(normalize(vViewPosition), nonPerturbedNormal));
+      float ruffled = dot(normal - nonPerturbedNormal, vec3(1.0)) * (1.0 - steep);
+      diffuseColor.a = clamp(mix(0.2, 0.95, smoothstep(0.03, 0.6, steep)) + ruffled * 1.4, 0.1, 0.97);
+      #include <lights_fragment_begin>`);
+  };
+  const sheet = new THREE.PlaneGeometry(60, 50, 1, 1).rotateX(-Math.PI / 2).translate(4, LAKE_LEVEL, -44);
+  const position = sheet.getAttribute("position"), uv = sheet.getAttribute("uv");
+  for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / 7, position.getZ(i) / 7);
+  const water = new THREE.Mesh(sheet, material);
+  water.name = "lake";
+  water.userData.skipAo = true;
+  group.add(water);
+  return { group, update: seconds => { ripples.normalMap.offset.set(seconds * 0.012, seconds * 0.02); } };
+}
+
 /** The footpaths, laid over the ground's own rise and fall, as one mesh. */
-function* createFootpath(anisotropy: number): Build<THREE.Mesh> {
+function* createFootpath(anisotropy: number, park: boolean): Build<THREE.Mesh> {
+  const groundAt = park ? parkGroundHeight : lawnGroundHeight;
   const width = FOOTPATH_WIDTH;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  for (const [index, curve] of footpathCurves.entries()) {
+  for (const [index, curve] of (park ? footpathCurves : lawnFootpathCurves).entries()) {
     const steps = Math.ceil(curve.getLength() / 0.45);
     const first = positions.length / 3;
     // Each a hair above the one before, so where two meet they do not flicker through each other.
@@ -513,7 +623,9 @@ function* createFootpath(anisotropy: number): Build<THREE.Mesh> {
       for (const across of [-1, 0, 1]) {
         const half = across * (width / 2 + (across === 0 ? 0 : wander * across));
         const x = at.x + sideways.x * half, z = at.z + sideways.z * half;
-        positions.push(x, lawnGroundHeight(x, z) + (across === 0 ? 0.045 : 0.035) + lift, z);
+        // Out on the hills the ground is drawn in long, straight facets, so the path rides higher.
+        const over = THREE.MathUtils.smoothstep(Math.hypot(x, z), 45, 130) * 0.3;
+        positions.push(x, groundAt(x, z) + (across === 0 ? 0.045 : 0.035) + lift + over, z);
         uvs.push((across + 1) / 2, travelled / 1.4);
       }
     }
@@ -594,7 +706,8 @@ function* paintGravel(): Build<HTMLCanvasElement> {
  * Wildflowers in the long grass of the meadow: drifts of daisies, buttercups, clover and
  * cornflowers, each drift mostly one kind, out from the lawn's edge towards the woods.
  */
-function createWildflowers(random: () => number): THREE.Group {
+function createWildflowers(random: () => number, park: boolean): THREE.Group {
+  const groundAt = park ? parkGroundHeight : lawnGroundHeight;
   const colours = [0xf4f2ea, 0xf2d23c, 0xe58fb4, 0x6b74d8];
   const places: { matrix: THREE.Matrix4; colour: number }[] = [];
   const turn = new THREE.Quaternion();
@@ -611,14 +724,14 @@ function createWildflowers(random: () => number): THREE.Group {
       const around = random() * Math.PI * 2;
       const x = cx + Math.cos(around) * spread, z = cz + Math.sin(around) * spread;
       const dist = Math.hypot(x, z);
-      if (dist < 2.2 || nearFootpath(x, z, 0.15)) continue;
+      if (dist < 2.2 || nearFootpath(x, z, 0.15, park) || (park && takenInPark(x, z))) continue;
       // Keep wildflowers slightly shorter and sparser close to the juggler so props stay crisp.
       if (dist < 10 && random() < 0.62) continue;
       const nearScale = THREE.MathUtils.lerp(0.55, 1.0, THREE.MathUtils.smoothstep(dist, 3, 14));
       const scale = (0.65 + random() * 0.55) * nearScale;
       places.push({
         matrix: new THREE.Matrix4().compose(
-          new THREE.Vector3(x, lawnGroundHeight(x, z) - 0.02, z),
+          new THREE.Vector3(x, groundAt(x, z) - 0.02, z),
           turn.setFromAxisAngle(up, random() * Math.PI * 2),
           new THREE.Vector3(scale, scale, scale),
         ),
@@ -674,7 +787,7 @@ function* createSquashCourt(anisotropy: number): Build<THREE.Group> {
   // work in a room.
   yield* buildNormalCanvas(courtWallCanvas(), COURT_WALL_NORMAL_STRENGTH);
   const backWall = courtWallMaterial(anisotropy, COURT.width);
-  backWall.alphaMap = wallWindowCutout(COURT.width, COURT.height, VIEWING_WINDOW);
+  backWall.alphaMap = wallWindowCutout(COURT.width, COURT.height, [VIEWING_WINDOW, GLASS_WALL]);
   backWall.alphaTest = 0.5;
   yield "squashcourt: wall";
   yield* paintWood("court");
@@ -739,13 +852,12 @@ function* createSquashCourt(anisotropy: number): Build<THREE.Group> {
       new THREE.Vector3(side * (halfW - 0.004), 0.02, 0), 0, -side * Math.PI / 2);
   }
 
-  // The back wall: a 2.13 m glass back wall with a dark viewing gallery behind it, four
+  // The back wall: a 2.13 m glass back wall onto the corridor (see addCourtCorridor), four
   // tempered glass bays, vertical stabilizing fins, a central glass door with hardware,
   // and the 2.13 m red out line along the top of the glass.
-  addPanel(group, COURT.width, backOutY, lineMaterial(0x1e262e),
-    new THREE.Vector3(0, backOutY / 2, back - 0.004), 0, Math.PI);
-  addPanel(group, COURT.width - 0.16, backOutY - 0.08, lineMaterial(0x2a3946),
-    new THREE.Vector3(0, backOutY / 2, back - 0.006), 0, Math.PI);
+  addPanel(group, COURT.width, backOutY, new THREE.MeshStandardMaterial({
+    color: 0xa9c4c6, roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false,
+  }), new THREE.Vector3(0, backOutY / 2, back - 0.004), 0, Math.PI);
   const metal = lineMaterial(0xb8c0c8);
   const darkMetal = lineMaterial(0x4a525a);
   for (const x of [-1.65, -0.48, 0.48, 1.65]) {
@@ -757,8 +869,8 @@ function* createSquashCourt(anisotropy: number): Build<THREE.Group> {
     addPanel(group, 0.07, 0.045, metal, new THREE.Vector3(-0.44, y, back - 0.01), 0, Math.PI);
   }
   addPanel(group, 0.025, 0.28, metal, new THREE.Vector3(0.38, 1.05, back - 0.01), 0, Math.PI);
-  addPanel(group, COURT.width, 0.04, darkMetal, new THREE.Vector3(0, backOutY + 0.04, back - 0.007), 0, Math.PI);
-  addPanel(group, COURT.width, 0.05, red, new THREE.Vector3(0, backOutY + 0.025, back - 0.009), 0, Math.PI);
+  addPanel(group, COURT.width, 0.04, darkMetal, new THREE.Vector3(0, backOutY + 0.07, back - 0.012), 0, Math.PI);
+  addPanel(group, COURT.width, 0.05, red, new THREE.Vector3(0, backOutY + 0.025, back - 0.012), 0, Math.PI);
 
   // The T on the floor: the short line across, its nearer edge 4.26 m from the back wall
   // (WSF), and the half-court line from it back to the glass back wall.
@@ -806,10 +918,14 @@ function* createSquashCourt(anisotropy: number): Build<THREE.Group> {
   }
 
   yield* addViewingWindow(viewingRoom, back, light);
+  const corridor = cutawayGroup(new THREE.Vector3(0, 0, back), new THREE.Vector3(0, 0, 1));
+  addCourtCorridor(corridor, back, light);
 
   // Each cutaway's own pieces are merged among themselves; the court's merge leaves them apart.
   yield "squashcourt: fittings";
   for (const part of cutaways) yield* mergeStaticMeshes(part);
+  // The ambient shading does not see the court's walls, so it would draw the corridor's edges through them.
+  corridor.traverse(part => { part.userData.skipAo = true; });
   group.userData.cutaways = cutaways;
   yield "squashcourt: merge cutaways";
   yield* mergeStaticMeshes(group);
@@ -823,11 +939,14 @@ function* createSquashCourt(anisotropy: number): Build<THREE.Group> {
  */
 const VIEWING_WINDOW = { halfWidth: 2.6, bottom: 6.1, top: 8.4 };
 
-/** An alpha map for an end wall: solid everywhere but the window, which is cut away. */
+/** The glass along the foot of the back wall, up to the out line, the full width of the court. */
+const GLASS_WALL = { halfWidth: COURT.width / 2, bottom: 0, top: 2.13 };
+
+/** An alpha map for an end wall: solid everywhere but its windows, which are cut away. */
 function wallWindowCutout(
   wallWidth: number,
   wallHeight: number,
-  window: { halfWidth: number; bottom: number; top: number },
+  windows: readonly { halfWidth: number; bottom: number; top: number }[],
 ): THREE.Texture {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -836,12 +955,14 @@ function wallWindowCutout(
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.fillStyle = "#000";
-  // The canvas's top row is the top of the wall; the window is centred across it.
-  const left = Math.round(canvas.width * (0.5 - window.halfWidth / wallWidth));
-  const right = Math.round(canvas.width * (0.5 + window.halfWidth / wallWidth));
-  const top = Math.round(canvas.height * (1 - window.top / wallHeight));
-  const bottom = Math.round(canvas.height * (1 - window.bottom / wallHeight));
-  context.fillRect(left, top, right - left, bottom - top);
+  // The canvas's top row is the top of the wall; each window is centred across it.
+  for (const window of windows) {
+    const left = Math.round(canvas.width * (0.5 - window.halfWidth / wallWidth));
+    const right = Math.round(canvas.width * (0.5 + window.halfWidth / wallWidth));
+    const top = Math.round(canvas.height * (1 - window.top / wallHeight));
+    const bottom = Math.round(canvas.height * (1 - window.bottom / wallHeight));
+    context.fillRect(left, top, right - left, bottom - top);
+  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.NoColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
@@ -849,6 +970,51 @@ function wallWindowCutout(
   texture.generateMipmaps = false;
   texture.minFilter = THREE.LinearFilter;
   return texture;
+}
+
+/**
+ * The corridor behind the glass back wall: a carpeted passage with a painted wall, a door, a
+ * noticeboard, a bench with a kit bag and towel on it, and lights along its ceiling. Nobody is in it,
+ * and it is dimmer than the court, so the juggler still stands out against it.
+ */
+function addCourtCorridor(group: THREE.Group, back: number, lightMaterial: THREE.Material): void {
+  const depth = 2.6, height = 2.7, halfW = COURT.width / 2 + 1.6;
+  const start = back + 0.03, far = back + depth, midZ = (start + far) / 2;
+  const matt = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+  const facing = Math.PI;
+  addPanel(group, halfW * 2, far - start, matt(0x3f4a55), new THREE.Vector3(0, 0.002, midZ), -Math.PI / 2);
+  addPanel(group, halfW * 2, far - start, matt(0x8d8f8e), new THREE.Vector3(0, height, midZ), Math.PI / 2);
+  // The far wall in two colours with a rail between, as sports centres paint them.
+  addPanel(group, halfW * 2, height - 1.1, matt(0x8e9896), new THREE.Vector3(0, (height + 1.1) / 2, far), 0, facing);
+  addPanel(group, halfW * 2, 1.1, matt(0x3c5666), new THREE.Vector3(0, 0.55, far), 0, facing);
+  for (const side of [-1, 1]) {
+    addPanel(group, far - start, height, matt(0x7f8987), new THREE.Vector3(side * halfW, height / 2, midZ), 0, -side * Math.PI / 2);
+  }
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, material: THREE.Material) => {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    piece.position.set(x, y, z);
+    group.add(piece);
+  };
+  const wood = matt(0x8f6b45), frame = matt(0x2c3238), metal = matt(0xb8c0c8);
+  box(halfW * 2, 0.06, 0.03, 0, 1.1, far - 0.015, wood);
+  // A door with a wired-glass panel and a push plate.
+  box(1.06, 2.12, 0.06, -2.1, 1.06, far - 0.03, frame);
+  box(0.92, 2.02, 0.05, -2.1, 1.01, far - 0.06, wood);
+  box(0.2, 0.7, 0.02, -1.86, 1.45, far - 0.09, matt(0xbfd0d4));
+  box(0.08, 0.3, 0.02, -1.74, 1.02, far - 0.09, metal);
+  // A noticeboard with sheets pinned to it.
+  box(1.5, 0.85, 0.04, 1.7, 1.62, far - 0.02, frame);
+  box(1.42, 0.77, 0.03, 1.7, 1.62, far - 0.035, matt(0x9c7a4e));
+  for (const [x, y, w, h, colour] of [[1.2, 1.7, 0.24, 0.34, 0xf0eee6], [1.55, 1.58, 0.3, 0.42, 0xe8d36a], [1.92, 1.72, 0.22, 0.3, 0xf0eee6], [2.2, 1.55, 0.21, 0.3, 0x9fc3d6]]) {
+    box(w, h, 0.01, x, y, far - 0.056, matt(colour));
+  }
+  // A slatted bench under it, with a bag and a towel left on it.
+  for (const slat of [0, 0.13, 0.26]) box(2.1, 0.04, 0.11, 1.7, 0.45, far - 0.16 - slat, wood);
+  for (const x of [0.85, 2.55]) box(0.05, 0.43, 0.36, x, 0.215, far - 0.29, frame);
+  box(0.62, 0.28, 0.28, 1.25, 0.61, far - 0.29, matt(0x8c2f2b));
+  box(0.5, 0.03, 0.06, 1.25, 0.8, far - 0.29, frame);
+  box(0.34, 0.07, 0.3, 2.1, 0.505, far - 0.29, matt(0xe9e6dd));
+  for (const x of [-2, 0.8, 3.4]) addPanel(group, 1.2, 0.16, lightMaterial, new THREE.Vector3(x, height - 0.01, midZ), Math.PI / 2);
 }
 
 /**
@@ -1716,11 +1882,12 @@ function* createConferenceRoom(anisotropy: number, crowdDensity: CrowdDensity = 
   audience.traverse(part => { part.castShadow = false; });
   group.add(audience);
 
-  // Potted three-ball topiaries in the four corners of the conference room and flanking
-  // the stage rigging towers.
+  // Potted three-ball topiaries in the four corners of the conference room, and one more
+  // each side along the stage's wall.
   for (const side of [-1, 1]) {
     addPottedTopiary(group, side * 11.5, floorY, roomZ - halfL + 1.4, 1.25);
-    addPottedTopiary(group, side * 5.65, floorY, stageBackZ + 0.35, 1.15);
+    // Between the wall's doors (at 0 and 6.5 m) and the corner, clear of both.
+    addPottedTopiary(group, side * 8.5, floorY, roomZ - halfL + 1.4, 1.15);
     addPottedTopiary(group, side * 11.5, floorY, roomZ + halfL - 1.4, 1.25);
   }
 
@@ -2000,19 +2167,20 @@ function* createBeach(anisotropy: number): Build<THREE.Group> {
   // breaks sends a sheet of water up the sand that drains back down.
   yield "beach: shelf";
   yield* buildNormalCanvas(waterCanvas(), WATER_NORMAL_STRENGTH);
-  const ripples = makeTiledTextures(waterCanvas(), anisotropy, [100, 50], THREE.RepeatWrapping, WATER_NORMAL_STRENGTH);
+  const ripples = makeTiledTextures(waterCanvas(), anisotropy, [140, 70], THREE.RepeatWrapping, WATER_NORMAL_STRENGTH);
   ripples.map.dispose();
   const seaMaterial = new THREE.MeshStandardMaterial({
     color: 0x8fa9b8,
     roughness: 0.16,
     metalness: 0.85,
     normalMap: ripples.normalMap,
-    normalScale: new THREE.Vector2(0.2, 0.2),
+    normalScale: new THREE.Vector2(0.32, 0.32),
   });
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1400, 700), seaMaterial);
+  seaMaterial.onBeforeCompile = rippleShading;
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1960, 980), seaMaterial);
   sea.rotation.x = -Math.PI / 2;
   // A little under the breakers, which run down into it at their edges.
-  sea.position.set(0, OPEN_SEA_LEVEL, waterlineZ + 4 - 350);
+  sea.position.set(0, OPEN_SEA_LEVEL, waterlineZ + 4 - 490);
   group.add(sea);
   yield "beach: sea";
   const breakers = createBreakers(seaMaterial, waterlineZ);
@@ -2069,18 +2237,9 @@ function* createBeach(anisotropy: number): Build<THREE.Group> {
     group.add(mesh);
   }
 
-  // A few dark rocks at the waterline, and a headland on the horizon.
+  // The pier, the boats, the parasols and the rocks along the water.
   yield "beach: palms";
-  const rock = new THREE.MeshStandardMaterial({ color: 0x3a3230, roughness: 0.85, flatShading: true });
-  for (const [x, z, r] of [[7.5, -11.5, 0.7], [8.8, -12.6, 1.1], [6.2, -13.2, 0.5], [-16, -12, 0.9], [-17.4, -13.1, 0.6]]) {
-    const boulder = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), rock);
-    boulder.scale.set(1.2 + random() * 0.4, 0.55 + random() * 0.25, 1 + random() * 0.3);
-    boulder.rotation.y = random() * Math.PI;
-    boulder.position.set(x, beachGroundHeight(x, z) + r * 0.2, z);
-    boulder.castShadow = true;
-    boulder.receiveShadow = true;
-    group.add(boulder);
-  }
+  group.add(yield* createBeachProps(beachGroundHeight));
   // Across the bay on the sunlit side, a wooded headland running out to sea, closing the bay
   // into an inlet, with a big mountain rising behind it into the haze.
   yield "beach: rocks";
@@ -2108,24 +2267,9 @@ function* createBeach(anisotropy: number): Build<THREE.Group> {
     boat.position.y = SEA_LEVEL + Math.sin(seconds * 0.9 + 1) * 0.12;
   };
 
-  // A bleached driftwood log on the sand to one side, with a broken branch.
-  yield "beach: boat";
-  const driftMat = new THREE.MeshStandardMaterial({ color: 0x9a8a76, roughness: 0.95 });
-  const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.17, 2.8, 9), driftMat);
-  log.rotation.set(0, 0.7, Math.PI / 2);
-  log.position.set(6.6, beachGroundHeight(6.6, -5.4) + 0.12, -5.4);
-  const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.06, 0.9, 6), driftMat);
-  branch.rotation.set(0.3, 0, -0.9);
-  branch.position.set(6.1, beachGroundHeight(6.1, -5.1) + 0.32, -5.0);
-  for (const piece of [log, branch]) {
-    piece.castShadow = true;
-    piece.receiveShadow = true;
-    group.add(piece);
-  }
-
   // Tufts of marram grass on the dunes behind the camera and out among the palms, never on
   // the open sand round the juggler or down by the water.
-  yield "beach: driftwood";
+  yield "beach: boat";
   group.add(yield* createDuneGrass(random, built));
 
   // Streams of birds over the sea, against the sunset, out of step.
@@ -2169,9 +2313,40 @@ const HEADLAND_SPINE: readonly (readonly [number, number, number, number])[] = [
   [58, -14, 5, 14], [66, -66, 18, 24], [66, -124, 32, 30], [54, -178, 24, 26], [36, -220, 9, 16],
 ];
 
+/** Sharp crests where the noise crosses its middle, 0 in the gullies to 1 along a crest. */
+function crests(x: number, z: number, seed: number): number {
+  return Math.max(0, 1 - Math.abs(2 * fbm(x, z, seed) - 1) * 2.6);
+}
+
 /**
- * The land across the bay, in metres above the sea: the headland's ridge, the hills behind it
- * and the mountain beyond, with the rolls and gullies of real ground on all of it.
+ * A mountain, as a height in metres: summits [x, z, height, half-width along x, along z] that rise to a
+ * point, worn into steep spurs with gullies between them, and broken by bands of cliff.
+ */
+function mountainHeight(x: number, z: number, summits: readonly (readonly [number, number, number, number, number])[], seed: number): number {
+  // Bent a little by the noise, so no summit is a round cone.
+  const bend = 46 * (fbm(x * 0.011, z * 0.011, seed + 3) - 0.5), bendZ = 46 * (fbm(x * 0.011, z * 0.011, seed + 7) - 0.5);
+  let mass = 0;
+  for (const [px, pz, height, rx, rz] of summits) {
+    const out = Math.hypot((x + bend - px) / rx, (z + bendZ - pz) / rz);
+    if (out < 1) mass = Math.max(mass, height * (1 - out) ** 1.08);
+  }
+  if (mass <= 0) return 0;
+  const worn = mass * (0.62 + 0.5 * crests(x * 0.014, z * 0.014, seed) + 0.14 * crests(x * 0.04, z * 0.04, seed + 11));
+  // Bands of harder rock: each stands as a cliff with a gentler ledge over it.
+  const band = 30 + 8 * fbm(x * 0.01, z * 0.01, seed + 17);
+  const level = worn / band, step = Math.floor(level), up = level - step;
+  const ledged = (step + THREE.MathUtils.smoothstep(up, 0.42, 0.82)) * band;
+  return THREE.MathUtils.lerp(worn, ledged, 0.34 * THREE.MathUtils.smoothstep(worn, 14, 40));
+}
+
+const BAY_SUMMITS = [[196, -214, 172, 175, 150], [290, -280, 150, 170, 150], [128, -300, 104, 120, 110], [250, -120, 92, 120, 90]] as const;
+
+/** Stacks of rock standing in the sea off the headland's tip: [x, z, height, radius]. */
+const SEA_STACKS = [[21, -226, 27, 8.5], [6, -231, 17, 6], [-5, -227, 8, 4.5]] as const;
+
+/**
+ * The land across the bay, in metres above the sea: the headland's ridge dropping to the water in
+ * cliffs, the stacks off its tip, the hills behind it and the mountain beyond.
  */
 function headlandHeight(x: number, z: number): number {
   let ridge = 0;
@@ -2184,22 +2359,17 @@ function headlandHeight(x: number, z: number): number {
   }
   // Rolling hills filling in behind the headland, from a little way off the beach out to sea.
   const hills = 34 * THREE.MathUtils.smoothstep(x, 75, 130) * THREE.MathUtils.smoothstep(-z, 12, 60) * THREE.MathUtils.smoothstep(z, -430, -330);
-  // The mountain: a broad massif with a main summit, a lower second one behind and a long
-  // shoulder down towards the sea, rather than a lone cone.
-  const peak = (px: number, pz: number, height: number, rx: number, rz: number) =>
-    height * Math.exp(-(((x - px) / rx) ** 2 + ((z - pz) / rz) ** 2));
-  const mountain = Math.max(
-    peak(200, -210, 140, 120, 105),
-    peak(300, -270, 115, 110, 100),
-    peak(150, -290, 80, 110, 70),
-  );
-  const land = Math.max(ridge, hills, mountain);
-  // Rolls and gullies, larger on bigger ground; on the mountain, broad spurs and valleys too.
-  const rolls = 5 * Math.sin(x * 0.045 + 1.1) * Math.cos(z * 0.052 + 0.4) + 2.5 * Math.sin(x * 0.11 + z * 0.07) * Math.sin(z * 0.13 - 0.6)
-    + 0.9 * Math.sin(x * 0.37 + 2) * Math.sin(z * 0.41 + 1);
-  const spurs = (7 * Math.sin(x * 0.028 + z * 0.019 + 0.8) * Math.sin(z * 0.034 - x * 0.012 + 2.3)
-    + 3 * Math.sin(x * 0.071 - z * 0.05 + 1.4)) * THREE.MathUtils.smoothstep(mountain, 20, 90);
-  return land + rolls * THREE.MathUtils.smoothstep(land, 1, 20) + spurs;
+  const low = Math.max(ridge, hills);
+  // Coves and buttresses along the shore, and the land worn into spurs behind them.
+  let land = low * (0.7 + 0.55 * crests(x * 0.024, z * 0.024, 5)) + (fbm(x * 0.07, z * 0.07, 9) - 0.5) * 5 * THREE.MathUtils.smoothstep(low, 0.5, 6);
+  // The sea has cut the shore back to a cliff, higher further out; near the beach it is low.
+  const cliff = (3 + 13 * THREE.MathUtils.smoothstep(-z, 45, 130)) * (0.35 + 1.3 * fbm(x * 0.03, z * 0.03, 27));
+  land += cliff * THREE.MathUtils.smoothstep(land, 2.6, 5.6);
+  for (const [sx, sz, height, radius] of SEA_STACKS) {
+    const out = Math.hypot(x - sx, z - sz) / radius + (fbm(x * 0.16, z * 0.16, 21) - 0.5) * 0.9;
+    land = Math.max(land, height * (1 - THREE.MathUtils.smoothstep(out, 0.45, 1.05)) * (0.86 + 0.28 * fbm(x * 0.2, z * 0.2, 23)));
+  }
+  return Math.max(land, mountainHeight(x, z, BAY_SUMMITS, 31));
 }
 
 /**
@@ -2207,8 +2377,8 @@ function headlandHeight(x: number, z: number): number {
  * beach is the inside of an inlet; hills filling in behind it and a big mountain beyond.
  * One mesh of ground: the forest is a canopy painted over it (see forestCanopyCanvas), a
  * close mottle of crowns lit on top and dark between, as forest looks from across a bay,
- * with greens from the ground's colours; bare rock on the steep parts and up near the summits,
- * and a rocky shore. Too far off to cast shadows on anything that matters.
+ * with greens from the ground's colours; bare rock on the steep parts (see cragMaterial) and
+ * cliffs along the shore. Too far off to cast shadows on anything that matters.
  */
 function* createForestedHeadland(anisotropy: number, random: () => number): Build<THREE.Group> {
   // Out past the headland's tip on the near side, so its end runs down under the sea rather
@@ -2231,6 +2401,34 @@ type ForestedLand = {
   trees: { minX: number; maxX: number; minZ: number; maxZ: number; lowest: number; step?: number };
 };
 
+/**
+ * Ground with a canopy painted over it, but not where it is `bare`: rock there, cracked and
+ * bedded, each face of it catching the light on its own.
+ */
+function cragMaterial(options: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial(options);
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float bare;\nvarying float vBare;\nvarying vec3 vCrag;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBare = bare;\nvCrag = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vBare;\nvarying vec3 vCrag;")
+      .replace("#include <map_fragment>", `
+        vec3 canopy = texture2D(map, vMapUv).rgb;
+        // The same mottle drawn out sideways for the beds, and again upright and finer for the cracks.
+        float along = vCrag.x * 0.8 + vCrag.z * 0.6;
+        float beds = texture2D(map, vec2(along * 0.006, vCrag.y * 0.05)).g;
+        float cracks = texture2D(map, vec2(along * 0.05, vCrag.y * 0.012)).g;
+        diffuseColor.rgb *= mix(canopy, vec3(0.42 + 0.75 * beds * (0.45 + cracks)), vBare);`)
+      .replace("#include <normal_fragment_maps>", `
+        vec3 smoothNormal = normal;
+        #include <normal_fragment_maps>
+        vec3 face = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        normal = normalize(mix(normal, mix(smoothNormal, face, 0.65), vBare));`);
+  };
+  return material;
+}
+
 /** The ground and trees of a stretch of forested land (see createForestedHeadland). */
 const CANOPY_NORMAL_STRENGTH = 4;
 
@@ -2252,26 +2450,31 @@ function* createForestedLand(anisotropy: number, random: () => number, landform:
   yield "land: normals";
   const normal = ground.getAttribute("normal");
   const colours = new Float32Array(position.count * 3);
-  // The forest floor and undergrowth between the trees, in shade.
-  const forest = new THREE.Color(0x36552c), forestLight = new THREE.Color(0x54703a), forestDark = new THREE.Color(0x284426);
-  const rockColour = new THREE.Color(0xa59585), shore = new THREE.Color(0xa69580);
-  const colour = new THREE.Color();
+  // Undergrowth between the trees, grass on the open slopes and ledges, and bare rock on the steep.
+  const forest = new THREE.Color(0x36552c), forestDark = new THREE.Color(0x284426), grass = new THREE.Color(0x7d8c44);
+  const rockColour = new THREE.Color(0x96786a), rockDark = new THREE.Color(0x5d4b48), rockPale = new THREE.Color(0xc4a48a);
+  const colour = new THREE.Color(), stone = new THREE.Color();
+  const bare = new Float32Array(position.count);
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), z = position.getZ(i);
     const height = position.getY(i) - base;
-    // Stands of lighter and darker trees, in broad patches.
-    const patch = 0.5 + 0.5 * Math.sin(x * 0.043 + 1.7) * Math.sin(z * 0.037 + 0.3);
-    const stand = 0.5 + 0.5 * Math.sin(x * 0.13 - z * 0.09 + 0.6) * Math.sin(z * 0.11 + 2.2);
-    colour.copy(forest).lerp(forestLight, patch * 0.7).lerp(forestDark, stand * 0.45);
-    // Bare rock where it is too steep for trees, and rocks and shingle along the water.
-    colour.lerp(rockColour, THREE.MathUtils.smoothstep(0.62 - normal.getY(i), 0, 0.12));
-    // Above the tree line, near the summits, bare rock and scree.
-    colour.lerp(rockColour, THREE.MathUtils.smoothstep(height + patch * 12, 125, 145));
-    colour.lerp(shore, 1 - THREE.MathUtils.smoothstep(height, 2.2, 4.5));
+    const patch = fbm(x * 0.03, z * 0.03, 61), fine = fbm(x * 0.12, z * 0.12, 67);
+    colour.copy(forest).lerp(forestDark, fine).lerp(grass, THREE.MathUtils.smoothstep(patch + height / 600, 0.5, 0.7) * 0.8);
+    // Beds of paler and darker stone lying one on another, a little tilted.
+    const bed = 0.5 + 0.5 * Math.sin((height + x * 0.06 + fine * 5) * 0.62);
+    stone.copy(rockColour).lerp(bed > 0.5 ? rockPale : rockDark, Math.abs(bed - 0.5) * 1.3);
+    // Dark and wet along the water.
+    stone.lerp(rockDark, 1 - THREE.MathUtils.smoothstep(height, 2.4, 4.2));
+    bare[i] = Math.max(
+      THREE.MathUtils.smoothstep(0.53 - normal.getY(i) + (fine - 0.5) * 0.4, 0, 0.1),
+      1 - THREE.MathUtils.smoothstep(height, 3, 5),
+    );
+    colour.lerp(stone, bare[i]);
     colours.set([colour.r, colour.g, colour.b], i * 3);
     if (i % 256 === 255 && sliceUsed()) yield "land: colours";
   }
   ground.setAttribute("color", new THREE.BufferAttribute(colours, 3));
+  ground.setAttribute("bare", new THREE.BufferAttribute(bare, 1));
   // The canopy repeats every 40 m, so its crowns are a few metres across.
   yield "land: colours";
   yield* paintForestCanopy();
@@ -2280,7 +2483,7 @@ function* createForestedLand(anisotropy: number, random: () => number, landform:
   const canopy = makeTiledTextures(
     canopyCanvas, anisotropy, [(maxX - minX) / 40, (maxZ - minZ) / 40], THREE.RepeatWrapping, CANOPY_NORMAL_STRENGTH,
   );
-  const land = new THREE.Mesh(ground, new THREE.MeshStandardMaterial({
+  const land = new THREE.Mesh(ground, cragMaterial({
     map: canopy.map,
     normalMap: canopy.normalMap,
     normalScale: new THREE.Vector2(1.2, 1.2),
@@ -2294,25 +2497,18 @@ function* createForestedLand(anisotropy: number, random: () => number, landform:
   return group;
 }
 
+const INLAND_SUMMITS = [
+  [-42, 372, 214, 175, 165], [70, 420, 168, 150, 150], [-168, 400, 150, 150, 140], [178, 400, 118, 130, 130], [-265, 430, 110, 120, 120],
+] as const;
+
 /**
  * The land behind the beach houses, inland, seen beyond them from the Back view: forested
- * foothills rising to a second mountain massif much like the one across the bay.
+ * foothills rising to a second mountain, a sharp summit with lower ones either side.
  */
 function inlandHeight(x: number, z: number): number {
-  const foothills = 28 * THREE.MathUtils.smoothstep(z, 130, 240) * (0.75 + 0.25 * Math.sin(x * 0.02 + 1));
-  const peak = (px: number, pz: number, height: number, rx: number, rz: number) =>
-    height * Math.exp(-(((x - px) / rx) ** 2 + ((z - pz) / rz) ** 2));
-  const mountain = Math.max(
-    peak(-30, 390, 175, 135, 95),
-    peak(115, 430, 140, 115, 95),
-    peak(-185, 410, 120, 105, 85),
-  );
-  const land = Math.max(foothills, mountain);
-  const rolls = 5 * Math.sin(x * 0.045 + 2.1) * Math.cos(z * 0.052 + 1.4) + 2.5 * Math.sin(x * 0.11 - z * 0.07) * Math.sin(z * 0.13 + 0.6)
-    + 0.9 * Math.sin(x * 0.37 + 1) * Math.sin(z * 0.41 + 2);
-  const spurs = (7 * Math.sin(x * 0.028 - z * 0.019 + 1.8) * Math.sin(z * 0.034 + x * 0.012 + 0.3)
-    + 3 * Math.sin(x * 0.071 + z * 0.05 + 2.4)) * THREE.MathUtils.smoothstep(mountain, 20, 90);
-  return land + rolls * THREE.MathUtils.smoothstep(land, 1, 20) + spurs;
+  const rise = 30 * THREE.MathUtils.smoothstep(z, 125, 230);
+  const foothills = rise * (0.55 + 0.75 * crests(x * 0.016, z * 0.016, 41));
+  return Math.max(foothills, mountainHeight(x, z, INLAND_SUMMITS, 47));
 }
 
 function* createInlandMountain(anisotropy: number, random: () => number): Build<THREE.Group> {
@@ -2326,12 +2522,13 @@ function* createInlandMountain(anisotropy: number, random: () => number): Build<
 }
 
 /**
- * A tree's crown as a cluster of lumps, each shaded as if round, darker underneath and lit on
- * top (vertex colours, multiplied by each tree's own green), on a short trunk when `trunk`. About
+ * The inside of a tree's crown: a cluster of dark lumps, on a short trunk when `trunk`, and where
+ * the lumps are, for the leaves that go over them (see leafyLumps). About
  * 2 m across and 1.4 m tall at scale 1, its base at y = 0; the trunk runs down from there.
  */
-function crownGeometry(lumps: number, random: () => number, trunk: boolean): THREE.BufferGeometry {
+function crownGeometry(lumps: number, random: () => number, trunk: boolean): { core: THREE.BufferGeometry; lumps: LeafLump[] } {
   const parts: THREE.BufferGeometry[] = [];
+  const places: LeafLump[] = [];
   const shadeByHeight = (geometry: THREE.BufferGeometry, low: number, high: number) => {
     const points = geometry.getAttribute("position");
     const colours = new Float32Array(points.count * 3);
@@ -2347,57 +2544,42 @@ function crownGeometry(lumps: number, random: () => number, trunk: boolean): THR
     const angle = (i / lumps) * Math.PI * 2 + random() * 0.8;
     const out = i === 0 ? 0 : 0.45 + random() * 0.2;
     const radius = i === 0 ? 0.62 : 0.38 + random() * 0.18;
-    const lump = new THREE.IcosahedronGeometry(radius, 0);
+    const lump = new THREE.IcosahedronGeometry(radius * 0.6, 0);
     // Normals out from the lump's own centre, so it shades round rather than faceted.
     const points = lump.getAttribute("position");
     const normals = lump.getAttribute("normal");
     for (let k = 0; k < points.count; k++) normals.setXYZ(k, points.getX(k) / radius, points.getY(k) / radius, points.getZ(k) / radius);
-    lump.translate(Math.cos(angle) * out, i === 0 ? 0.75 : 0.45 + random() * 0.45, Math.sin(angle) * out);
+    const centre = new THREE.Vector3(Math.cos(angle) * out, i === 0 ? 0.75 : 0.45 + random() * 0.45, Math.sin(angle) * out);
+    lump.translate(centre.x, centre.y, centre.z);
+    places.push({ centre, radius });
     parts.push(lump);
   }
-  const crown = shadeByHeight(mergeGeometries(parts), 0.45, 1.05);
+  const crown = shadeByHeight(mergeGeometries(parts), 0.18, 0.4);
   for (const part of parts) part.dispose();
-  if (!trunk) return crown;
+  if (!trunk) return { core: crown, lumps: places };
   const stem = new THREE.CylinderGeometry(0.06, 0.09, 1.1, 5, 1, true).translate(0, -0.35, 0).toNonIndexed();
   shadeByHeight(stem, 0.28, 0.28);
   const tree = mergeGeometries([crown, stem]);
   crown.dispose();
   stem.dispose();
-  return tree;
-}
-
-/** A conifer: three stacked cones, darker underneath, on a short trunk, about 1.6 m tall at scale 1. */
-function coniferGeometry(): THREE.BufferGeometry {
-  const tiers = [[0.62, 0.9, 0.45], [0.48, 0.8, 0.85], [0.32, 0.7, 1.22]].map(([radius, height, y]) =>
-    new THREE.ConeGeometry(radius, height, 7, 1).translate(0, y, 0).toNonIndexed());
-  const merged = mergeGeometries(tiers);
-  for (const tier of tiers) tier.dispose();
-  const points = merged.getAttribute("position");
-  const colours = new Float32Array(points.count * 3);
-  for (let i = 0; i < points.count; i++) {
-    const shade = THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(points.getY(i), 0, 1.6));
-    colours.set([shade, shade, shade], i * 3);
-  }
-  merged.setAttribute("color", new THREE.BufferAttribute(colours, 3));
-  return merged;
+  return { core: tree, lumps: places };
 }
 
 /**
  * The trees over the headland, the hills and up the mountain to a ragged tree line, each one
- * its own shape: broadleaf crowns of clustered lumps on the lower ground, conifers higher up.
+ * its own shape: crowns of clustered lumps, smaller higher up.
  * Near the beach two crown shapes with trunks; further off a simpler crown, a little larger and
  * thinner on the ground, since one tree there is a few pixels. None on the bare rock or by the
- * water. Each kind is one instanced mesh.
+ * water. Each kind is two instanced meshes: the dark inside of the crown, and the leaves over it.
  */
 function* createHeadlandTrees(random: () => number, base: number, landform: ForestedLand): Build<THREE.Group> {
   const headlandHeight = landform.heightAt;
   const area = landform.trees;
-  const kinds = [
-    crownGeometry(6, random, true),
-    crownGeometry(5, random, true),
-    crownGeometry(3, random, false),
-    coniferGeometry(),
-  ];
+  const crowns = [crownGeometry(6, random, true), crownGeometry(5, random, true), crownGeometry(3, random, false)];
+  // The leaves draw their own numbers, so they never move a tree.
+  const leafRandom = seededRandom(20261223);
+  const kinds = crowns.map(crown => crown.core);
+  const leaves = crowns.map((crown, kind) => leafyLumps(crown.lumps, kind < 2 ? 15 : 8, leafRandom));
   const placed: THREE.Matrix4[][] = kinds.map(() => []);
   const tints: THREE.Color[][] = kinds.map(() => []);
   const turn = new THREE.Quaternion();
@@ -2408,32 +2590,36 @@ function* createHeadlandTrees(random: () => number, base: number, landform: Fore
       const x = gx + (random() - 0.5) * step;
       const z = gz + (random() - 0.5) * step;
       const height = headlandHeight(x, z);
-      if (height < area.lowest || height > 118 + random() * 22) continue;
-      const slope = Math.hypot(headlandHeight(x + 1, z) - headlandHeight(x - 1, z), headlandHeight(x, z + 1) - headlandHeight(x, z - 1)) / 2;
-      if (slope > 1.25) continue;
+      if (height < area.lowest || height > 120 + random() * 60) continue;
+      const slope = Math.hypot(headlandHeight(x + 2.5, z) - headlandHeight(x - 2.5, z), headlandHeight(x, z + 2.5) - headlandHeight(x, z - 2.5)) / 5;
+      // Thinning out on the steep ground, and none on the cliffs.
+      if (slope > 0.95 + random() * 0.75) continue;
       const distance = Math.hypot(x, z);
       // Thinner further off, where each one is drawn larger.
       if (distance > 150 && random() > (150 / distance) ** 1.2) continue;
       const grow = 1 + Math.max(0, distance - 150) / 220;
-      const conifer = height > 55 + random() * 40;
-      const kind = conifer ? 3 : distance < 150 ? (random() < 0.5 ? 0 : 1) : 2;
-      const width = (conifer ? 2.6 + random() * 1.8 : 3.4 + random() * 2.8) * grow;
-      const tall = width * (conifer ? 1.6 + random() * 0.8 : 0.85 + random() * 0.45);
+      const kind = distance < 150 ? (random() < 0.5 ? 0 : 1) : 2;
+      // Smaller up on the exposed ground.
+      const width = (3.4 + random() * 2.8) * grow * (1 - 0.4 * THREE.MathUtils.smoothstep(height, 50, 120));
+      const tall = width * (0.85 + random() * 0.45);
       turn.setFromAxisAngle(up, random() * Math.PI * 2);
       // The crown sits up on its trunk; the farther ones, without one, a little into the ground.
       const lift = kind < 2 ? 0.35 * tall : -0.1 * tall;
       placed[kind].push(new THREE.Matrix4().compose(
         new THREE.Vector3(x, base + height + lift, z), turn, new THREE.Vector3(width / 2, tall / 1.4, width / 2)));
-      tints[kind].push(conifer
-        ? new THREE.Color().setHSL(0.31 + random() * 0.06, 0.3 + random() * 0.2, 0.06 + random() * 0.04)
-        : new THREE.Color().setHSL(0.27 + random() * 0.09, 0.35 + random() * 0.2, 0.08 + random() * 0.06));
+      tints[kind].push(new THREE.Color().setHSL(0.27 + random() * 0.09, 0.35 + random() * 0.2, 0.08 + random() * 0.06));
     }
     yield "land: tree row";
   }
   const group = new THREE.Group();
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  kinds.forEach((geometry, kind) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, placed[kind].length));
+  const broadleaf = leafMaterial("broadleaf");
+  for (const [geometry, kind, look] of [
+    ...kinds.map((geometry, kind) => [geometry, kind, material] as const),
+    ...leaves.map((geometry, kind) => [geometry, kind, broadleaf] as const),
+  ]) {
+    const mesh = new THREE.InstancedMesh(geometry, look, Math.max(1, placed[kind].length));
+    if (look !== material) mesh.userData.skipAo = true;
     placed[kind].forEach((matrix, index) => {
       mesh.setMatrixAt(index, matrix);
       mesh.setColorAt(index, tints[kind][index]);
@@ -2442,7 +2628,7 @@ function* createHeadlandTrees(random: () => number, base: number, landform: Fore
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     group.add(mesh);
-  });
+  }
   return group;
 }
 
@@ -2459,16 +2645,57 @@ function plotHeight(x: number, z: number, halfWidth: number, halfDepth: number):
 }
 
 /**
- * Beach houses along the top of the dunes behind the camera, facing the sea: two-storey
- * villas of white and pale render, each with big glass doors onto a timber deck, a balcony
- * on the floor above, and a flat roof or one of terracotta tiles; some rooms already lit for
- * the evening. Seen from the Back, Side and ¾ views. Built into three meshes for the whole row
- * (render, glass and the lit windows), since none of it moves.
+ * Window glass with the sunset in it: clear enough to see the room, mirroring gold low towards the
+ * sun and blue higher up, more strongly the more it is seen aslant.
+ */
+function eveningGlass(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x05070a, roughness: 0.05, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const sun = new THREE.Vector3(...LOCATION_LOOKS.beach.key.position).normalize();
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        {
+          vec3 toEye = normalize(vViewPosition);
+          vec3 mirrored = inverseTransformDirection(reflect(-toEye, normal), viewMatrix);
+          float towardsSun = smoothstep(0.2, 1.0, dot(mirrored, vec3(${sun.toArray().map(v => v.toFixed(4)).join(", ")})));
+          vec3 low = mix(vec3(0.42, 0.25, 0.3), vec3(1.0, 0.62, 0.26), towardsSun);
+          vec3 sky = mix(low, vec3(0.1, 0.13, 0.38), smoothstep(0.02, 0.5, mirrored.y));
+          float aslant = 1.0 - abs(dot(normal, toEye));
+          float strength = 0.24 + 0.6 * aslant * aslant * aslant;
+          totalEmissiveRadiance += sky * 0.9;
+          diffuseColor.a = strength;
+        }`);
+  };
+  return material;
+}
+
+/**
+ * How a beach house is built: a white modern villa with a flat roof and timber cladding; a painted
+ * clapboard house with a gable to the sea; a villa of warm render under terracotta tiles; or a
+ * timber bungalow, one storey under a deep shingled roof.
+ */
+type HouseStyle = "modern" | "clapboard" | "terracotta" | "bungalow";
+const HOUSE_STYLES: readonly HouseStyle[] = ["clapboard", "modern", "bungalow", "terracotta"];
+const HOUSE_WALLS: Record<HouseStyle, readonly number[]> = {
+  "modern": [0xf2eee6, 0xefe6d6, 0xe9e2d8],
+  "clapboard": [0x7fb0b5, 0xe3a08a, 0xead08a, 0x9dbb9a, 0x8fa9c9],
+  "terracotta": [0xe2b07a, 0xd98f68, 0xf0dcb8, 0xe6c49a],
+  "bungalow": [0x9a7350, 0x7d5d42, 0xb08d66],
+};
+
+/**
+ * Beach houses along the top of the dunes behind the camera, facing the sea (see HouseStyle), each
+ * with big glass doors onto a timber deck, steps down to a boardwalk over the sand and flowering
+ * shrubs round it; most with a balcony on the floor above, and some rooms already lit for
+ * the evening. Seen from the Back, Side and ¾ views. Built into four meshes for the whole row
+ * (render and furniture, glass, lit walls and lamps) and the shrubs, since none of it moves.
  */
 function* createBeachVillas(random: () => number): Build<THREE.Group> {
   const solids: THREE.BufferGeometry[] = [];
   const glass: THREE.BufferGeometry[] = [];
   const lit: THREE.BufferGeometry[] = [];
+  const lamps: THREE.BufferGeometry[] = [];
   const tint = (geometry: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
     const c = new THREE.Color(hex);
     const count = geometry.getAttribute("position").count;
@@ -2477,12 +2704,16 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
     geometry.setAttribute("color", new THREE.BufferAttribute(colours, 3));
     return geometry;
   };
-  const renders = [0xf2eee6, 0xefe6d6, 0xe9e2d8, 0xf0e2cc, 0xdfe6e4, 0xf4ece0];
+  // Curtains, furniture and the like draw their own numbers, so they never move a house.
+  const detail = seededRandom(20261224);
+  const shrubs: { x: number; z: number; size: number; colour: number }[] = [];
 
   /** A house as built: where it stands, its size, and where its upper floor's front wall is (its own space). */
-  type Built = { place: THREE.Matrix4; width: number; depth: number; floorY: number; yaw: number; upperX: number; upperFront: number };
+  type Built = { place: THREE.Matrix4; width: number; depth: number; floorY: number; yaw: number; upperX: number; upperFront: number; storeys: number };
   const allHouses: Built[] = [];
   const house = (x: number, z: number, yaw: number): Built => {
+    // Each unlike its neighbours along the row.
+    const style = HOUSE_STYLES[(allHouses.length + Math.floor(allHouses.length / 5)) % HOUSE_STYLES.length];
     const width = 9 + random() * 4;
     const depth = 7.5 + random() * 2;
     const floorY = plotHeight(x, z, width / 2 + 1, depth / 2 + 3);
@@ -2491,16 +2722,62 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
       new THREE.Vector3(1, 1, 1),
     );
-    const render = renders[Math.floor(random() * renders.length)];
+    const render = HOUSE_WALLS[style][Math.floor(random() * HOUSE_WALLS[style].length)];
+    const trim = style === "bungalow" ? 0xe9dcc2 : 0xf6f4ef;
     /** A box from its centre and size, in the house's own space (its front faces -z). */
     const box = (cx: number, cy: number, cz: number, w: number, h: number, d: number, hex: number) => {
       solids.push(tint(new THREE.BoxGeometry(w, h, d).translate(cx, cy, cz).applyMatrix4(place), hex));
     };
+    /** The same, leaning by `lean` about the z axis, or about the x axis when `pitched`. */
+    const leaning = (cx: number, cy: number, cz: number, w: number, h: number, d: number, lean: number, hex: number, pitched = false) => {
+      const piece = new THREE.BoxGeometry(w, h, d);
+      if (pitched) piece.rotateX(lean); else piece.rotateZ(lean);
+      solids.push(tint(piece.translate(cx, cy, cz).applyMatrix4(place), hex));
+    };
+    /** A roof with its gable to the sea, over a building `w` wide and `d` deep whose walls end at `y`. */
+    const gableRoof = (cx: number, y: number, cz: number, w: number, d: number, rise: number, tones: readonly number[]) => {
+      const half = w / 2 + 0.45, slope = Math.atan2(rise, w / 2), run = half / Math.cos(slope);
+      const courses = 9;
+      for (const side of [-1, 1]) for (let k = 0; k < courses; k++) {
+        const down = (k + 0.5) / courses * run;
+        leaning(cx + side * Math.cos(slope) * down, y + rise - Math.sin(slope) * down + 0.1 + k % 2 * 0.012, cz,
+          run / courses + 0.05, 0.1, d + 0.9, -side * (slope - 0.05), tones[k % tones.length]);
+      }
+      box(cx, y + rise + 0.17, cz, 0.3, 0.1, d + 0.94, tones[0]);
+      // The gable ends, with a round window looking out to sea, and white boards along the verge.
+      const gable = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, rise)]);
+      const wall = new THREE.ExtrudeGeometry(gable, { depth: d - 0.1, bevelEnabled: false }).translate(cx, y, cz - d / 2 + 0.05);
+      // Numbered point by point, to merge with the boxes.
+      wall.setIndex([...wall.getAttribute("position").array.keys()].slice(0, wall.getAttribute("position").count));
+      solids.push(tint(wall.applyMatrix4(place), render));
+      const front = cz - d / 2;
+      for (const side of [-1, 1]) leaning(cx + side * half / 2, y + rise - Math.sin(slope) * run / 2 - 0.02, front - 0.4, run, 0.2, 0.06, -side * slope, trim);
+      solids.push(tint(new THREE.CylinderGeometry(0.46, 0.46, 0.1, 20).rotateX(Math.PI / 2).translate(cx, y + rise * 0.4, front).applyMatrix4(place), trim));
+      lit.push(new THREE.CylinderGeometry(0.35, 0.35, 0.1, 20).rotateX(Math.PI / 2).translate(cx, y + rise * 0.4, front - 0.02).applyMatrix4(place));
+    };
+    /** A hipped roof, sloping to all four sides, in courses of tiles or shingles. */
+    const hippedRoof = (cx: number, y: number, cz: number, w: number, d: number, rise: number, tones: readonly number[]) => {
+      const courses = 13;
+      const inset = Math.min(w, d) / 2 / courses;
+      for (let k = 0; k < courses; k++) {
+        box(cx, y + (k + 0.5) * rise / courses, cz, w - 2 * k * inset, rise / courses + 0.012, d - 2 * k * inset, tones[k % tones.length]);
+      }
+    };
+    /** Clapboard or timber cladding: thin shadow lines along a front wall at `wallZ` between the windows' tops and the eaves. */
+    const boards = (cx: number, y0: number, y1: number, wallZ: number, w: number) => {
+      const line = new THREE.Color(render).multiplyScalar(0.62).getHex();
+      for (let y = y0; y < y1; y += 0.2) box(cx, y, wallZ - 0.008, w, 0.025, 0.02, line);
+    };
     /** A window or glass door on a wall facing -z at `wallZ`: clear glass in a slim frame. */
     const pane = (cx: number, cy: number, wallZ: number, w: number, h: number) => {
       glass.push(new THREE.PlaneGeometry(w, h).rotateY(Math.PI).translate(cx, cy, wallZ - 0.03).applyMatrix4(place));
-      box(cx, cy + h / 2 + 0.04, wallZ - 0.04, w + 0.12, 0.08, 0.08, 0x3a3836);
-      box(cx, cy - h / 2 - 0.04, wallZ - 0.04, w + 0.12, 0.08, 0.08, 0x3a3836);
+      const frame = style === "modern" ? 0x3a3836 : style === "bungalow" ? 0x4a3524 : 0xf6f4ef;
+      box(cx, cy + h / 2 + 0.04, wallZ - 0.04, w + 0.12, 0.08, 0.08, frame);
+      box(cx, cy - h / 2 - 0.04, wallZ - 0.04, w + 0.12, 0.08, 0.08, frame);
+      // Shutters thrown open either side.
+      if (style === "terracotta") for (const side of [-1, 1]) box(cx + side * (w / 2 + 0.13), cy, wallZ - 0.06, 0.2, h, 0.05, 0x4f7a78);
+      // The sides, and the meeting stiles of a pair of sliding doors.
+      for (const at of [-w / 2, 0, w / 2]) box(cx + at, cy, wallZ - 0.05, at === 0 ? 0.09 : 0.07, h, 0.07, frame);
     };
     /**
      * A room, `h` high from `y0`, open to the sea through a row of `count` panes from `sill` to
@@ -2516,15 +2793,17 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
       // Inside: a warmer, darker wall at the back and a pale ceiling, so the room reads as a
       // room through the glass rather than as more of the white outside. Every piece is inset
       // so no two boxes share a coplanar face (preventing Z-fighting from a distance).
-      const inside = [0xc9b393, 0xb9a58c, 0xc7b8a2, 0xa99a86][Math.floor(random() * 4)];
-      if (random() < 0.3) lit.push(new THREE.BoxGeometry(innerW, h - 2 * t - 0.02, t).translate(cx, y0 + h / 2, back).applyMatrix4(place));
+      // Far darker than outdoors, as a room is by day: nothing here shades it from the low sun.
+      const inside = [0x5d4f3d, 0x54493c, 0x5a5145, 0x4a433a][Math.floor(random() * 4)];
+      const lightsOn = random() < 0.3;
+      if (lightsOn) lit.push(new THREE.BoxGeometry(innerW, h - 2 * t - 0.02, t).translate(cx, y0 + h / 2, back).applyMatrix4(place));
       else box(cx, y0 + h / 2, back, innerW, h, t, inside);
       // Left and right side walls own the full depth and height.
       box(cx - w / 2 + t / 2, y0 + h / 2, cz, t, h, d, render);
       box(cx + w / 2 - t / 2, y0 + h / 2, cz, t, h, d, render);
       // Floor and ceiling sit strictly inside the four perimeter walls.
-      box(cx, y0 + h - t / 2, cz, innerW, t, innerD, 0xe4ddd2);
-      box(cx, y0 + t / 2, cz, innerW, t, innerD, 0x9c7a58);
+      box(cx, y0 + h - t / 2, cz, innerW, t, innerD, 0x7d776d);
+      box(cx, y0 + t / 2, cz, innerW, t, innerD, 0x5e4630);
       // The insides of the side walls, in the room's own colour.
       box(cx - w / 2 + t + 0.015, y0 + h / 2, cz, 0.02, h - 2 * t - 0.02, innerD, inside);
       box(cx + w / 2 - t - 0.015, y0 + h / 2, cz, 0.02, h - 2 * t - 0.02, innerD, inside);
@@ -2536,37 +2815,152 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
       const pier = Math.min(0.45, slot * 0.18);
       for (let i = 1; i < count; i++) box(cx - innerW / 2 + i * slot, y0 + (sill + head) / 2, front, pier, head - sill, t, render);
       for (let i = 0; i < count; i++) pane(cx - innerW / 2 + (i + 0.5) * slot, y0 + (sill + head) / 2, front - t / 2, slot - pier, head - sill);
-      // A low sofa against the side wall, so the room is not bare.
-      box(cx - w / 2 + 0.7, y0 + t + 0.25, cz + d * 0.1, 0.9, 0.5, d * 0.45, 0x5b6770);
+      furnish(cx, y0 + t, front, back - t / 2, innerW, h - 2 * t, slot, pier, count, sill, head - t, lightsOn);
     };
 
-    // A plinth running down into the sand, strictly below y = 0 so it never Z-fights with the room floor or deck.
+    /**
+     * What is in a room, its floor at `floor`: curtains drawn back at the windows, a sofa, a table and
+     * chairs, a door and pictures on the back wall, and a lamp, glowing when the lights are on.
+     */
+    const furnish = (cx: number, floor: number, front: number, back: number, w: number, h: number,
+      slot: number, pier: number, count: number, sill: number, head: number, lightsOn: boolean) => {
+      const curtain = [0xd8cdbb, 0xb9c3c2, 0xc98f6a, 0xe6dfd2][Math.floor(detail() * 4)];
+      const low = Math.max(0.03, sill - 0.25), drop = head + 0.08 - low;
+      for (let i = 0; i < count; i++) for (const side of [-1, 1]) {
+        if (detail() < 0.25) continue;
+        // Gathered in folds: narrow strips, every other one set back; some drawn further across.
+        const folds = 3 + Math.floor(detail() * 5);
+        for (let fold = 0; fold < folds; fold++) {
+          const at = cx - w / 2 + (i + 0.5) * slot + side * ((slot - pier) / 2 - 0.06 - fold * 0.11);
+          box(at, floor + low + drop / 2, front + 0.22 + (fold % 2) * 0.05, 0.115, drop, 0.04, curtain);
+        }
+      }
+      const end = detail() < 0.5 ? 1 : -1;
+      const depth = back - front;
+      // A sofa with a back and arms, facing across the room.
+      const sofa = [0x5b6770, 0x8a5a44, 0x6e7560, 0xa89a86][Math.floor(detail() * 4)];
+      const sx = cx - end * (w / 2 - 0.75), sz = front + depth * 0.58;
+      box(sx, floor + 0.24, sz, 0.9, 0.44, 2, sofa);
+      box(sx - end * 0.36, floor + 0.6, sz, 0.2, 0.5, 2, sofa);
+      for (const arm of [-1, 1]) box(sx, floor + 0.38, sz + arm * 0.95, 0.9, 0.6, 0.16, sofa);
+      // A table and chairs further in, with a lamp hung over it.
+      const tx = cx + end * w * 0.2, tz = front + depth * 0.66;
+      box(tx, floor + 0.74, tz, 1.7, 0.05, 0.9, 0x8a5f3c);
+      for (const lx of [-0.75, 0.75]) for (const lz of [-0.36, 0.36]) box(tx + lx, floor + 0.36, tz + lz, 0.06, 0.72, 0.06, 0x6d4a2e);
+      for (const at of [-0.45, 0.45]) {
+        box(tx + at, floor + 0.45, tz - 0.62, 0.42, 0.05, 0.42, 0x33302c);
+        box(tx + at, floor + 0.72, tz - 0.82, 0.42, 0.5, 0.05, 0x33302c);
+      }
+      box(tx, floor + h - 0.3, tz, 0.02, 0.6, 0.02, 0x2a2826);
+      const shade = new THREE.CylinderGeometry(0.14, 0.3, 0.26, 12).translate(tx, floor + h - 0.72, tz).applyMatrix4(place);
+      if (lightsOn) lamps.push(shade);
+      else solids.push(tint(shade, 0xb8a888));
+      // The back wall: a door, and a picture or two.
+      const dx = cx - end * w * 0.12;
+      box(dx, floor + 1.02, back - 0.03, 0.96, 2.04, 0.05, 0xb7ab99);
+      box(dx, floor + 1, back - 0.06, 0.82, 1.94, 0.04, 0x8d7f6c);
+      for (const at of [0.2, 0.38]) {
+        if (detail() < 0.3) continue;
+        const px = cx + end * w * at;
+        box(px, floor + 1.55, back - 0.03, 0.9, 0.66, 0.04, 0x2c2723);
+        box(px, floor + 1.55, back - 0.055, 0.78, 0.54, 0.03, [0x7fa3b0, 0xc98a4e, 0x8c9a6a, 0xd6c9ae][Math.floor(detail() * 4)]);
+      }
+    };
+
+    // A plinth of stone running down into the sand, strictly below y = 0 so it never Z-fights
+    // with the room floor or deck, and in front of it the deck.
+    const front = -depth / 2;
     box(0, -1.605, 0, width + 0.6, 3.2, depth + 0.6, 0xb9ad9a);
-    box(0, -1.605, -depth / 2 - 1.86, width + 1.4, 3.2, 3.1, 0xa89c88);
-    box(0, 0.1, -depth / 2 - 1.71, width + 1.6, 0.2, 3.4, 0x8a6a4c);
+    box(0, -1.605, front - 1.86, width + 1.4, 3.2, 3.1, 0x9b8a75);
+    box(0, 0.1, front - 1.71, width + 1.6, 0.2, 3.4, 0x8a6a4c);
+    for (let k = 0; k < 14; k++) box(0, 0.205, front - 0.2 - k * 0.235, width + 1.56, 0.012, 0.2, [0x9a7857, 0x8f6e4f, 0xa38262][k % 3]);
+    // Bonded stones on the face of the deck's wall.
+    for (let row = 0; row < 5; row++) for (let sx = -width / 2 - 0.4 + (row % 2) * 0.45; sx < width / 2 + 0.3; sx += 0.92) {
+      box(sx, -0.24 - row * 0.4, front - 3.42, 0.84, 0.34, 0.05, [0xb7a68e, 0xa8957c, 0xc4b49c, 0x9c8a74][Math.floor(detail() * 4)]);
+    }
+    // Steps down off the deck, and boards laid over the sand towards the sea.
+    const stepsX = (detail() - 0.5) * width * 0.4;
+    const world = new THREE.Vector3();
+    const sandAt = (lx: number, lz: number) => {
+      world.set(lx, 0, lz).applyMatrix4(place);
+      return beachGroundHeight(world.x, world.z) - floorY;
+    };
+    let stepZ = front - 3.55, stepY = 0.03;
+    for (; stepY > sandAt(stepsX, stepZ) && stepZ > front - 9; stepZ -= 0.32, stepY -= 0.18) {
+      box(stepsX, stepY - 0.6, stepZ, 2, 1.2, 0.33, 0xb39c80);
+      box(stepsX, stepY, stepZ - 0.02, 2.08, 0.05, 0.36, 0xc7b297);
+    }
+    for (let k = 0; k < 16; k++, stepZ -= 0.42) {
+      leaning(stepsX + (detail() - 0.5) * 0.1, sandAt(stepsX, stepZ) + 0.03, stepZ, 1.5, 0.05, 0.3, (detail() - 0.5) * 0.04, [0xa58868, 0x967a5c, 0xb59a78][k % 3]);
+    }
+    // Shrubs along the foot of the wall, either side of the steps, and up beside the house.
+    const flowers = [0xd8487e, 0xe86a4a, 0xb35ac0, 0x5d8a3c, 0x4d7a36, 0x6b9444];
+    for (let sx = -width / 2 - 0.9; sx <= width / 2 + 0.9; sx += 0.95 + detail() * 0.8) {
+      if (Math.abs(sx - stepsX) < 1.5) continue;
+      world.set(sx, 0, front - 3.95 - detail() * 0.5).applyMatrix4(place);
+      shrubs.push({ x: world.x, z: world.z, size: 0.55 + detail() * 0.75, colour: flowers[Math.floor(detail() * flowers.length)] });
+    }
+    for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
+      world.set(side * (width / 2 + 1.5 + detail() * 0.6), 0, front - 1.5 + k * 1.9).applyMatrix4(place);
+      shrubs.push({ x: world.x, z: world.z, size: 0.9 + detail() * 0.9, colour: flowers[3 + Math.floor(detail() * 3)] });
+    }
+
     room(0, 0, 0, width, 3.2, depth, Math.max(2, Math.floor(width / 2.4)), 0.2, 2.5);
+    // Lamps on the wall either side.
+    for (const side of [-1, 1]) lamps.push(new THREE.BoxGeometry(0.12, 0.22, 0.1).translate(side * (width / 2 - 0.1), 2.15, front - 0.07).applyMatrix4(place));
+    const slates = [0x5d656c, 0x535b62, 0x666f76], tiles = [0xb5623f, 0xa65535, 0xc0704a], shingles = [0x7a6248, 0x6b543d, 0x876d50];
+    if (style === "bungalow") {
+      // A deep roof coming down over the deck on posts, and a chimney.
+      hippedRoof(0, 3.12, -0.9, width + 2, depth + 3.6, 2.7, shingles);
+      for (let k = 0; k <= 4; k++) box(-width / 2 - 0.4 + k * (width + 0.8) / 4, 1.66, front - 2.35, 0.16, 2.92, 0.16, trim);
+      box(0, 3.05, front - 2.35, width + 1, 0.18, 0.18, trim);
+      boards(0, 2.62, 3.1, front, width);
+      box(width * 0.24, 5.3, depth * 0.12, 0.8, 2.2, 0.8, 0x9b8a75);
+      const built = { place, width, depth, floorY, yaw, upperX: 0, upperFront: front, storeys: 1 };
+      allHouses.push(built);
+      return built;
+    }
     // The floor slab, overhanging into a balcony, with a rail (sits cleanly above y = 3.20).
-    box(0, 3.33, -0.6, width + 0.4, 0.25, depth + 1.2, 0xf6f4ef);
-    const railZ = -depth / 2 - 1.1;
-    box(0, 4.38, railZ, width + 0.4, 0.06, 0.06, 0xf6f4ef);
-    for (let px = -width / 2; px <= width / 2 + 0.01; px += 1.2) box(px, 3.9, railZ, 0.05, 0.9, 0.05, 0xf6f4ef);
-    // The upper floor, set back and to one side (sits cleanly above balcony slab top at 3.455).
-    const upperWidth = width * (0.6 + random() * 0.2);
-    const upperX = (random() - 0.5) * (width - upperWidth);
+    box(0, 3.33, -0.6, width + 0.4, 0.25, depth + 1.2, trim);
+    const railZ = front - 1.1;
+    box(0, 4.38, railZ, width + 0.4, 0.06, 0.06, trim);
+    if (style === "modern") {
+      // A sheet of glass for a rail.
+      glass.push(new THREE.PlaneGeometry(width + 0.3, 0.84).rotateY(Math.PI).translate(0, 3.92, railZ).applyMatrix4(place));
+    } else {
+      const gap = style === "clapboard" ? 0.24 : 0.4;
+      for (let px = -width / 2; px <= width / 2 + 0.01; px += gap) box(px, 3.9, railZ, 0.045, 0.9, 0.045, style === "terracotta" ? 0x3d3732 : trim);
+    }
+    if (style !== "modern") for (const px of [-width / 2 + 0.1, -width / 6, width / 6, width / 2 - 0.1]) box(px, 1.7, front - 1.02, 0.18, 3.0, 0.18, trim);
+    // The upper floor, set back and to one side (sits cleanly above balcony slab top at 3.455);
+    // under a gable it is the house's full width.
+    const upperWidth = style === "clapboard" ? width - 0.1 : width * (0.6 + random() * 0.2);
+    const upperX = style === "clapboard" ? 0 : (random() < 0.5 ? -1 : 1) * (width - upperWidth) / 2;
     const upperDepth = depth * 0.75;
     const upperZ = depth / 2 - upperDepth / 2;
+    const upperFront = upperZ - upperDepth / 2;
     room(upperX, 3.46, upperZ, upperWidth, 2.84, upperDepth, Math.max(2, Math.floor(upperWidth / 2.2)), 0.6, 2.45);
-    // A flat roof with a deep fascia, or a low hipped roof of terracotta tiles.
-    if (random() < 0.5) {
-      box(upperX, 6.455, upperZ, upperWidth + 0.6, 0.3, upperDepth + 0.6, 0xf6f4ef);
+    if (style === "modern") {
+      // Upright timber slats over the upper wall, a floating roof, and a pergola on the open side.
+      for (let px = -upperWidth / 2 + 0.1; px < upperWidth / 2; px += 0.17) box(upperX + px, 3.75, upperFront - 0.03, 0.1, 0.56, 0.05, 0x94683f);
+      box(upperX, 6.47, upperZ - 0.5, upperWidth + 1, 0.32, upperDepth + 1.9, trim);
+      box(upperX, 6.66, upperZ - 0.5, upperWidth + 0.7, 0.06, upperDepth + 1.6, 0x6d6a66);
+      const openWidth = width - upperWidth, openX = -Math.sign(upperX) * (width - openWidth) / 2;
+      for (let k = 0; k < 7; k++) box(openX, 5.72, front + 0.3 + k * 0.6, openWidth - 0.1, 0.14, 0.08, 0x94683f);
+      for (const pz of [front + 0.2, front + 4]) box(openX - Math.sign(upperX) * (openWidth / 2 - 0.12), 4.56, pz, 0.12, 2.2, 0.12, 0x94683f);
+    } else if (style === "clapboard") {
+      gableRoof(upperX, 6.3, upperZ, upperWidth, upperDepth, 2.5, slates);
+      boards(0, 2.62, 3.15, front, width);
+      boards(upperX, 3.6, 4.0, upperFront, upperWidth);
     } else {
-      const roof = new THREE.ConeGeometry(1, 1, 4, 1);
-      roof.rotateY(Math.PI / 4);
-      roof.scale((upperWidth + 0.9) / Math.SQRT2, 1.6, (upperDepth + 0.9) / Math.SQRT2);
-      roof.translate(upperX, 6.305 + 0.8, upperZ);
-      solids.push(tint(roof.applyMatrix4(place), 0xa45a3c));
+      hippedRoof(upperX, 6.3, upperZ, upperWidth + 1.1, upperDepth + 1.1, 1.75, tiles);
+      // A lower roof over the rest of the ground floor, and a chimney.
+      const openWidth = width - upperWidth;
+      box(-Math.sign(upperX) * (width - openWidth) / 2, 3.95, upperZ, openWidth, 1, 0.2, render);
+      box(upperX + upperWidth * 0.25, 7.6, upperZ + 0.8, 0.7, 1.5, 0.7, render);
+      box(upperX + upperWidth * 0.25, 8.4, upperZ + 0.8, 0.86, 0.14, 0.86, tiles[0]);
     }
-    const built = { place, width, depth, floorY, yaw, upperX, upperFront: upperZ - upperDepth / 2 };
+    const built = { place, width, depth, floorY, yaw, upperX, upperFront, storeys: 2 };
     allHouses.push(built);
     return built;
   };
@@ -2580,7 +2974,8 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
     Math.atan2(x, z) * turn * (1 - THREE.MathUtils.smoothstep(Math.abs(x), 100, 170));
   const frontRow: Built[] = [];
   for (let x = -285; x <= 125; x += 14 + random() * 3) {
-    if (Math.abs(x) < 6) continue;
+    // A gap in the middle, which the wide shot looks out through.
+    if (Math.abs(x) < 13) continue;
     const z = 31 + random() * 4;
     frontRow.push(house(x + (random() - 0.5) * 3, z, facing(x, z, 0.35)));
     yield "villas: house";
@@ -2602,7 +2997,8 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
   const local = new THREE.Vector3();
   group.userData.built = (x: number, z: number): boolean => plots.some(({ built, inverse }) => {
     local.set(x, built.floorY, z).applyMatrix4(inverse);
-    return Math.abs(local.x) < built.width / 2 + 1.2 && local.z > -built.depth / 2 - 3.8 && local.z < built.depth / 2 + 0.6;
+    return Math.abs(local.x) < built.width / 2 + 2.2 && local.z > -built.depth / 2 - 5.2 && local.z < built.depth / 2 + 0.6
+      || Math.abs(local.x) < built.width * 0.2 + 1.2 && local.z > -built.depth / 2 - 13 && local.z < 0;
   });
 
   // People out to watch the juggler at the six front-row houses nearest the middle: in chairs
@@ -2624,7 +3020,9 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
     [3, "upstairs", 0], [4, "deck", 0], [5, "inside", -1.5], [0, "balcony", 1.5],
   ];
   for (const [index, [which, where, along]] of seats.entries()) {
-    const built = nearest[which];
+    // Upstairs and on the balconies, only where there is an upstairs.
+    const upper = where === "balcony" || where === "upstairs";
+    const built = nearest.filter(home => !upper || home.storeys > 1)[which];
     if (!built) continue;
     const [baseX, floor, seatZ] = spots(built)[where];
     const seatX = baseX + along;
@@ -2644,15 +3042,35 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
   const meshes = [
     new THREE.Mesh(mergeGeometries(solids), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })),
     // Clear glass: the rooms show through it, with the sky's light on its face.
-    new THREE.Mesh(mergeGeometries(glass), new THREE.MeshStandardMaterial({
-      color: 0x9fb6c4, roughness: 0.05, metalness: 0.35, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide,
-    })),
+    new THREE.Mesh(mergeGeometries(glass), eveningGlass()),
     // The back walls of rooms with their lights on.
     new THREE.Mesh(mergeGeometries(lit), new THREE.MeshStandardMaterial({ color: 0xf1e3cc, emissive: 0xffa35a, emissiveIntensity: 0.5, roughness: 0.9 })),
+    new THREE.Mesh(mergeGeometries(lamps), new THREE.MeshBasicMaterial({ color: 0xffd9a0 })),
   ];
-  for (const part of [...solids, ...glass, ...lit]) part.dispose();
+  for (const part of [...solids, ...glass, ...lit, ...lamps]) part.dispose();
   for (const mesh of meshes) {
     mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  // None in the gap the wide shot looks out through.
+  const planted = shrubs.filter(({ x, z }) => Math.abs(x) > 9 || z > 44);
+  // The shrubs: the dark inside and the leaves over it, as the headland's trees are.
+  const crown = crownGeometry(4, detail, false);
+  const turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  for (const [geometry, material] of [
+    [crown.core, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })],
+    [leafyLumps(crown.lumps, 26, detail), leafMaterial("broadleaf")],
+  ] as const) {
+    const mesh = new THREE.InstancedMesh(geometry, material, planted.length);
+    planted.forEach(({ x, z, size, colour }, index) => {
+      turn.setFromAxisAngle(up, index * 2.4);
+      mesh.setMatrixAt(index, new THREE.Matrix4().compose(
+        new THREE.Vector3(x, beachGroundHeight(x, z) - 0.12, z), turn, new THREE.Vector3(size, size * 1.15, size)));
+      mesh.setColorAt(index, new THREE.Color(colour).multiplyScalar(0.42));
+    });
+    mesh.userData.skipAo = true;
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
     group.add(mesh);
   }
   return group;
@@ -2667,8 +3085,8 @@ const BREAKER_DEPTH = 70;
 let cachedFoamTexture: THREE.CanvasTexture | undefined;
 
 /**
- * Sea foam as an alpha map that tiles: a lace of bubbles, rings and clotted patches with holes
- * between, so foam reads as foam rather than as a smooth white wash.
+ * Sea foam as an alpha map that tiles: a torn lace of strands round holes of every size, clotted
+ * in places, so foam reads as foam rather than as a smooth white wash.
  */
 function foamLaceTexture(): THREE.CanvasTexture {
   if (cachedFoamTexture) return cachedFoamTexture;
@@ -2677,32 +3095,33 @@ function foamLaceTexture(): THREE.CanvasTexture {
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d")!;
   const random = seededRandom(20261125);
-  context.fillStyle = "#000";
-  context.fillRect(0, 0, size, size);
-  // Drawn again one tile over on each side it crosses, so the edges meet.
-  const tiled = (draw: (ox: number, oy: number) => void) => {
-    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) draw(ox, oy);
+  /** Cells of uneven sizes that tile: how close a point is to the wall between two of them, 1 on it. */
+  const cells = (across: number) => {
+    const seeds = Array.from({ length: across * across }, () => [random(), random()]);
+    return (x: number, y: number): number => {
+      const cx = Math.floor(x * across), cy = Math.floor(y * across);
+      let first = 9, second = 9;
+      for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iy = cy - 1; iy <= cy + 1; iy++) {
+        const [sx, sy] = seeds[((iy + across) % across) * across + (ix + across) % across];
+        const distance = Math.hypot(ix + sx - x * across, iy + sy - y * across);
+        if (distance < first) { second = first; first = distance; } else if (distance < second) second = distance;
+      }
+      return Math.max(0, 1 - (second - first) * 1.7);
+    };
   };
-  for (let clot = 0; clot < 70; clot++) {
-    const x = random() * size, y = random() * size, r = 6 + random() * 20;
-    tiled((ox, oy) => {
-      const blot = context.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
-      blot.addColorStop(0, "rgba(255,255,255,0.75)");
-      blot.addColorStop(1, "rgba(255,255,255,0)");
-      context.fillStyle = blot;
-      context.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
-    });
+  const wide = cells(7), middling = cells(15), fine = cells(34);
+  const image = context.createImageData(size, size);
+  const turn = Math.PI * 2 / size;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    // Pulled about by slow waves that also tile, so the holes are drawn out and torn, not round.
+    const u = (x + 9 * Math.sin(y * turn * 2 + 1) + 5 * Math.sin((x + y) * turn * 3) + size) % size / size;
+    const v = (y + 8 * Math.sin(x * turn * 2 + 2) + 4 * Math.sin((y - x) * turn * 4 + 1) + size) % size / size;
+    const clotted = 0.5 + 0.5 * Math.sin(u * Math.PI * 4 + 2 * Math.sin(v * Math.PI * 2)) * Math.sin(v * Math.PI * 4 + 1);
+    const lace = Math.max(wide(u, v) ** 2, middling(u, v) ** 2 * 0.8) * 0.75 + fine(u, v) * 0.25;
+    const value = Math.min(255, 255 * (lace * (0.65 + clotted * 0.4) + clotted * 0.1));
+    image.data.set([value, value, value, 255], (y * size + x) * 4);
   }
-  context.strokeStyle = "#fff";
-  for (let bubble = 0; bubble < 900; bubble++) {
-    const x = random() * size, y = random() * size, r = 1.5 + random() * 6;
-    context.lineWidth = 0.6 + random() * 1.6;
-    tiled((ox, oy) => {
-      context.beginPath();
-      context.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-      context.stroke();
-    });
-  }
+  context.putImageData(image, 0, 0);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.NoColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
@@ -2715,53 +3134,104 @@ function fadeOut(value: number, low: number, high: number): number {
   return 1 - THREE.MathUtils.smoothstep(value, low, high);
 }
 
-/** Where a wave is at a distance `offshore` metres out from the waterline, as a phase in radians. */
+/** Where a wave is at a distance `offshore` metres out from the waterline, in waves: whole at each crest. */
 function wavePhase(offshore: number, x: number, seconds: number): number {
   // The crests are not quite straight along the beach.
-  return Math.PI * 2 * (offshore / WAVELENGTH + seconds / WAVE_PERIOD) + 0.35 * Math.sin(x * 0.045) + 0.2 * Math.sin(x * 0.11 + 1.3);
+  return offshore / WAVELENGTH + seconds / WAVE_PERIOD + 0.056 * Math.sin(x * 0.045) + 0.032 * Math.sin(x * 0.11 + 1.3);
+}
+
+/** How far out wave number `wave` starts to break at `x`, in metres: early in some places, late in others. */
+function breakDistance(wave: number, x: number): number {
+  return 8.5 + 1.8 * waveSize(wave) + 2.6 * Math.sin(x * 0.075 + wave * 2.1) + 1.7 * Math.sin(x * 0.19 + wave * 4.7);
+}
+
+/** Lays a second, broader set of ripples over the first, slantwise, so the sea does not show its tile. */
+function rippleShading(shader: { fragmentShader: string }): void {
+  const sample = "texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;";
+  shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>",
+    THREE.ShaderChunk.normal_fragment_maps.replace(`vec3 mapN = ${sample}`, `vec3 mapN = ${sample}
+        mapN.xy += (texture2D(normalMap, mat2(0.29, 0.07, -0.09, 0.23) * vNormalMapUv).xy * 2.0 - 1.0) * 1.3;`));
+}
+
+/**
+ * Foam that breaks up as it thins: the vertex alpha is how much foam there is, and the lace decides
+ * where it lies, from a solid white mass down to a few strands. Three sizes of lace hide the tile.
+ */
+function foamShading(shader: { fragmentShader: string }): void {
+  shader.fragmentShader = shader.fragmentShader.replace("#include <alphamap_fragment>", `
+        float foamAmount = diffuseColor.a;
+        float foamLace = texture2D(alphaMap, vAlphaMapUv).g * 0.45
+          + texture2D(alphaMap, mat2(0.41, 0.17, -0.19, 0.37) * vAlphaMapUv).g * 0.35
+          + texture2D(alphaMap, mat2(0.11, -0.05, 0.06, 0.13) * vAlphaMapUv).g * 0.2;
+        float foamCut = mix(0.72, 0.17, foamAmount);
+        diffuseColor.a = smoothstep(foamCut, foamCut + 0.16, foamLace) * min(1.0, foamAmount * 2.5) * 0.96;
+        // Thick foam is heaped, not flat: the hollows between its strands are in shade.
+        vec3 foamShade = mix(vec3(0.5, 0.56, 0.72), vec3(1.0), smoothstep(0.2, 0.5, foamLace));
+        diffuseColor.rgb *= foamShade;`)
+    .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        totalEmissiveRadiance *= foamShade;`);
 }
 
 /**
  * The swells coming in and breaking: a grid of water near the beach, moved every frame. Far
- * out the swells are low and round; nearer in they grow, their fronts steepen, and a few metres
- * from the waterline they break into white foam on the crest and churned whitewater behind it,
- * spending themselves before they reach the sand. At its far edge and its ends the grid runs
- * down into the calm open sea. A second, transparent layer over it carries the foam.
+ * out the swells are low and round; nearer in they rise and their fronts steepen, with the low sun
+ * showing green through the crest. Each then breaks at a different distance along its length, spills
+ * down its front and rolls in as a lower, white bore, leaving foam behind it that thins to lace.
+ * At its far edge and its ends the grid runs down into the calm open sea. A second, transparent
+ * layer over it carries the foam.
  */
-function createBreakers(material: THREE.Material, waterlineZ: number): { group: THREE.Group; update: (seconds: number) => void } {
-  const columns = 120, rows = 100;
+function createBreakers(seaMaterial: THREE.MeshStandardMaterial, waterlineZ: number): { group: THREE.Group; update: (seconds: number) => void } {
+  const columns = 140, rows = 124;
+  /** Rows of the grid in the surf, where the waves are steep, and how far out that runs. */
+  const surfRows = 86, surfEnd = 23, shoreEnd = -3;
   const across = columns + 1;
   const geometry = new THREE.PlaneGeometry(BREAKER_HALF_WIDTH * 2, BREAKER_DEPTH, columns, rows);
   geometry.rotateX(-Math.PI / 2);
-  geometry.translate(0, SEA_LEVEL, waterlineZ + 3 - BREAKER_DEPTH / 2);
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  const uv = geometry.getAttribute("uv");
   position.setUsage(THREE.DynamicDrawUsage);
   normal.setUsage(THREE.DynamicDrawUsage);
   const count = position.count;
-  const spacingX = BREAKER_HALF_WIDTH * 2 / columns, spacingZ = BREAKER_DEPTH / rows;
+  const spacingX = BREAKER_HALF_WIDTH * 2 / columns;
+  // Row 0 is the furthest out.
+  const rowOffshore = Float32Array.from({ length: rows + 1 }, (_, r) => {
+    const fromShore = rows - r;
+    return fromShore <= surfRows ? shoreEnd + (surfEnd - shoreEnd) * fromShore / surfRows
+      : surfEnd + (BREAKER_DEPTH + shoreEnd - surfEnd) * (fromShore - surfRows) / (rows - surfRows);
+  });
 
   // Everything about each point that does not change with time, worked out once.
-  const phaseBase = new Float32Array(count), lean = new Float32Array(count), envelope = new Float32Array(count);
-  const chopBase = new Float32Array(count), edge = new Float32Array(count);
-  const breakZone = new Float32Array(count), whiteZone = new Float32Array(count);
-  const churnA = new Float32Array(count), churnB = new Float32Array(count);
+  const phaseBase = new Float32Array(count), envelope = new Float32Array(count), steepness = new Float32Array(count);
+  const chopBase = new Float32Array(count), edge = new Float32Array(count), foamZone = new Float32Array(count);
   const columnX = new Float32Array(across);
   for (let i = 0; i < count; i++) {
-    const x = position.getX(i), offshore = waterlineZ - position.getZ(i);
+    const x = position.getX(i), offshore = rowOffshore[Math.floor(i / across)];
     if (i < across) columnX[i] = x;
+    position.setXYZ(i, x, SEA_LEVEL, waterlineZ - offshore);
+    uv.setY(i, (offshore - shoreEnd) / BREAKER_DEPTH);
     phaseBase[i] = wavePhase(offshore, x, 0);
-    lean[i] = 0.75 * fadeOut(offshore, 6, 30);
-    // Low out at sea, building towards the beach, then gone once they have broken.
-    envelope[i] = (0.03 + 0.42 * fadeOut(offshore, 8, 50)) * THREE.MathUtils.smoothstep(offshore, 1.5, 6);
+    // Low out at sea, building towards the beach, then gone as they reach the sand.
+    envelope[i] = (0.1 + 0.9 * fadeOut(offshore, 11, 46)) * THREE.MathUtils.smoothstep(offshore, 0.4, 7);
+    steepness[i] = fadeOut(offshore, 9, 34);
     chopBase[i] = Math.PI * 2 * offshore / 6.3 + x * 0.21;
     edge[i] = Math.max(THREE.MathUtils.smoothstep(offshore, BREAKER_DEPTH - 22, BREAKER_DEPTH - 4),
       THREE.MathUtils.smoothstep(Math.abs(x), BREAKER_HALF_WIDTH - 40, BREAKER_HALF_WIDTH));
-    breakZone[i] = fadeOut(offshore, 4, 14) * THREE.MathUtils.smoothstep(offshore, 0.8, 3) * (1 - edge[i]);
-    whiteZone[i] = fadeOut(offshore, 1, 5.5) * THREE.MathUtils.smoothstep(offshore, -1.5, 0.5) * (1 - edge[i]);
-    churnA[i] = x * 0.9;
-    churnB[i] = x * 0.37 + offshore * 0.8;
+    foamZone[i] = THREE.MathUtils.smoothstep(offshore, -1.2, 0.6) * (1 - edge[i]);
   }
+  const material = seaMaterial.clone();
+  material.onBeforeCompile = shader => {
+    rippleShading(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float glow;\nvarying float vGlow;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGlow = glow;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vGlow;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.16, 0.25, 0.17) * vGlow;");
+  };
+  material.customProgramCacheKey = () => "breakers";
+  const glow = new THREE.BufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute("glow", glow);
   const water = new THREE.Mesh(geometry, material);
   water.receiveShadow = true;
   water.frustumCulled = false;
@@ -2770,7 +3240,7 @@ function createBreakers(material: THREE.Material, waterlineZ: number): { group: 
   const foamGeometry = new THREE.BufferGeometry();
   foamGeometry.setAttribute("position", position);
   foamGeometry.setAttribute("normal", normal);
-  foamGeometry.setAttribute("uv", geometry.getAttribute("uv"));
+  foamGeometry.setAttribute("uv", uv);
   // The lace, about four metres to a tile, drifting in with the waves.
   const lace = foamLaceTexture().clone();
   lace.repeat.set(BREAKER_HALF_WIDTH * 2 / 4, BREAKER_DEPTH / 4);
@@ -2780,7 +3250,7 @@ function createBreakers(material: THREE.Material, waterlineZ: number): { group: 
   foamGeometry.setAttribute("color", foamColour);
   // Foam scatters light every way, so it stays bright even with the sun this low: a little glow of
   // its own, warm like the sunset, keeps it white rather than grey.
-  const foam = new THREE.Mesh(foamGeometry, new THREE.MeshStandardMaterial({
+  const foamMaterial = new THREE.MeshStandardMaterial({
     color: 0xfff4ea,
     emissive: 0x9a8075,
     roughness: 0.85,
@@ -2791,55 +3261,74 @@ function createBreakers(material: THREE.Material, waterlineZ: number): { group: 
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -4,
-  }));
+  });
+  foamMaterial.onBeforeCompile = foamShading;
+  const foam = new THREE.Mesh(foamGeometry, foamMaterial);
   foam.position.y = 0.012;
   foam.frustumCulled = false;
 
   const heights = new Float32Array(count);
-  const columnSwell = new Float32Array(across);
   const positions = position.array as Float32Array;
   const normals = normal.array as Float32Array;
   const alphas = foamColour.array as Float32Array;
-  const behindCos = Math.cos(0.9), behindSin = Math.sin(0.9);
+  const glows = glow.array as Float32Array;
+  /** Waves on the grid at once, with one to spare either side, and where each breaks and how tall it is, by column. */
+  const WAVES = Math.ceil(BREAKER_DEPTH / WAVELENGTH) + 4;
+  const breaks = new Float32Array(WAVES * across), talls = new Float32Array(WAVES * across);
   const update = (seconds: number): void => {
-    const travel = Math.PI * 2 * seconds / WAVE_PERIOD;
+    const travel = seconds / WAVE_PERIOD;
     lace.offset.set(seconds * 0.01, -seconds * 0.05);
     const chopTravel = Math.PI * 2 * seconds / 4.1;
-    for (let c = 0; c < across; c++) columnSwell[c] = 0.8 + 0.2 * Math.sin(columnX[c] * 0.07 + seconds * 0.25);
+    // Each wave's own shape along the beach, once a column rather than at every point.
+    const firstWave = Math.floor(travel) - 2;
+    for (let w = 0; w < WAVES; w++) for (let c = 0; c < across; c++) {
+      const wave = firstWave + w, x = columnX[c];
+      breaks[w * across + c] = breakDistance(wave, x);
+      talls[w * across + c] = (0.62 + 0.3 * waveSize(wave)) * (0.85 + 0.15 * Math.sin(x * 0.09 + wave * 1.3));
+    }
     for (let i = 0; i < count; i++) {
+      const column = i % across, offshore = rowOffshore[(i - column) / across];
       const phase = phaseBase[i] + travel;
-      const sinP = Math.sin(phase), cosP = Math.cos(phase);
-      // Fronts steepen as they come in: the crest leans towards the beach.
-      const swell = 0.5 + 0.5 * Math.cos(phase - lean[i] * sinP);
-      const crest = swell * swell * swell;
-      let y = SEA_LEVEL + envelope[i] * columnSwell[i % across] * (crest - 0.2) + 0.022 * Math.sin(chopBase[i] + chopTravel);
+      const wave = Math.round(phase);
+      // Metres seaward of the nearest crest: below 0 is the wave's front.
+      const behind = (phase - wave) * WAVELENGTH;
+      const own = (wave - firstWave) * across + column;
+      const breaksAt = breaks[own];
+      const broken = THREE.MathUtils.smoothstep(breaksAt - (offshore - behind), 0, 3.5);
+      const steep = steepness[i];
+      // Round out at sea; near the beach the front stands up steeply, with a long back.
+      const width = behind < 0 ? 4.2 - 3.1 * steep : 4.2 - 1.4 * steep;
+      const crest = Math.exp(-(behind * behind) / (width * width));
+      const rise = envelope[i] * talls[own] * (1 - 0.5 * broken);
+      let y = SEA_LEVEL + rise * (crest - 0.18) + 0.022 * Math.sin(chopBase[i] + chopTravel);
       y += (OPEN_SEA_LEVEL - y) * edge[i];
       heights[i] = y;
       positions[i * 3 + 1] = y;
-      // White on the crests as they break, and churned water behind the break, pulsing as each
-      // wave comes through and broken up along the beach. Only near the shore.
-      let alpha = 0;
-      if (breakZone[i] > 0 || whiteZone[i] > 0) {
-        const breaking = THREE.MathUtils.smoothstep(swell, 0.62, 0.92) * breakZone[i];
-        // The whitewater flares just behind each wave as it breaks and fades before the next,
-        // in lacy patches rather than an even sheet.
-        const behind = 0.5 + 0.5 * (cosP * behindCos + sinP * behindSin);
-        const surge = behind * behind * behind * behind;
-        const churn = 0.5 + 0.5 * Math.sin(churnA[i] + seconds * 0.7) * Math.sin(churnB[i] - seconds * 0.4);
-        const lace = THREE.MathUtils.smoothstep(churn, 0.3, 0.75);
-        const whitewater = whiteZone[i] * surge * (0.25 + 0.75 * lace);
-        alpha = Math.min(0.95, Math.max(breaking, whitewater));
+      // Low sun behind the wave shows green through the thin top of it, until it breaks.
+      glows[i] = steep * steep * envelope[i] * talls[own] * crest * crest * (behind < 0 ? 1 : Math.exp(-behind * 1.5)) * (1 - broken) * (1 - edge[i]);
+
+      let amount = 0;
+      if (foamZone[i] > 0 && offshore < 18) {
+        // White spills from the crest down the front as it breaks, and is left lying behind it.
+        const spill = broken * (behind < 0 ? THREE.MathUtils.smoothstep(behind, -0.5 - 1.5 * broken, -0.2) : 1);
+        const laidHere = THREE.MathUtils.smoothstep(breaksAt - offshore, 0, 3);
+        const trail = behind < 0 ? spill : Math.max(spill * Math.exp(-behind * 0.9), laidHere * 0.8 * Math.exp(-behind / 8));
+        // What the wave before left, on the water this one is running over.
+        const older = behind < 0 ? THREE.MathUtils.smoothstep(breaks[own - across] - offshore, 0, 3)
+          * 0.8 * Math.exp(-(behind + WAVELENGTH) / 8) : 0;
+        amount = Math.max(trail, older) * foamZone[i];
       }
-      alphas[i * 4 + 3] = alpha;
+      alphas[i * 4 + 3] = amount;
     }
     // Normals from the neighbouring heights: across the grid and along it.
     for (let r = 0; r <= rows; r++) {
+      const rowBack = Math.max(0, r - 1), rowForward = Math.min(rows, r + 1);
+      const depth = rowOffshore[rowBack] - rowOffshore[rowForward];
       for (let c = 0; c < across; c++) {
         const i = r * across + c;
         const left = heights[c > 0 ? i - 1 : i], right = heights[c < columns ? i + 1 : i];
-        const back = heights[r > 0 ? i - across : i], forward = heights[r < rows ? i + across : i];
         const dx = (right - left) / (spacingX * (c > 0 && c < columns ? 2 : 1));
-        const dz = (forward - back) / (spacingZ * (r > 0 && r < rows ? 2 : 1));
+        const dz = (heights[rowForward * across + c] - heights[rowBack * across + c]) / depth;
         const length = Math.sqrt(dx * dx + 1 + dz * dz);
         normals[i * 3] = -dx / length;
         normals[i * 3 + 1] = 1 / length;
@@ -2849,6 +3338,7 @@ function createBreakers(material: THREE.Material, waterlineZ: number): { group: 
     position.needsUpdate = true;
     normal.needsUpdate = true;
     foamColour.needsUpdate = true;
+    glow.needsUpdate = true;
   };
   update(0);
   const group = new THREE.Group();
@@ -2905,6 +3395,7 @@ function createSwash(
     alphaMap: foamLaceTexture(),
     polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
   }));
+  frontMesh.material.onBeforeCompile = foamShading;
   for (const mesh of [sheetMesh, frontMesh]) {
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
@@ -3116,12 +3607,16 @@ function createSkyDisc(direction: THREE.Vector3, look: SkyDiscLook): THREE.Mesh 
 /** Marram grass on the dunes behind the camera and out among the palms. */
 function* createDuneGrass(random: () => number, built: (x: number, z: number) => boolean): Build<THREE.InstancedMesh> {
   return yield* createGrassTufts(random, {
-    count: 170,
+    count: 620,
     colour: 0x9a9258,
     groundAt: beachGroundHeight,
     place: () => {
-      const x = (random() - 0.5) * 64;
-      const z = -5 + random() * 42;
+      // In drifts up on the dunes, thinning out to nothing on the open sand.
+      const x = (random() - 0.5) * 84;
+      const z = 8 + random() * 30;
+      if (fbm(x * 0.14, z * 0.14, 71) + (z - 24) * 0.012 < 0.52) return undefined;
+      // Off the sand the juggler's own long shadow falls on.
+      if (z < 21 && Math.abs(x - z * 0.51) < 2.5) return undefined;
       // Clear of the open sand round the juggler, the view out to sea and the wet shore, and
       // never growing up through a house.
       return (Math.abs(x) < 7 && z < 10) || built(x, z) ? undefined : [x, z];
@@ -3335,23 +3830,22 @@ function waterCanvas(): HTMLCanvasElement {
 const ROOF = { width: 18, depth: 16, parapet: 1.05, drop: 60 };
 
 /**
- * A city rooftop in the blue hour. A concrete deck inside a low parapet, with the stairwell
- * and its lamp in one back corner, air-conditioning plant in the other and strings of
- * festoon bulbs round the back and sides (never over the middle, where the props go). All
- * round it the city: towers with their windows coming on, a few with water tanks, fading
- * into the haze under a sky with the last orange where the sun went down behind the juggler.
+ * A city rooftop in the blue hour, laid out as a garden bar: a timber deck inside a low parapet,
+ * with a bar, sofas, a fire and planting round its edges (see rooftopProps.ts) and people sitting
+ * watching. All round it the city: towers with their windows coming on, a few with water tanks,
+ * fading into the haze under a sky with the last orange where the sun went down behind the juggler.
  */
 function* createRooftop(anisotropy: number): Build<THREE.Group> {
   const group = new THREE.Group();
   const halfW = ROOF.width / 2, halfD = ROOF.depth / 2;
 
   // The deck.
-  const concrete = makeTiledTextures(concreteCanvas(), anisotropy, [ROOF.width / 3, ROOF.depth / 3], THREE.RepeatWrapping, 2);
+  const decking = makeTiledTextures(deckingCanvas(), anisotropy, [ROOF.width / 2.4, ROOF.depth / 2.4], THREE.RepeatWrapping, 2);
   const deck = new THREE.Mesh(
     new THREE.BoxGeometry(ROOF.width, 0.4, ROOF.depth),
     new THREE.MeshStandardMaterial({
-      map: concrete.map,
-      normalMap: concrete.normalMap,
+      map: decking.map,
+      normalMap: decking.normalMap,
       normalScale: new THREE.Vector2(0.4, 0.4),
       roughness: 0.9,
     }),
@@ -3360,165 +3854,36 @@ function* createRooftop(anisotropy: number): Build<THREE.Group> {
   deck.receiveShadow = true;
   group.add(deck);
 
-  // The parapet: a rendered wall with a pale coping stone along its top.
+  // Everything that stands on it, and people on the sofas and at the bar and the tables.
   yield "rooftop: deck";
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x6f6a66, roughness: 0.92 });
-  const copingMat = new THREE.MeshStandardMaterial({ color: 0xa9a59e, roughness: 0.7 });
-  const addBox = (w: number, h: number, d: number, x: number, y: number, z: number, material: THREE.Material): void => {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-    box.position.set(x, y, z);
-    box.castShadow = true;
-    box.receiveShadow = true;
-    group.add(box);
-  };
-  for (const end of [-1, 1]) {
-    addBox(ROOF.width + 0.6, ROOF.parapet, 0.3, 0, ROOF.parapet / 2, end * (halfD + 0.15), wallMat);
-    addBox(ROOF.width + 0.72, 0.07, 0.42, 0, ROOF.parapet + 0.035, end * (halfD + 0.15), copingMat);
-    addBox(0.3, ROOF.parapet, ROOF.depth, end * (halfW + 0.15), ROOF.parapet / 2, 0, wallMat);
-    // Short of the corners, where the back and front copings already lie: two coping tops at
-    // one height there flickered.
-    addBox(0.42, 0.07, ROOF.depth - 0.12, end * (halfW + 0.15), ROOF.parapet + 0.035, 0, copingMat);
-  }
-
-  // The stairwell in the back right corner: a rendered box with a steel door facing the
-  // camera, and a caged lamp over the door that lights the wall and the deck in front of it.
-  const stairX = halfW - 2.1, stairZ = -halfD + 1.9;
-  addBox(3.4, 2.7, 3, stairX, 1.35, stairZ, new THREE.MeshStandardMaterial({ color: 0x8a8580, roughness: 0.9 }));
-  addBox(3.7, 0.12, 3.3, stairX, 2.76, stairZ, copingMat);
-  addBox(0.95, 2.05, 0.06, stairX - 0.4, 1.025, stairZ + 1.52,
-    new THREE.MeshStandardMaterial({ color: 0x33413f, roughness: 0.6, metalness: 0.3 }));
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }));
-  lamp.position.set(stairX - 0.4, 2.3, stairZ + 1.62);
-  group.add(lamp);
+  const props = yield* createRooftopProps(ROOF);
+  group.add(props.group);
   const lampLight = new THREE.PointLight(0xffc98a, 14, 9, 2);
-  lampLight.position.copy(lamp.position).add(new THREE.Vector3(0, -0.05, 0.25));
+  lampLight.position.set(6.5, 2.3, -4.2);
   group.add(lampLight);
-
-  // Air-conditioning plant in the back left corner: two condensers on plinths, a fan in each top.
-  const plantMat = new THREE.MeshStandardMaterial({ color: 0xb4b8bb, roughness: 0.55, metalness: 0.5 });
-  const fanMat = new THREE.MeshStandardMaterial({ color: 0x20242a, roughness: 0.6 });
-  for (const x of [-halfW + 1.6, -halfW + 3.5]) {
-    const z = -halfD + 1.4;
-    addBox(1.5, 0.12, 1.1, x, 0.06, z, wallMat);
-    addBox(1.4, 1.0, 1.0, x, 0.62, z, plantMat);
-    const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.03, 20), fanMat);
-    fan.position.set(x, 1.135, z);
-    group.add(fan);
-    for (let louvre = 0; louvre < 5; louvre++) addBox(1.2, 0.03, 0.02, x, 0.3 + louvre * 0.14, z + 0.505, fanMat);
+  const guests = new THREE.Group();
+  const juggler = new THREE.Vector3(0, 1.6, 0);
+  for (const [index, [x, z, seat]] of ROOFTOP_SEATS.entries()) {
+    addSeatedSpectator(guests, x, 0, z, Math.atan2(-x, -z), seat, juggler, index * 5 + 1);
+    yield "rooftop: guest";
   }
-  // A vent pipe with a cowl, and a low skylight, to break up the back of the roof.
-  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.5, 12), plantMat);
-  pipe.position.set(-1.8, 0.75, -halfD + 0.9);
-  pipe.castShadow = true;
-  group.add(pipe);
-  const cowl = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.2, 12), plantMat);
-  cowl.position.set(-1.8, 1.62, -halfD + 0.9);
-  group.add(cowl);
-  addBox(2.2, 0.35, 1.3, 2.2, 0.175, -halfD + 1.2, wallMat);
-  addBox(2.0, 0.04, 1.1, 2.2, 0.37, -halfD + 1.2, new THREE.MeshStandardMaterial({ color: 0x2c3a52, roughness: 0.15, metalness: 0.3 }));
-
-  // Festoon lights on poles round the back and both sides, each string sagging between poles.
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.6, metalness: 0.4 });
-  const poleTop = 2.9;
-  const corners: [number, number][] = [
-    [-halfW + 0.25, 4.5], [-halfW + 0.25, -halfD + 0.25], [-3.6, -halfD + 0.25], [halfW - 0.25, -halfD + 0.25], [halfW - 0.25, 4.5],
-  ];
-  for (const [x, z] of corners) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, poleTop, 8), poleMat);
-    pole.position.set(x, poleTop / 2, z);
-    pole.castShadow = true;
-    group.add(pole);
-  }
-  const bulbPlaces: THREE.Vector3[] = [];
-  for (let run = 0; run < corners.length - 1; run++) {
-    const from = new THREE.Vector3(corners[run][0], poleTop - 0.03, corners[run][1]);
-    const to = new THREE.Vector3(corners[run + 1][0], poleTop - 0.03, corners[run + 1][1]);
-    const sag = 0.04 * from.distanceTo(to);
-    const along = (t: number) => from.clone().lerp(to, t).setY(from.y - sag * 4 * t * (1 - t));
-    const steps = 16;
-    const wire = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3(Array.from({ length: steps + 1 }, (_, i) => along(i / steps))), steps * 2, 0.007, 5),
-      poleMat,
-    );
-    group.add(wire);
-    const bulbs = Math.round(from.distanceTo(to) / 0.55);
-    for (let b = 1; b < bulbs; b++) bulbPlaces.push(along(b / bulbs).add(new THREE.Vector3(0, -0.06, 0)));
-  }
-  const bulbMesh = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.035, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffdca0 }), bulbPlaces.length);
-  const place = new THREE.Matrix4();
-  bulbPlaces.forEach((at, index) => bulbMesh.setMatrixAt(index, place.makeTranslation(at.x, at.y, at.z)));
-  group.add(bulbMesh);
+  instanceStillPeople(guests, true);
+  group.add(guests);
 
   // The city: a stretch of Manhattan, its streets 60 m below (see createCity). Our own
   // building stands on a block's street front, the deck on its roof.
-  yield "rooftop: roof fittings";
   const city = yield* createCity(anisotropy, -ROOF.drop, { width: ROOF.width + 0.6, depth: ROOF.depth + 0.6, top: -0.4 });
   group.add(city.group);
-
-  // The rest of the dressing has its own numbers, so adding it leaves the skyline as it was.
+  const skyline = createDuskSkyline(-ROOF.drop);
+  group.add(skyline.group);
   yield "rooftop: city";
-  const extra = seededRandom(20261121);
 
   // The moon rising in the east, behind the camera's Front view and over the juggler in Back.
   group.add(createSkyDisc(new THREE.Vector3(2.5, 2.2, 9).normalize(), MOON_DISC));
 
-  // A satellite dish and a TV aerial on the stairwell's roof.
-  const dish = new THREE.Mesh(
-    new THREE.SphereGeometry(0.42, 18, 8, 0, Math.PI * 2, 0, 0.62),
-    new THREE.MeshStandardMaterial({ color: 0xd8d8d4, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide }),
-  );
-  dish.rotation.set(-1.1, 0.6, 0);
-  dish.position.set(stairX + 0.8, 3.35, stairZ - 0.6);
-  dish.castShadow = true;
-  group.add(dish);
-  addBox(0.05, 0.5, 0.05, stairX + 0.8, 3.07, stairZ - 0.6, poleMat);
-  addBox(0.035, 2.2, 0.035, stairX - 0.9, 3.92, stairZ - 0.8, poleMat);
-  for (const [y, w] of [[4.5, 1.1], [4.2, 0.9], [3.9, 0.7]] as const) addBox(w, 0.025, 0.025, stairX - 0.9, y, stairZ - 0.8, poleMat);
-
-  // Planters with clipped shrubs along both side walls, and a bistro table and two chairs in
-  // each front corner: all outside the floor the juggler strolls.
-  const planterMat = new THREE.MeshStandardMaterial({ color: 0x3b3833, roughness: 0.8 });
-  const shrubMat = new THREE.MeshStandardMaterial({ color: 0x2f4a2a, roughness: 0.9, flatShading: true });
-  for (const side of [-1, 1]) {
-    addBox(0.75, 0.55, 3.4, side * (halfW - 0.55), 0.275, 0.4, planterMat);
-    for (const z of [-0.8, 0.4, 1.6]) {
-      const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), shrubMat);
-      shrub.scale.set(0.95, 0.8 + extra() * 0.3, 1.1);
-      shrub.position.set(side * (halfW - 0.55), 0.85, z + (extra() - 0.5) * 0.2);
-      shrub.castShadow = true;
-      shrub.receiveShadow = true;
-      group.add(shrub);
-    }
-  }
-  const metalMat = new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.45, metalness: 0.7 });
-  const topMat = new THREE.MeshStandardMaterial({ color: 0x9a8f80, roughness: 0.6 });
-  for (const side of [-1, 1]) {
-    const tx = side * 6.9, tz = 6.0;
-    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.22, 0.72, 10), metalMat);
-    pedestal.position.set(tx, 0.36, tz);
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.03, 20), topMat);
-    top.position.set(tx, 0.735, tz);
-    for (const piece of [pedestal, top]) {
-      piece.castShadow = true;
-      group.add(piece);
-    }
-    for (const offset of [-0.62, 0.62]) {
-      // A chair facing the table across it: seat, back and four legs.
-      const cx = tx + offset, facing = -Math.sign(offset);
-      addBox(0.42, 0.04, 0.42, cx, 0.45, tz, metalMat);
-      addBox(0.04, 0.42, 0.42, cx - facing * 0.2, 0.68, tz, metalMat);
-      for (const [lx, lz] of [[-0.18, -0.18], [-0.18, 0.18], [0.18, -0.18], [0.18, 0.18]] as const) {
-        addBox(0.025, 0.45, 0.025, cx + lx, 0.225, tz + lz, metalMat);
-      }
-    }
-  }
-
   // An airliner crossing the sky far off, now and then: a dark shape against the dusk, flying
   // along +x, with its red and green lights on the wingtips and a white strobe under its
   // belly, unhazed, as aircraft lights are at dusk.
-  yield "rooftop: roof props";
   const plane = new THREE.Group();
   plane.add(airlinerGeometry());
   const navLight = (colour: number, x: number, y: number, z: number): THREE.Mesh => {
@@ -3575,6 +3940,8 @@ function* createRooftop(anisotropy: number): Build<THREE.Group> {
   group.userData.updateLocation = (beat: number, secondsPerBeat = 60 / 130, environmentSeconds?: number) => {
     const seconds = environmentSeconds ?? beat * secondsPerBeat;
     city.update(seconds);
+    skyline.update(seconds);
+    props.update(seconds);
     flyPlane(seconds);
     for (const flock of flocks) flock.fly(seconds);
     life.update(seconds);
@@ -3677,41 +4044,38 @@ function airlinerGeometry(): THREE.Group {
   return airliner;
 }
 
-let cachedConcreteCanvas: HTMLCanvasElement | undefined;
+let cachedDeckingCanvas: HTMLCanvasElement | undefined;
 
-/** A roof deck's concrete: mottled grey, a few stains, and a joint round each 3 m bay. */
-function concreteCanvas(): HTMLCanvasElement {
-  if (cachedConcreteCanvas) return cachedConcreteCanvas;
-  const size = 256;
+/** The roof's decking: sixteen boards of weathered cedar, 15 cm wide, with dark gaps and staggered ends, tiling. */
+function deckingCanvas(): HTMLCanvasElement {
+  if (cachedDeckingCanvas) return cachedDeckingCanvas;
+  const size = 512, boards = 16, high = size / boards;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d", READ_BACK)!;
   const random = seededRandom(20261120);
-  const image = context.createImageData(size, size);
-  for (let i = 0; i < image.data.length; i += 4) {
-    const grain = 118 + (random() - 0.5) * 22;
-    image.data[i] = grain;
-    image.data[i + 1] = grain;
-    image.data[i + 2] = grain + 3;
-    image.data[i + 3] = 255;
-  }
-  context.putImageData(image, 0, 0);
-  for (let stain = 0; stain < 14; stain++) {
-    const x = random() * size, y = random() * size, r = 14 + random() * 34;
-    const strength = 0.05 + random() * 0.1;
-    // Drawn again one tile over on each side, so a stain that crosses an edge wraps round.
-    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) {
-      const blot = context.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
-      blot.addColorStop(0, `rgba(60,60,64,${strength})`);
-      blot.addColorStop(1, "rgba(60,60,64,0)");
-      context.fillStyle = blot;
-      context.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+  for (let board = 0; board < boards; board++) {
+    const y = board * high, end = random() * size;
+    // Two lengths to a row, each its own shade, the second wrapping round the edge.
+    for (const [from, to] of [[end, end + size / 2], [end + size / 2, end + size]]) {
+      const tone = 0.82 + random() * 0.32;
+      for (const shift of [0, -size]) {
+        context.fillStyle = `rgb(${136 * tone}, ${110 * tone}, ${86 * tone})`;
+        context.fillRect(from + shift, y, to - from, high);
+        context.fillStyle = "rgb(38, 26, 19)";
+        context.fillRect(from + shift, y, 2, high);
+      }
     }
+    // The grain, in long faint streaks.
+    for (let streak = 0; streak < 26; streak++) {
+      const at = y + 2 + random() * (high - 5), from = random() * size, long = 60 + random() * 220;
+      context.fillStyle = random() < 0.6 ? `rgba(52, 32, 20, ${0.08 + random() * 0.16})` : `rgba(214, 168, 124, ${0.05 + random() * 0.1})`;
+      for (const shift of [0, -size]) context.fillRect(from + shift, at, long, 1);
+    }
+    context.fillStyle = "rgb(30, 21, 16)";
+    context.fillRect(0, y, size, 2.5);
   }
-  context.fillStyle = "rgb(74, 74, 78)";
-  context.fillRect(0, 0, size, 2);
-  context.fillRect(0, 0, 2, size);
-  cachedConcreteCanvas = canvas;
+  cachedDeckingCanvas = canvas;
   return canvas;
 }
 

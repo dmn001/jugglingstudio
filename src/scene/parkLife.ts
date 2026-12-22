@@ -11,6 +11,8 @@ export function createParkLife(
   lawnRadius: number,
   /** The big tree the giant rabbit hides behind, [x, z]. */
   hidingTree: readonly [number, number],
+  /** In the park, with its lake, rather than on the lawn. */
+  park = false,
 ): {
   group: THREE.Group;
   update(seconds: number): void;
@@ -20,7 +22,7 @@ export function createParkLife(
 } {
   const group = new THREE.Group();
   group.name = "park-life";
-  const rabbits = createRabbits(groundAt, lawnRadius, hidingTree);
+  const rabbits = createRabbits(groundAt, lawnRadius, hidingTree, park ? PARK_RABBIT_HOMES : RABBIT_HOMES);
   const butterflies = createButterflies(groundAt, lawnRadius);
   group.add(rabbits.group, butterflies.group);
   // The giant rabbit only appears during live play (hidden on routines and exports), and
@@ -83,6 +85,8 @@ const RABBIT_HOMES: [number, number][] = [
   [Math.PI - 0.35, 20], [Math.PI + 0.5, 23], [Math.PI + 0.12, 27],
   [Math.PI / 2 + 0.25, 21], [-Math.PI / 2 - 0.15, 19], [0.3, 22],
 ];
+/** The same in the park, but for the one that would be in the lake. */
+const PARK_RABBIT_HOMES = RABBIT_HOMES.map((home, index): [number, number] => index === 2 ? [Math.PI + 0.95, 24] : home);
 
 function planRabbit(home: THREE.Vector2, seed: number, lawnRadius: number): Spell[] {
   const random = seededRandom(seed);
@@ -213,9 +217,10 @@ function createRabbits(
   groundAt: (x: number, z: number) => number,
   lawnRadius: number,
   hidingTree: readonly [number, number],
+  rabbitHomes: readonly [number, number][],
 ): { group: THREE.Group; update(seconds: number, giantSeconds?: number, giantVisible?: boolean): void } {
   const group = new THREE.Group();
-  const homes = RABBIT_HOMES.map(([angle, distance]) => new THREE.Vector2(Math.sin(angle) * distance, Math.cos(angle) * distance));
+  const homes = rabbitHomes.map(([angle, distance]) => new THREE.Vector2(Math.sin(angle) * distance, Math.cos(angle) * distance));
   const rabbits = [
     ...homes.map((home, index) => ({ plan: planRabbit(home, 20261210 + index * 977, lawnRadius), scale: 1, hopHeight: HOP_HEIGHT })),
     { plan: planGiant(new THREE.Vector2(...hidingTree), 20261299), scale: GIANT.scale, hopHeight: GIANT.hopHeight },

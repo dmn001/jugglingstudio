@@ -200,11 +200,12 @@ export function routineCompetence(script: string): number | undefined {
 }
 
 export type RoutineLocationId =
-  | "lawn" | "squash-court" | "sports-hall" | "conference-room" | "beach" | "rooftop" | "studio";
+  | "lawn" | "park" | "squash-court" | "sports-hall" | "conference-room" | "beach" | "rooftop" | "studio";
 
 const LOCATION_WORD = /^location(?![a-z])/;
 const LOCATION_ALIASES: Readonly<Record<string, RoutineLocationId>> = {
   "lawn": "lawn",
+  "park": "park",
   "squash": "squash-court",
   "squash court": "squash-court",
   "squash-court": "squash-court",
@@ -262,7 +263,7 @@ export function parseCameraLine(rawLine: string): RoutineCameraId | "auto" | und
  * comma is optional. The camera's text is left for parseCameraLine to read or refuse.
  */
 const CAMERA_CLAUSE = /(?:\s*,\s*|\s+)((?:camera|cam)(?![a-z])[^,@]*?)\s*(?:@\s*(\d+))?\s*$/;
-const LOCATION_CLAUSE = /(?:\s*,\s*|\s+)(?:(?:to|location)\s*:?\s*)?(squash[\s-]court|squash|sports[\s-]hall|gym|conference[\s-]room|conference|ballroom|lawn|sunset\s+beach|beach|rooftop|roof|studio|black[\s-]box)\s*(?:@\s*(\d+))?\s*$/;
+const LOCATION_CLAUSE = /(?:\s*,\s*|\s+)(?:(?:to|location)\s*:?\s*)?(squash[\s-]court|squash|sports[\s-]hall|gym|conference[\s-]room|conference|ballroom|lawn|park|sunset\s+beach|beach|rooftop|roof|studio|black[\s-]box)\s*(?:@\s*(\d+))?\s*$/;
 export type LineClauses = {
   rest: string;
   camera?: { text: string; at?: number };
@@ -366,6 +367,7 @@ function parseLocationLine(rawLine: string): RoutineLocationId | undefined {
   const normalized = line.replace(/\s+/g, " ");
   if (
     normalized === "lawn" ||
+    normalized === "park" ||
     normalized === "squash court" ||
     normalized === "squash-court" ||
     normalized === "gym" ||
@@ -516,7 +518,7 @@ function parseScript(script: string): {
     if (LOCATION_WORD.test(line) || parseLocationLine(line) !== undefined) {
       const parsed = parseLocationLine(line);
       if (parsed === undefined) {
-        throw new Error(`Unknown location in routine (use lawn, squash court, gym, conference room, beach, rooftop or studio): ${line}`);
+        throw new Error(`Unknown location in routine (use lawn, park, squash court, gym, conference room, beach, rooftop or studio): ${line}`);
       }
       location = parsed;
       continue;

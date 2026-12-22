@@ -38,7 +38,7 @@ const BACK: ShotAngle = { id: "back", view: "back" };
 const DRONE: ShotAngle = { id: "drone", view: "drone" };
 
 /** Open outdoor locations where a sweeping drone shot frames the surroundings well. */
-const DRONE_LOCATIONS: ReadonlySet<LocationId> = new Set<LocationId>(["rooftop", "beach", "lawn"]);
+const DRONE_LOCATIONS: ReadonlySet<LocationId> = new Set<LocationId>(["rooftop", "beach", "lawn", "park"]);
 
 /**
  * A high corner shot from well back, for a room too small for its wide shot to stand back
@@ -210,7 +210,7 @@ export function cutBeatClearOfTurns(beat: number, turns: readonly TurnSpan[]): n
  * - always to an angle at least MIN_CUT_DEGREES from the last, and not one used in the last
  *   few shots, drawn from the seed so the same routine always cuts the same way;
  * - backcross lines get a straight `back` view;
- * - open outdoor locations (`rooftop`, `beach`, `lawn`) can take a `drone` shot, with the
+ * - open outdoor locations (`rooftop`, `beach`, `lawn`, `park`) can take a `drone` shot, with the
  *   `rooftop` city view guaranteed one when visited;
  * - only to angles that frame the place the routine is in at that moment.
  */

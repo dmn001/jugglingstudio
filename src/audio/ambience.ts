@@ -23,19 +23,22 @@ type Layer = {
 
 type Bed = { layers: readonly Layer[]; hum?: { frequency: number; gain: number } };
 
+// A light breeze in the trees: mostly the rustle of leaves, with the air moving under it and
+// a trace of low rumble. The gusts are shallow and out of step with one another: a deep, low
+// rush rising and falling every dozen seconds or so was heard as waves breaking. The rustle is
+// a narrow band that comes and goes, and the air is soft and dark: a broad, steady band of
+// bright noise (once 3.2 kHz, wide open) was heard as static.
+const OPEN_AIR: Bed = {
+  layers: [
+    { filter: "bandpass", frequency: 2200, q: 1.4, gain: 0.0032, swells: [[0.17, 0.0012], [0.37, 0.0008], [0.061, 0.0007]] },
+    { filter: "lowpass", frequency: 650, gain: 0.012, swells: [[0.083, 0.0028], [0.21, 0.0021]] },
+    { filter: "lowpass", frequency: 160, gain: 0.0085 },
+  ],
+};
+
 const BEDS: Record<LocationId, Bed> = {
-  // A light breeze in the trees: mostly the rustle of leaves, with the air moving under it and
-  // a trace of low rumble. The gusts are shallow and out of step with one another: a deep, low
-  // rush rising and falling every dozen seconds or so was heard as waves breaking. The rustle is
-  // a narrow band that comes and goes, and the air is soft and dark: a broad, steady band of
-  // bright noise (once 3.2 kHz, wide open) was heard as static.
-  "lawn": {
-    layers: [
-      { filter: "bandpass", frequency: 2200, q: 1.4, gain: 0.0032, swells: [[0.17, 0.0012], [0.37, 0.0008], [0.061, 0.0007]] },
-      { filter: "lowpass", frequency: 650, gain: 0.012, swells: [[0.083, 0.0028], [0.21, 0.0021]] },
-      { filter: "lowpass", frequency: 160, gain: 0.0085 },
-    ],
-  },
+  "lawn": OPEN_AIR,
+  "park": OPEN_AIR,
   // A calm sea at sunset: small waves spilling all along the shore, out of step with one another,
   // so a soft wash that never quite stops, rising and falling a little; the faint fizz of foam
   // further along the beach; and the sea's low murmur under it. The wave in front of the camera
@@ -93,6 +96,7 @@ type Occasional = { kind: AmbienceEventKind; minGap: number; maxGap: number };
 
 const OCCASIONAL: Record<LocationId, readonly Occasional[]> = {
   "lawn": [{ kind: "chirp", minGap: 1.5, maxGap: 6 }],
+  "park": [{ kind: "chirp", minGap: 1.5, maxGap: 6 }],
   "beach": [{ kind: "gull", minGap: 9, maxGap: 22 }],
   "rooftop": [{ kind: "horn", minGap: 14, maxGap: 40 }, { kind: "siren", minGap: 50, maxGap: 110 }],
   "conference-room": [{ kind: "cough", minGap: 8, maxGap: 24 }],
