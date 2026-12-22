@@ -5,7 +5,7 @@ import { scheduledTurns } from "../src/core/buildFiveUp360";
 import { addConferenceVirtualScreens, isLocation, LOCATION_IDS, LOCATION_LABELS, LOCATION_LOOKS, ROAM_BOUNDS, ROOM_BOUNDS } from "../src/scene/locations";
 import { createParkLife } from "../src/scene/parkLife";
 import { createDuskSkyline } from "../src/scene/duskSkyline";
-import { PARK_BENCHES, WILLOWS } from "../src/scene/parkProps";
+import { createBalloons, PARK_BENCHES, WILLOWS } from "../src/scene/parkProps";
 import { ROOFTOP_SEATS } from "../src/scene/rooftopProps";
 import { HIDING_TREE, LAKE_LEVEL, lakeEdge, LAWN_RADIUS, lawnGroundHeight, parkGroundHeight } from "../src/scene/scenery";
 import { ProceduralJuggler } from "../src/scene/ProceduralJuggler";
@@ -211,6 +211,36 @@ describe("locations", () => {
     expect(parkGroundHeight(8, -42)).toBeGreaterThan(LAKE_LEVEL + 0.4);
     for (const [x, z] of [...WILLOWS, ...PARK_BENCHES.map(bench => [bench.x, bench.z] as const)]) {
       expect(parkGroundHeight(x, z)).toBeGreaterThan(LAKE_LEVEL);
+    }
+  });
+
+  it("blows the park's balloons one way across the sky, never over the juggler and never with a jump", () => {
+    const { group, update } = createBalloons();
+    const balloons = group.children as THREE.Mesh[];
+    const last = balloons.map(() => ({ at: new THREE.Vector3(), scale: 0 }));
+    let start: THREE.Vector3[] = [];
+    for (let seconds = 0; seconds < 2400; seconds += 2) {
+      update(seconds);
+      let inView = 0;
+      balloons.forEach((balloon, i) => {
+        const { at, scale } = last[i], now = balloon.position;
+        // Only one too small to see, on its way round, may jump.
+        if (seconds > 0 && Math.max(scale, balloon.scale.x) > 0.02) expect(now.distanceTo(at)).toBeLessThan(4);
+        expect(now.length()).toBeLessThan(305);
+        expect(Math.hypot(now.x, now.z)).toBeGreaterThan(60);
+        if (balloon.scale.x > 0.6) inView++;
+        if (balloon.scale.x > 0.05) {
+          // Clear of the hills, and of the far woods along them.
+          const woods = Math.hypot(now.x, now.z) < 150 ? 22 : 3;
+          expect(now.y - 9.3 * balloon.scale.x).toBeGreaterThan(parkGroundHeight(now.x, now.z) + woods);
+          for (const other of balloons.slice(0, i)) expect(now.distanceTo(other.position)).toBeGreaterThan(5.4 * (balloon.scale.x + other.scale.x));
+        }
+        last[i] = { at: now.clone(), scale: balloon.scale.x };
+      });
+      expect(inView).toBeGreaterThanOrEqual(1);
+      if (seconds === 0) start = balloons.map(balloon => balloon.position.clone());
+      // After twenty seconds the near ones have all gone the same way, far enough to notice.
+      if (seconds === 20) for (const i of [0, 1, 2, 3]) expect(balloons[i].position.x - start[i].x).toBeGreaterThan(14);
     }
   });
 

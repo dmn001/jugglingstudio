@@ -548,17 +548,33 @@ function createWaterfowl(): Moving {
 
 // --- In the sky ---
 
-/** Hot-air balloons drifting slowly over the far hills. */
-function createBalloons(): Moving {
+/** The way the breeze blows the balloons, over the ground. */
+const BREEZE = new THREE.Vector3(0.93, 0, -0.37).normalize();
+/** How far down the breeze a balloon goes, from as far up it, before it is out of sight and comes round again. */
+const BALLOON_REACH = 500;
+/**
+ * The camera stops seeing before a balloon is out of sight, so past this far off the distances are drawn
+ * squeezed together, and the balloon smaller to match. The further of two is still drawn behind.
+ */
+const BALLOON_SQUEEZED = 190;
+
+/**
+ * Hot-air balloons going over on the breeze, all one way and the higher ones faster, as the wind is up
+ * there. Each fades into the haze as it leaves, and comes in again from upwind just as faint.
+ */
+export function createBalloons(): Moving {
   const group = new THREE.Group();
   const kinds = [
-    { at: [-27, 33, -128], size: 1.1, colours: [0xd8382f, 0xf7efe0, 0xf2b632] },
+    { at: [-27, 47, -128], size: 1.1, colours: [0xd8382f, 0xf7efe0, 0xf2b632] },
     { at: [38, 62, -178], size: 1.05, colours: [0x2c74b8, 0xf7efe0, 0x2c74b8] },
     { at: [-120, 72, -70], size: 1, colours: [0xf08a24, 0x7a3fa0, 0xf5d04a] },
-    { at: [70, 46, 140], size: 1.1, colours: [0x2f9a6a, 0xf7efe0, 0xd8382f] },
+    { at: [70, 54, 140], size: 1.1, colours: [0x2f9a6a, 0xf7efe0, 0xd8382f] },
+    // Further up the breeze at first, to follow the others in.
+    { at: [-345, 56, -52], size: 1.1, colours: [0xf5d04a, 0xd8382f, 0xf5d04a] },
+    { at: [-194, 66, 217], size: 1, colours: [0x7a3fa0, 0xf7efe0, 0x2c74b8] },
+    { at: [-452, 84, 29], size: 1.05, colours: [0xf7efe0, 0x2f9a6a, 0xf7efe0] },
   ];
-  // Out of the ground haze, which would leave them grey.
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide, fog: false });
+  const haze = new THREE.Color(0xc3d8ea);
   const balloons = kinds.map(({ at, size, colours }) => {
     const pieces = new Pieces();
     const profile = [[0.9, -6.6], [1.5, -5.6], [2.9, -3.6], [4.2, -1.4], [4.85, 0.6], [4.75, 2.2], [4, 3.7], [2.6, 4.8], [1.1, 5.35], [0, 5.45]];
@@ -574,17 +590,31 @@ function createBalloons(): Moving {
     for (const x of [-0.55, 0.55]) for (const z of [-0.55, 0.55]) pieces.bar([x * 1.3, -6.5, z * 1.3], [x, -8.3, z], 0.03, 0x3a2f26, 4);
     pieces.box(0, -8.75, 0, 1.25, 1, 1.25, 0x9a6b3c);
     pieces.box(0, -8.22, 0, 1.36, 0.14, 1.36, 0x6a4327);
+    // Out of the ground haze, which would leave them grey: each has its own, thinner (see update).
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide, fog: false });
     const mesh = pieces.mesh(material);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    mesh.scale.setScalar(size);
     group.add(mesh);
-    return { mesh, at };
+    const start = new THREE.Vector3(...at);
+    const along = start.dot(BREEZE);
+    return { mesh, material, size, along, across: start.addScaledVector(BREEZE, -along), speed: 0.7 + at[1] * 0.008 };
   });
   const update = (seconds: number): void => {
-    balloons.forEach(({ mesh, at }, i) => {
-      mesh.position.set(at[0] + 9 * Math.sin(seconds * 0.013 + i * 2), at[1] + 2.5 * Math.sin(seconds * 0.031 + i), at[2] + 5 * Math.cos(seconds * 0.011 + i));
-      mesh.rotation.y = seconds * 0.02 + i;
+    balloons.forEach(({ mesh, material, size, along, across, speed }, i) => {
+      const gone = THREE.MathUtils.euclideanModulo(along + speed * seconds + BALLOON_REACH, BALLOON_REACH * 2) - BALLOON_REACH;
+      mesh.position.copy(across).addScaledVector(BREEZE, gone);
+      // Sinking a little until the burner is lit, then climbing.
+      mesh.position.y += 3 * Math.sin(seconds * 0.037 + i * 2.1) + Math.sin(seconds * 0.083 + i);
+      const distance = mesh.position.length();
+      const nearer = Math.min(1, (BALLOON_SQUEEZED + (distance - BALLOON_SQUEEZED) * 0.32) / distance);
+      mesh.position.multiplyScalar(nearer);
+      mesh.scale.setScalar(size * nearer * THREE.MathUtils.smoothstep(BALLOON_REACH - Math.abs(gone), 0, 130));
+      mesh.visible = mesh.scale.x > 0.001;
+      mesh.rotation.y = i + 0.3 * Math.sin(seconds * 0.009 + i);
+      const faint = 1 - Math.exp(-Math.max(0, distance - 190) / 420);
+      material.color.setScalar(1 - faint);
+      material.emissive.copy(haze).multiplyScalar(faint);
     });
   };
   return { group, update };
