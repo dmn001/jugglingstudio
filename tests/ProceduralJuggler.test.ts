@@ -18,7 +18,7 @@ describe("ProceduralJuggler body model", () => {
     expect(after.up.distanceTo(before.up)).toBeLessThan(1e-8);
   });
 
-  it("hides head geometry in POV and restores it for external cameras", () => {
+  it("hides the head in POV but keeps its shadow, and restores it for external cameras", () => {
     const juggler = new ProceduralJuggler();
     const hiddenNames = [
       "head",
@@ -28,16 +28,25 @@ describe("ProceduralJuggler body model", () => {
       "mouth",
       "baseball-cap",
     ];
+    const meshes = (name: string): THREE.Mesh[] => {
+      const found: THREE.Mesh[] = [];
+      juggler.group.getObjectByName(name)!.traverse(node => { if (node instanceof THREE.Mesh) found.push(node); });
+      expect(found.length).toBeGreaterThan(0);
+      return found;
+    };
+    const drawn = (name: string) => meshes(name).map(mesh => (mesh.material as THREE.Material).colorWrite);
+    const before = hiddenNames.map(name => meshes(name).map(mesh => mesh.material));
+    // Twice, as choosing POV while already in it does.
     juggler.setPovHeadHidden(true);
-    for (const name of hiddenNames) {
-      expect(juggler.group.getObjectByName(name)?.visible).toBe(false);
-    }
-    expect(juggler.group.getObjectByName("neck")?.visible).toBe(true);
+    juggler.setPovHeadHidden(true);
+    for (const name of hiddenNames) expect(drawn(name)).not.toContain(true);
+    expect(drawn("neck")).toEqual([true]);
+    // Still there to cast a shadow, which an invisible object does not.
+    const head = juggler.group.getObjectByName("head")!;
+    expect(head.visible && head.castShadow).toBe(true);
 
     juggler.setPovHeadHidden(false);
-    for (const name of hiddenNames) {
-      expect(juggler.group.getObjectByName(name)?.visible).toBe(true);
-    }
+    expect(hiddenNames.map(name => meshes(name).map(mesh => mesh.material))).toEqual(before);
   });
 
   it("wears the baseball cap backwards so its brim clears the POV camera", () => {

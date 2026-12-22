@@ -350,6 +350,9 @@ export interface JugglerPoseHistory {
   gazePitch: number;
 }
 
+/** Draws nothing on screen, but still casts a shadow. */
+const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+
 export class ProceduralJuggler {
   public propType: "ball" | "club" | "ring" = "ball";
   readonly group = new THREE.Group();
@@ -389,12 +392,28 @@ export class ProceduralJuggler {
     history.gazePitch = this.gazePitch;
   }
 
+  /**
+   * Leaves the head out of the picture for a view from its own eyes. It is drawn in a material
+   * that puts nothing on screen rather than switched off, so it still casts its shadow.
+   */
   setPovHeadHidden(hidden: boolean): void {
     for (const child of this.headGroup.children) {
       if (child.name === "neck") continue;
-      child.visible = !hidden;
+      child.traverse(node => {
+        if (!(node instanceof THREE.Mesh)) return;
+        if (hidden && !this.headMaterials.has(node)) {
+          this.headMaterials.set(node, node.material);
+          node.material = SHADOW_ONLY;
+        } else if (!hidden && this.headMaterials.has(node)) {
+          node.material = this.headMaterials.get(node)!;
+          this.headMaterials.delete(node);
+        }
+      });
     }
   }
+
+  /** What each part of the head is drawn in, while a POV has it hidden. */
+  private readonly headMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
 
   getFirstPersonCameraPoseInBodySpace(): {
     position: THREE.Vector3;

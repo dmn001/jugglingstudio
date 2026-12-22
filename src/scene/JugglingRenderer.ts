@@ -343,6 +343,19 @@ export class JugglingRenderer {
   /** The frame a pass is held on; set only while a pass runs. */
   private heldViewFrame?: { position: THREE.Vector3; target: THREE.Vector3 };
 
+  /**
+   * Where the juggler stood when a view was last chosen while they fetch dropped props. From
+   * then on the camera goes along with them, and eases back to the pattern's own
+   * frame once they juggle again. Unset, the camera stays put.
+   */
+  private fetchFollow?: THREE.Vector3;
+
+  /** How far the juggler is bent down to a prop on the floor, 0 to 1. */
+  private pickupBend = 0;
+
+  /** Set as a pattern restarts after a pickup the camera followed: its framing is eased to. */
+  private easeFromFetch = false;
+
   /** When the user last zoomed by hand, so only their zoom re-bases the framing. */
   private lastUserZoomAt = -Infinity;
   private wideAutoZooming = false;
@@ -559,11 +572,19 @@ export class JugglingRenderer {
 
     this.camera.updateProjectionMatrix();
 
+    this.fetchFollow = undefined;
     if (view === "first-person" || view === "drone") return;
+    if (this.isFetching()) this.fetchFollow = this.juggler.group.position.clone();
 
     const back = this.viewBackDirection(view);
 
     this.applyFraming(back);
+  }
+
+  /** Turns a POV that was dragged to one side back to straight ahead. */
+  public recentrePov(): void {
+    this.povYaw = 0;
+    this.povPitch = 0;
   }
 
   /**
@@ -783,7 +804,8 @@ export class JugglingRenderer {
 
   /** Whether the viewer has dragged or zoomed the camera since a view or pattern last framed it. */
   public isCameraAimed(): boolean {
-    return this.userAimedCamera;
+    // One following a pickup is let go of when the pattern restarts, wherever it was dragged.
+    return this.userAimedCamera && !this.fetchFollow;
   }
 
   /**
@@ -926,7 +948,7 @@ export class JugglingRenderer {
 
     // Easing leaves the camera where it is and hands the new framing to the render
     // loop, so one routine section zooms smoothly into the next instead of jumping.
-    if (ease) {
+    if (ease || this.easeFromFetch) {
       this.frameEase = { position, target: target.clone(), remaining: 1.2 };
     } else {
       this.camera.position.copy(position);
@@ -946,6 +968,26 @@ export class JugglingRenderer {
 
       this.lastFrameZoomDistance = distance;
     }
+  }
+
+  /** Whether the juggler is off the pattern because props are on the floor. */
+  private isFetching(): boolean {
+    return this.droppedBalls.size > 0 && !this.imported;
+  }
+
+  /** Moves a camera placed on a fetching juggler along with them. */
+  private followFetch(): void {
+    if (!this.fetchFollow) return;
+    const step = this.juggler.group.position.clone().sub(this.fetchFollow).setY(0);
+    this.fetchFollow.copy(this.juggler.group.position);
+    for (const point of [this.camera.position, this.controls.target, this.wideReturnTarget]) point.add(step);
+    this.frameEase?.position.add(step);
+    this.frameEase?.target.add(step);
+    if (this.isFetching()) return;
+    // Done, and the pattern is about to restart: setSchedule eases the camera out to it.
+    if (this.pickupState === "complete") return;
+    this.fetchFollow = undefined;
+    this.reframe(true, this.routineLine);
   }
 
   /**
@@ -980,7 +1022,12 @@ export class JugglingRenderer {
       line?.secondsPerBeat,
     );
     // Held at the widest line's size, centred where the juggler is on this line.
-    const size = steady ? this.steadyFrameSize(back, steady) : framing;
+    // Fetching dropped props, the juggler may be metres from the pattern, and its throws are
+    // not happening: frame the juggler alone rather than the height of the pattern.
+    const fetching = this.fetchFollow !== undefined;
+    const size = fetching
+      ? { minY: 0, maxY: 2.15, width: 1.6, horizontalCentre: this.juggler.group.position.clone().setY(0) }
+      : steady ? this.steadyFrameSize(back, steady) : framing;
 
     // A Juggling Lab cast can stand at very different depths, so it is fitted point
     // by point at each performer's own distance; a procedural pattern keeps the
@@ -1028,16 +1075,18 @@ export class JugglingRenderer {
     // showing two of them side by side, keeps the performer the same size. The view's own
     // fit is a floor: a pattern thrown deeply (backcrosses, say) needs more room from the
     // side than the front view's own width implies, and nothing may crop just to match.
-    distance = Math.max(
-      distance,
-      this.zoomSourceDistance(line ? { start: line.start, end: line.end } : undefined, line?.secondsPerBeat) ?? 0,
-    );
+    if (!fetching) {
+      distance = Math.max(
+        distance,
+        this.zoomSourceDistance(line ? { start: line.start, end: line.end } : undefined, line?.secondsPerBeat) ?? 0,
+      );
+    }
 
     // A standing routine holds its horizontal centre on the steady fit too; otherwise
     // switching styles or siteswaps (e.g. backcrosses to normal throws from an angled
     // view) shifts the midpoint of the line's throws and nudges a fixed camera sideways.
     // While walking, the active line's centre follows the juggler along their path.
-    const target = (steady && !this.walking ? size.horizontalCentre : framing.horizontalCentre).clone();
+    const target = (fetching || (steady && !this.walking) ? size.horizontalCentre : framing.horizontalCentre).clone();
 
     // Reapply targetY calculation using the potentially scaled distance
 
@@ -1783,6 +1832,8 @@ export class JugglingRenderer {
     this.steadyFramingCache = undefined;
     this.steadyFrameSizes.clear();
 
+    if (this.fetchFollow) this.easeFromFetch = true;
+    this.fetchFollow = undefined;
     this.reframe();
   }
 
@@ -2273,6 +2324,7 @@ export class JugglingRenderer {
 
       let bendAmount = 0;
       let pickupHinge = 0;
+      this.pickupBend = 0;
       let reachTarget: THREE.Vector3 | undefined = undefined;
       let reachHand: "left" | "right" | undefined = undefined;
       let leftFootTarget: THREE.Vector3 | undefined = undefined;
@@ -2362,6 +2414,7 @@ export class JugglingRenderer {
           // Down quickly, a moment at the bottom to take it, and up again.
           const dip = Math.sin(Math.PI * Math.min(1, t * 1.15 - 0.075 > 0 ? t * 1.15 - 0.075 : 0)) ** 0.7;
           pickupHinge = dip;
+          this.pickupBend = dip;
           const restWrist = (stop.hand === "left" ? leftWrist : rightWrist).clone();
           const propLocal = stop.prop.clone().sub(pickup.position).applyAxisAngle(up, -pickup.yaw);
           propLocal.y += 0.03;
@@ -2927,18 +2980,30 @@ export class JugglingRenderer {
     if (this.cameraView === "first-person") {
       const viewJuggler = this.imported?.jugglers[0] ?? this.juggler;
       const pose = viewJuggler.getFirstPersonCameraPoseInBodySpace();
+      // Bent over a prop on the floor, the eyes sit forward of the collar, clear of the body.
+      pose.position.z += 0.25 * this.pickupBend;
       if (!this.povCameraInitialized) {
+        const apex = this.getPovApexTarget();
+        if (!this.imported) {
+          // Straight ahead of the body, however far to one side the throws peak.
+          const ahead = Math.max(0.12, Math.hypot(apex.x - pose.position.x, apex.z - pose.position.z));
+          apex.set(pose.position.x, apex.y, pose.position.z + ahead);
+        }
         defaultPovForward(
           pose.position,
-          this.getPovApexTarget(),
+          apex,
           this.camera.fov,
           0.4,
           this.povBaseForward,
         );
         this.povBaseUp.set(0, 1, 0);
       }
+      // Fetching a dropped prop, the eyes look ahead and down, further down with the bend.
+      const lookingDown = this.isFetching() &&
+        (this.pickupState === "looking" || this.pickupState === "walk_to_prop" || this.pickupState === "bend_for_prop" || this.pickupState === "walk_back");
+      const down = THREE.MathUtils.degToRad(25 + 55 * this.pickupBend);
       const forward = applyViewPan(
-        this.povBaseForward,
+        lookingDown ? new THREE.Vector3(0, -Math.sin(down), Math.cos(down)) : this.povBaseForward,
         this.povBaseUp,
         this.povYaw,
         this.povPitch,
@@ -2965,10 +3030,11 @@ export class JugglingRenderer {
       } else {
         this.povSmoothedPosition.lerp(
           pose.position,
-          dampingAlpha(frameSeconds, 4),
+          // Keeping up with a bend to the floor, or the body would swing into view.
+          dampingAlpha(frameSeconds, this.pickupBend > 0 ? 14 : 4),
         );
         this.povSmoothedForward
-          .lerp(forward, dampingAlpha(lookSeconds, 7))
+          .lerp(forward, dampingAlpha(lookSeconds, this.pickupBend > 0 ? 14 : 7))
           .normalize();
         this.povSmoothedUp
           .lerp(this.povBaseUp, dampingAlpha(lookSeconds, 7))
@@ -2995,6 +3061,8 @@ export class JugglingRenderer {
     } else if (this.cameraView === "drone") {
       this.updateDroneCamera(beat, secondsPerBeat, deltaSeconds);
     } else {
+      this.followFetch();
+      if (deltaSeconds > 0) this.easeFromFetch = false;
       if (this.frameEase && !this.wideAutoZooming) {
         // Dolly towards the framing a routine section asked for, then hand the
         // camera back so the user keeps control. While a turn is driving the wide
@@ -4032,6 +4100,8 @@ export class JugglingRenderer {
     // place every time: an eased dolly, a drone path mid-segment, a POV mid-smoother, and
     // the "the user just scrolled" guard that would otherwise let a stale zoom through.
     this.frameEase = undefined;
+    this.fetchFollow = undefined;
+    this.easeFromFetch = false;
     this.droneCameraInitialized = false;
     this.povCameraInitialized = false;
     this.lastUserZoomAt = -Infinity;

@@ -1229,7 +1229,8 @@ renderer.onPickupComplete = () => {
   if (activeRoutineLines) playRoutine(routineEditor.value);
   else {
     startNextPatternCold = true;
-    loadPattern(patternInput.value);
+    // In the view it was in, rather than back at the front.
+    loadPattern(patternInput.value, { keepCamera: true });
   }
 };
 
@@ -1502,6 +1503,7 @@ cameraButtons.forEach(button => {
     if (view === "three-quarter" && renderer.getCameraView() === "three-quarter") {
       renderer.flipThreeQuarterView();
     }
+    if (view === "first-person") renderer.recentrePov();
     // Pressing an orbit while already on it turns it the other way, from where it is.
     if ((view === "orbit" || view === "orbit-2") && renderer.getCameraView() === view) {
       renderer.flipOrbitDirection(view);
