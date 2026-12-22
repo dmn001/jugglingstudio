@@ -16,22 +16,21 @@ function seeded(seed: number): () => number {
 }
 
 describe("random routines", () => {
-  it.each([0, 1, 2, 3])("always builds, and its throws stay clear of each other (group %i)", group => {
-    for (let seed = group * 12; seed < (group + 1) * 12; seed++) {
-      const script = randomRoutineScript(seeded(seed));
-      const acts = splitRoutineActs(script, "club");
-      expect(acts, script).toHaveLength(1);
-      // Built and checked with the hand width and skill the app plays it at.
-      setPropType(acts[0].prop!);
-      setCatchWidth((routineCatchWidthCm(acts[0].script, acts[0].prop) ?? 65) / 100);
-      const { schedule, regions, totalBeats } = buildRoutineScript(acts[0].script);
-      for (const event of schedule.events) event.competence = 0.95;
-      for (const region of regions) {
-        const hit = findFlightCollision(schedule, region.startBeat, Math.min(region.endBeat, totalBeats), 60 / region.tempo, false);
-        expect(hit === undefined, script).toBe(true);
-      }
-      setCatchWidth(0.65);
+  // A test for each routine: several in one test ran past the time limit on GitHub's machines.
+  it.each(Array.from({ length: 48 }, (_, seed) => seed))("always builds, and its throws stay clear of each other (seed %i)", seed => {
+    const script = randomRoutineScript(seeded(seed));
+    const acts = splitRoutineActs(script, "club");
+    expect(acts, script).toHaveLength(1);
+    // Built and checked with the hand width and skill the app plays it at.
+    setPropType(acts[0].prop!);
+    setCatchWidth((routineCatchWidthCm(acts[0].script, acts[0].prop) ?? 65) / 100);
+    const { schedule, regions, totalBeats } = buildRoutineScript(acts[0].script);
+    for (const event of schedule.events) event.competence = 0.95;
+    for (const region of regions) {
+      const hit = findFlightCollision(schedule, region.startBeat, Math.min(region.endBeat, totalBeats), 60 / region.tempo, false);
+      expect(hit === undefined, script).toBe(true);
     }
+    setCatchWidth(0.65);
   });
 
   it("seldom makes the same routine twice", () => {

@@ -14,6 +14,7 @@
     "test:coverage": "vitest run --coverage",
     "test:fast": "vitest run --project fast",
     "test:related": "vitest related --run",
+    "test:browser": "playwright test",
     "test:watch": "vitest --project fast",
     "sweep": "vitest run -c vitest.sweep.config.ts",
     "poses": "node scripts/poses.mjs",

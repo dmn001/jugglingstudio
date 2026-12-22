@@ -68,11 +68,13 @@ describe("what falls after something goes wrong", () => {
 
   it("mostly collects what is left of seven balls, but not always", () => {
     const seven = spills("7", "ball", 40).map(({ onFloor }) => onFloor);
-    const three = spills("3", "ball", 40).map(({ onFloor }) => onFloor);
     expect(new Set(seven).size).toBeGreaterThanOrEqual(3);
     expect(seven.filter(count => count <= 2).length).toBeGreaterThan(seven.length / 2);
     expect(seven.filter(count => count >= 4).length).toBeLessThan(seven.length / 5);
-    expect(Math.max(...three)).toBeLessThanOrEqual(3);
+  });
+
+  it("never has more than three of three balls on the floor", () => {
+    expect(Math.max(...spills("3", "ball", 40).map(({ onFloor }) => onFloor))).toBeLessThanOrEqual(3);
   });
 
   it("does not always leave two on the floor after a collision", () => {

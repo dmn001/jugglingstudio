@@ -32,6 +32,8 @@ import {
   serializeRoutines,
   type SavedRoutine,
 } from "./core/routineFile";
+import { ROUTINES_STORAGE_KEY, RoutineStore, type RoutineChanges } from "./core/routineStore";
+import { requestCheckedRoutine, routineProblem } from "./core/aiRoutine";
 import shippedRoutinesText from "./routines.json?raw";
 import { buildTransitionRoutine } from "./core/buildTransitionRoutine";
 import { RoutineCompiler, type RoutineActSettings } from "./core/routineCompiler";
@@ -3028,11 +3030,36 @@ updateFpsCapBadge();
 /** When the next capped frame is due; only read while a cap is set. */
 let nextCappedFrameAt = 0;
 
+/** The live loop. An error costs the frame it happened in, not every frame after it. */
 function animate(now: number): void {
-  const callbackStart = performance.now();
   // An export drives render() itself, frame by frame, and resumes this loop when
   // it finishes, so the two never touch the renderer at the same time.
   if (exporting) return;
+  try {
+    drawLiveFrame(now);
+  } catch (error) {
+    // The sounds up to here are let go, or they would all play at once when frames come back.
+    previousAudioBeat = clock.beat;
+    reportFrameError(error, now);
+  }
+  requestAnimationFrame(animate);
+}
+
+/** How long before the same error is reported again, since a lasting one comes back every frame. */
+const FRAME_ERROR_REPEAT_MS = 10_000;
+let lastFrameError = { text: "", at: 0 };
+
+function reportFrameError(error: unknown, now: number): void {
+  const text = error instanceof Error ? error.message : String(error);
+  if (text === lastFrameError.text && now - lastFrameError.at < FRAME_ERROR_REPEAT_MS) return;
+  lastFrameError = { text, at: now };
+  console.error("A frame could not be drawn:", error);
+  message.textContent = `Something went wrong while drawing: ${text}. If the picture stays stuck, reload the page.`;
+  message.className = "message error";
+}
+
+function drawLiveFrame(now: number): void {
+  const callbackStart = performance.now();
   saveCameraNow(now);
   preloadWhenIdle(now);
   // A cap skips display refreshes rather than timing frames itself, so frames stay on
@@ -3041,10 +3068,7 @@ function animate(now: number): void {
   const cap = Number(frameRateCap.value);
   if (cap > 0) {
     const interval = 1000 / cap;
-    if (now < nextCappedFrameAt - 1) {
-      requestAnimationFrame(animate);
-      return;
-    }
+    if (now < nextCappedFrameAt - 1) return;
     // Keep a steady cadence, but never fall more than a frame behind (after a stall)
     // or run more than a frame ahead (a display a touch faster than the cap).
     nextCappedFrameAt = Math.min(Math.max(nextCappedFrameAt, now - interval) + interval, now + interval);
@@ -3250,7 +3274,6 @@ function animate(now: number): void {
     accumulatedFrameTime = 0;
   }
   accumulatedBusyTime += performance.now() - callbackStart;
-  requestAnimationFrame(animate);
 }
 
 let libraryRequest = 0;
@@ -3875,14 +3898,13 @@ function routineLengthLabel(
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}.${tenths}`;
 }
 
-const ROUTINES_STORAGE_KEY = "juggling.routines";
 const ROUTINES_SELECTED_KEY = "juggling.routines.selected";
 const ROUTINE_DRAFT_KEY = "juggling.routineDraft";
 /** Where older versions tracked which shipped routines they had copied into storage. */
 const ROUTINES_BUILTIN_KEY = "juggling.routines.builtins";
 
 /** The routines the user saved in this browser. The shipped ones are never stored here. */
-let savedRoutines: Record<string, SavedRoutine> = {};
+const routineStore = new RoutineStore(() => localStorage);
 /** Object counts the compiler's builds reported, keyed by script, for the picker's
  * sections. A settings change rebuilds a routine but does not clear this, so a count
  * that is once known stays known. */
@@ -3893,12 +3915,12 @@ let builtinRoutines: Record<string, SavedRoutine> = {};
 
 /** The routine a picker name stands for, saved or built-in. */
 function findRoutine(name: string): SavedRoutine | undefined {
-  return savedRoutines[name] ?? builtinRoutines[name];
+  return routineStore.routines[name] ?? builtinRoutines[name];
 }
 
 /** Every routine name in use, so a new name for a saved routine can avoid them all. */
 function allRoutineNames(): string[] {
-  return [...Object.keys(savedRoutines), ...Object.keys(builtinRoutines)];
+  return [...Object.keys(routineStore.routines), ...Object.keys(builtinRoutines)];
 }
 /** The picker's markup as last written, so a warm-up that changes nothing does not
  * rebuild a dropdown the user may have open. */
@@ -4605,15 +4627,35 @@ function loadRoutineIntoEditor(selected: string, draft?: { script: string; name:
   renderRoutineOverlay(-1);
 }
 
+/** Picks up what another tab has saved, renamed or deleted. */
+function refreshSavedRoutines(): void {
+  routineStore.refresh();
+  updateRoutineDropdown();
+  refreshRoutineEditedMarker();
+}
+
+window.addEventListener("storage", event => {
+  // A null key is the whole of storage being cleared.
+  if (event.key === ROUTINES_STORAGE_KEY || event.key === null) refreshSavedRoutines();
+});
+
+/**
+ * Makes a change to the saved routines and says how it went. When the browser will not store it,
+ * the change stays on the page, so Export can still keep it.
+ */
+function changeSavedRoutines(changes: RoutineChanges, done: string): void {
+  const stored = routineStore.change(changes);
+  message.textContent = stored
+    ? done
+    : `${done} But this browser could not store the change, so it will be lost when the page closes. `
+      + "Its storage may be full or blocked. Use Export to keep your routines in a file.";
+  message.className = stored ? "message success" : "message error";
+}
+
 function loadSavedRoutines() {
   const draft = readRoutineDraft();
 
-  try {
-    const data = localStorage.getItem(ROUTINES_STORAGE_KEY);
-    if (data) savedRoutines = JSON.parse(data);
-  } catch (e) {
-    // Ignore storage errors
-  }
+  routineStore.refresh();
   updateRoutineDropdown();
 
   let selected = "";
@@ -4663,7 +4705,7 @@ function updateRoutineDropdown() {
     return `<option value="${escaped}">${escaped}</option>`;
   };
   const markup = ['<option value="">-- New Routine --</option>'];
-  const saved = Object.keys(savedRoutines).sort(byName);
+  const saved = Object.keys(routineStore.routines).sort(byName);
   if (saved.length > 0) {
     markup.push('<optgroup label="Saved">', ...saved.map(option), "</optgroup>");
   }
@@ -4739,10 +4781,9 @@ function loadBuiltinRoutines(): void {
   builtinRoutines = Object.fromEntries(shipped.map(routine => [routine.name, routine]));
   // Older versions copied the shipped routines into storage. Those copies, edited or
   // not, give way to the built-in of the same name, so a name means one routine.
-  const copies = Object.keys(savedRoutines).filter(name => builtinRoutines[name]);
-  for (const name of copies) delete savedRoutines[name];
+  const copies = Object.keys(routineStore.routines).filter(name => builtinRoutines[name]);
+  if (copies.length > 0) routineStore.change(new Map(copies.map(name => [name, undefined])));
   try {
-    if (copies.length > 0) localStorage.setItem(ROUTINES_STORAGE_KEY, JSON.stringify(savedRoutines));
     localStorage.removeItem(ROUTINES_BUILTIN_KEY);
   } catch (e) {
     // Ignore storage errors
@@ -4922,23 +4963,19 @@ function saveRoutineAs(name: string): void {
     message.className = "message error";
     return;
   }
-  const existing = savedRoutines[name];
+  refreshSavedRoutines();
+  const existing = routineStore.routines[name];
   if (existing) {
-    if (existing.script === routineEditor.value) {
+    if (existing.script === routineEditor.value && !routineStore.hasUnsaved) {
       message.textContent = `Routine "${name}" is already saved with this script.`;
       message.className = "message";
       return;
     }
     // Saving over a different script is easy to do by accident: the * marker shows a
     // routine that has been edited, so a Save would silently replace the saved copy.
-    if (!confirm(`Overwrite the saved routine "${name}"? Choose Cancel and rename it to keep both.`)) return;
+    if (existing.script !== routineEditor.value && !confirm(`Overwrite the saved routine "${name}"? Choose Cancel and rename it to keep both.`)) return;
   }
-  savedRoutines[name] = { name, script: routineEditor.value };
-  try {
-    localStorage.setItem(ROUTINES_STORAGE_KEY, JSON.stringify(savedRoutines));
-  } catch (e) {
-    // Ignore storage errors
-  }
+  changeSavedRoutines(new Map([[name, routineEditor.value]]), `Routine "${name}" saved.`);
   updateRoutineDropdown();
   // The picker groups by object count, which only a build supplies, so the newly saved
   // script is compiled now rather than waiting for the next load.
@@ -4948,8 +4985,6 @@ function saveRoutineAs(name: string): void {
   rememberSelectedRoutine(name);
   rememberRoutineDraft();
   refreshRoutineEditedMarker();
-  message.textContent = `Routine "${name}" saved.`;
-  message.className = "message success";
 }
 
 saveRoutineBtn.addEventListener("click", () => {
@@ -4980,7 +5015,7 @@ saveAsRoutineBtn.addEventListener("click", () => {
 
 renameRoutineBtn.addEventListener("click", () => {
   const from = routineSelect.value;
-  if (!from || !savedRoutines[from]) {
+  if (!from || !routineStore.routines[from]) {
     message.textContent = "Pick a saved routine to rename.";
     message.className = "message error";
     return;
@@ -4991,6 +5026,7 @@ renameRoutineBtn.addEventListener("click", () => {
       message.className = "message";
       return;
     }
+    refreshSavedRoutines();
     if (findRoutine(to)) {
       // Renaming onto another routine would replace it: keep both with Save instead,
       // which stores the script box under the new name and leaves the old one alone.
@@ -5000,22 +5036,19 @@ renameRoutineBtn.addEventListener("click", () => {
     }
     // The name changes; the saved script stays exactly as it was, so edits in the box
     // are still unsaved and the * marker stays up.
-    const { script } = savedRoutines[from];
-    delete savedRoutines[from];
-    savedRoutines[to] = { name: to, script };
-    try {
-      localStorage.setItem(ROUTINES_STORAGE_KEY, JSON.stringify(savedRoutines));
-    } catch (e) {
-      // Ignore storage errors
+    const renamed = routineStore.routines[from];
+    if (!renamed) {
+      message.textContent = `Routine "${from}" has been renamed or deleted in another tab.`;
+      message.className = "message error";
+      return;
     }
+    changeSavedRoutines(new Map([[from, undefined], [to, renamed.script]]), `Routine "${from}" renamed to "${to}".`);
     updateRoutineDropdown();
     routineSelect.value = to;
     routineName = to;
     rememberSelectedRoutine(to);
     rememberRoutineDraft();
     refreshRoutineEditedMarker();
-    message.textContent = `Routine "${from}" renamed to "${to}".`;
-    message.className = "message success";
   });
 });
 
@@ -5026,26 +5059,19 @@ deleteRoutineBtn.addEventListener("click", () => {
     message.className = "message error";
     return;
   }
-  if (name && savedRoutines[name]) {
+  if (name && routineStore.routines[name]) {
     if (!confirm(`Are you sure you want to delete the routine "${name}"?`)) return;
-    delete savedRoutines[name];
-    try {
-      localStorage.setItem(ROUTINES_STORAGE_KEY, JSON.stringify(savedRoutines));
-    } catch (e) {
-      // Ignore storage errors
-    }
+    changeSavedRoutines(new Map([[name, undefined]]), `Routine "${name}" deleted.`);
     updateRoutineDropdown();
     routineEditor.value = "";
     routineName = "";
     rememberRoutineDraft();
     refreshRoutineEditedMarker();
-    message.textContent = `Routine "${name}" deleted.`;
-    message.className = "message success";
   }
 });
 
 exportRoutinesBtn.addEventListener("click", () => {
-  const routines = Object.values(savedRoutines);
+  const routines = Object.values(routineStore.routines);
   if (routines.length === 0) {
     message.textContent = "There are no saved routines to export.";
     message.className = "message error";
@@ -5071,11 +5097,12 @@ importRoutinesInput.addEventListener("change", () => {
   reader.onload = () => {
     try {
       const parsed = parseRoutineFile(String(reader.result));
+      refreshSavedRoutines();
       // A routine named like a built-in is the built-in, which is not stored, so it is skipped.
       const incoming = parsed.routines.filter(routine => !builtinRoutines[routine.name]);
       const skipped = parsed.skipped + parsed.routines.length - incoming.length;
       const clashes = incoming.filter(routine => {
-        const existing = savedRoutines[routine.name];
+        const existing = routineStore.routines[routine.name];
         return existing !== undefined && existing.script !== routine.script;
       });
       // Replacing a saved routine is worth asking about; the rest of the file is
@@ -5086,18 +5113,7 @@ importRoutinesInput.addEventListener("change", () => {
         `Replace ${clashes.length === 1 ? "it" : "them"}?` +
         ` Cancel keeps the copies you have and adds the rest.`,
       );
-      const merged = mergeRoutines(Object.values(savedRoutines), incoming, replace);
-      savedRoutines = Object.fromEntries(merged.routines.map(routine => [routine.name, routine]));
-      try {
-        localStorage.setItem(ROUTINES_STORAGE_KEY, JSON.stringify(savedRoutines));
-      } catch (e) {
-        // Ignore storage errors
-      }
-      updateRoutineDropdown();
-      refreshRoutineEditedMarker();
-      // The imported routines are new to the compiler: warm them so the picker can
-      // group them by the object count each one builds to.
-      warmSavedRoutines();
+      const merged = mergeRoutines(Object.values(routineStore.routines), incoming, replace);
       // Every imported routine is one of: added, replaced, kept (a different script
       // left alone), or unchanged (already saved exactly).
       const unchanged = incoming.length - merged.added - merged.replaced - merged.kept;
@@ -5108,9 +5124,16 @@ importRoutinesInput.addEventListener("change", () => {
         ...(unchanged > 0 ? [`${unchanged} unchanged`] : []),
         ...(skipped > 0 ? [`${skipped} skipped`] : []),
       ];
-      message.textContent =
-        `Imported ${incoming.length} routine${incoming.length === 1 ? "" : "s"}: ${parts.join(", ")}.`;
-      message.className = "message success";
+      const changed = merged.routines.filter(({ name, script }) => routineStore.routines[name]?.script !== script);
+      changeSavedRoutines(
+        new Map(changed.map(({ name, script }) => [name, script])),
+        `Imported ${incoming.length} routine${incoming.length === 1 ? "" : "s"}: ${parts.join(", ")}.`,
+      );
+      updateRoutineDropdown();
+      refreshRoutineEditedMarker();
+      // The imported routines are new to the compiler: warm them so the picker can
+      // group them by the object count each one builds to.
+      warmSavedRoutines();
     } catch (error) {
       message.textContent = error instanceof Error ? error.message : "That file could not be read.";
       message.className = "message error";
@@ -5256,8 +5279,15 @@ async function generateRoutineFromPrompt(): Promise<void> {
     return;
   }
   const cacheKey = normalizeAiPromptKey(prompt);
+  // Every act has to build with the settings it will be played with.
+  const check = async (script: string): Promise<void> => {
+    for (const act of splitRoutineActs(script, currentProp())) {
+      await routineCompiler.compile(act.script, actSettings(act));
+    }
+  };
   const cachedScript = readAiRoutineCache()[cacheKey];
-  if (cachedScript) {
+  // Older versions could keep a script that does not build: that one is asked for again.
+  if (cachedScript && await routineProblem(check, cachedScript) === undefined) {
     routineEditor.value = cachedScript;
     routineEditor.dispatchEvent(new Event("input"));
     setAiStatus("Loaded cached result.");
@@ -5268,28 +5298,19 @@ async function generateRoutineFromPrompt(): Promise<void> {
   aiPromptInput.disabled = true;
   setAiStatus("Generating routine…");
   try {
-    let result = await requestAiRoutine(prompt);
-    // Validate every act against the routine compiler and give the AI up to two automatic repair passes on syntax errors.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const acts = splitRoutineActs(result.script, currentProp());
-        for (const act of acts) {
-          await routineCompiler.compile(act.script);
-        }
-        break;
-      } catch (compileError) {
-        const errorText = compileError instanceof Error ? compileError.message : String(compileError);
-        setAiStatus("Refining routine syntax…");
-        result = await requestAiRoutine(prompt, result.script, errorText);
-      }
-    }
-    writeAiRoutineCache(cacheKey, result.script);
+    const { result, problem } = await requestCheckedRoutine(
+      (previousScript, compilerError) => requestAiRoutine(prompt, previousScript, compilerError),
+      check,
+      () => setAiStatus("Refining routine syntax…"),
+    );
+    if (problem === undefined) writeAiRoutineCache(cacheKey, result.script);
     routineEditor.value = result.script;
     routineEditor.dispatchEvent(new Event("input"));
     const quota = result.remaining !== undefined && result.limit !== undefined
       ? ` (${result.remaining}/${result.limit} left today)`
       : "";
-    setAiStatus(`Routine generated${quota}.`);
+    if (problem === undefined) setAiStatus(`Routine generated${quota}.`);
+    else setAiStatus(`The AI's script still has a mistake${quota}: ${problem} Correct it in the script box, or generate again.`, true);
     await playRoutine(result.script);
   } catch (err) {
     setAiStatus(err instanceof Error ? err.message : "Failed to generate routine.", true);
@@ -5344,7 +5365,7 @@ function warmSelectedRoutine(): void {
  * build happens in a worker, so this costs the page no time.
  */
 function warmSavedRoutines(): void {
-  routineCompiler.warmAll([...Object.values(savedRoutines), ...Object.values(builtinRoutines)].map(routine => routine.script));
+  routineCompiler.warmAll([...Object.values(routineStore.routines), ...Object.values(builtinRoutines)].map(routine => routine.script));
 }
 
 /**
@@ -6689,7 +6710,7 @@ loadSavedRoutines();
 // The shipped routines are bundled, so they join the picker straight after the saved ones.
 loadBuiltinRoutines();
 
-// NOTE: this call must stay BELOW the routine state block (savedRoutines / activeRoutineLines /
+// NOTE: this call must stay BELOW the routine state block (routineStore / activeRoutineLines /
 // routineHighlighter / routineTimelineContainer are declared there). loadPattern() resets the routine
 // playback state, so calling it earlier throws "Cannot access 'activeRoutineLines' before
 // initialization" during module init - which aborts everything after it, including the catalogue
@@ -6704,6 +6725,10 @@ if (pageQuery.has("prop")) {
   if (linkedView && linkedView.dataset.camera !== renderer.getCameraView()) linkedView.click();
 }
 if (openingRoutine !== undefined) openSharedRoutine(openingRoutine);
+if (routineStore.damaged) {
+  message.textContent = "Some of your saved routines could not be read. Nothing has been deleted: the unreadable data is still kept in this browser.";
+  message.className = "message error";
+}
 
 requestAnimationFrame(animate);
 

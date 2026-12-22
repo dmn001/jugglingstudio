@@ -36,6 +36,12 @@ npm run build     # TypeScript check + Vite production build
 
 *(On Windows with PowerShell script restrictions, use `npm.cmd test` and `npm.cmd run build`, or run `node ./node_modules/typescript/bin/tsc --noEmit` and `node ./node_modules/vitest/vitest.mjs run`.)*
 
+If your change touches the page itself (`src/main.ts`), also run the browser test. It opens the real app in your installed Chrome, saves and plays a routine, and exports a short video:
+
+```bash
+npm run test:browser
+```
+
 If your change touches shared arm, body, or throw motion code, also run the optional pose regression check to verify you didn't unintentionally shift other throw styles:
 
 ```bash
