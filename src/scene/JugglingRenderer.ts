@@ -103,6 +103,12 @@ import {
   stepOrbitFrameEase,
 } from "./cameraMotion";
 
+/** A location's scene, and the image-based light made from it. */
+interface BuiltLocation {
+  scene: LocationScene;
+  environment: THREE.WebGLRenderTarget;
+}
+
 interface DroppedBall {
   /** Knocked in the air rather than fumbled, so it can still fall into a hand (see spill.ts). */
   knocked?: boolean;
@@ -416,8 +422,10 @@ export class JugglingRenderer {
     return this.droppedBalls;
   }
 
-  constructor(private readonly container: HTMLElement, initialLocation: LocationId = "lawn", initialCrowdDensity: CrowdDensity = "high") {
+  constructor(private readonly container: HTMLElement, initialLocation: LocationId = "lawn", initialCrowdDensity: CrowdDensity = "high", ambientOcclusion = true) {
     this.crowdDensity = initialCrowdDensity;
+    // Known before the first location, whose shaders are compiled for how it will be drawn.
+    this.liveAmbientOcclusion = ambientOcclusion;
     this.camera.position.set(0, 1.65, 4.7);
 
     this.renderer.setPixelRatio(this.windowPixelRatio());
@@ -3153,10 +3161,6 @@ export class JugglingRenderer {
    */
   private liveAmbientOcclusion = true;
 
-  public setLiveAmbientOcclusion(enabled: boolean): void {
-    this.liveAmbientOcclusion = enabled;
-  }
-
   /**
    * On phones/tablets, live playback uses a 1024 px shadow map updated every second frame
    * (30 Hz) to cut GPU fill and CPU draw-call heat while keeping 60 fps. Exports always
@@ -3319,6 +3323,10 @@ export class JugglingRenderer {
     }
   }
 
+  private drawsThroughComposer(): boolean {
+    return this.liveAmbientOcclusion || this.exportSize !== undefined;
+  }
+
   /** Draws the scene as it stands, through the lighting composer unless the live stage leaves it out. */
   private drawFrame(): void {
     // The shadow maps are drawn once a frame. Left to itself the renderer redraws them on
@@ -3329,7 +3337,7 @@ export class JugglingRenderer {
     const updateShadows = !this.liveMobileShadows || Boolean(this.exportSize) || (this.shadowFrameCounter++ % 2 === 0);
     this.renderer.shadowMap.needsUpdate = updateShadows;
     this.renderVirtualScreens();
-    if (this.lightingComposer && (this.liveAmbientOcclusion || this.exportSize)) {
+    if (this.lightingComposer && this.drawsThroughComposer()) {
       // The composer draws several passes; count them together for the HUD.
       this.renderer.info.autoReset = false;
       this.renderer.info.reset();
@@ -3396,7 +3404,7 @@ export class JugglingRenderer {
    * probe), so a room is built once and afterwards only swapped in and out of the scene: a
    * routine that changes venue mid-turn must not stall there. There are seven at most.
    */
-  private readonly builtLocations = new Map<LocationId, { scene: LocationScene; environment: THREE.WebGLRenderTarget }>();
+  private readonly builtLocations = new Map<LocationId, BuiltLocation>();
 
   /**
    * Realistic lighting, always on: light from the surroundings as well as the key light, softer
@@ -3451,7 +3459,10 @@ export class JugglingRenderer {
     if (density === this.crowdDensity) return;
     this.crowdDensity = density;
     // A crowd half built at the old density is dropped.
-    if (this.inProgress?.location === "conference-room") this.inProgress = undefined;
+    if (this.inProgress?.location === "conference-room") {
+      this.inProgress.environment?.dispose();
+      this.inProgress = undefined;
+    }
     const old = this.builtLocations.get("conference-room");
     if (!old) return;
     this.builtLocations.delete("conference-room");
@@ -3480,9 +3491,7 @@ export class JugglingRenderer {
     this.scene.add(scene.group);
 
     // The backdrop and the light from it are the location's own, and both are swapped.
-    this.scene.background = scene.background;
     this.renderer.toneMappingExposure = scene.exposure;
-    this.scene.fog = scene.fog ? new THREE.Fog(scene.fog.colour, scene.fog.near, scene.fog.far) : null;
     this.baseFog = scene.fog ? { near: scene.fog.near, far: scene.fog.far } : undefined;
     // Draw out to where the haze is complete straight away, not only from the next reframe.
     if (scene.fog && this.camera.far < scene.fog.far + 30) {
@@ -3517,8 +3526,6 @@ export class JugglingRenderer {
       shadowCamera.far = area ? area.halfSize * 4 + 30 : 500;
       shadowCamera.updateProjectionMatrix();
       this.keyLight.shadow.normalBias = area?.normalBias ?? 0.015;
-      // A location whose own lights cast the shadows (the conference stage rig) turns this off.
-      this.keyLight.castShadow = scene.key.castShadow !== false;
     }
     if (this.skyLight) {
       this.skyLight.color.setHex(scene.fill.sky);
@@ -3526,25 +3533,62 @@ export class JugglingRenderer {
       this.skyLight.intensity = scene.fill.intensity;
     }
 
-    // Image-based light from the room (or the sky) the routine stands in, made once with
-    // the room and kept with it.
-    this.scene.environment = built.environment.texture;
     this.scene.environmentIntensity = scene.environmentIntensity;
+    this.setShaderSurroundings(built);
 
     // Every material of the room compiled now, with its light, rather than mid-pan the first
     // time each wall or figure comes into view.
-    precompileLocation(this.renderer, this.scene, this.camera, scene.group);
+    this.precompile(scene.group);
+  }
+
+  /** The parts of a location's surroundings that decide which shaders its materials need. */
+  private setShaderSurroundings({ scene, environment }: BuiltLocation): void {
+    this.scene.background = scene.background;
+    this.scene.fog = scene.fog ? new THREE.Fog(scene.fog.colour, scene.fog.near, scene.fog.far) : null;
+    // Image-based light from the room (or the sky) the routine stands in, made once with
+    // the room and kept with it.
+    this.scene.environment = environment.texture;
+    // A location whose own lights cast the shadows (the conference stage rig) turns this off.
+    if (this.keyLight) this.keyLight.castShadow = scene.key.castShadow !== false;
+  }
+
+  private precompile(root: THREE.Object3D): void {
+    const target = this.drawsThroughComposer() ? this.lightingComposer?.sceneTarget ?? null : null;
+    precompileLocation(this.renderer, this.scene, this.camera, root, target);
+  }
+
+  /**
+   * Compiles the shaders of a location that is built but not showing, so that showing it does not
+   * stop the stage for them. It stands in the scene only while they are set going, between frames.
+   */
+  private precompileAhead(built: BuiltLocation): void {
+    const { background, fog, environment } = this.scene;
+    const castShadow = this.keyLight?.castShadow;
+    const showing = this.environmentGroup;
+    if (showing) this.scene.remove(showing);
+    this.scene.add(built.scene.group);
+    this.setShaderSurroundings(built);
+    try {
+      this.precompile(built.scene.group);
+    } finally {
+      this.scene.remove(built.scene.group);
+      if (showing) this.scene.add(showing);
+      Object.assign(this.scene, { background, fog, environment });
+      if (this.keyLight && castShadow !== undefined) this.keyLight.castShadow = castShadow;
+    }
   }
 
   /** The built location, from the ones kept or built now and kept from here on. */
-  private buildLocation(location: LocationId): { scene: LocationScene; environment: THREE.WebGLRenderTarget } {
+  private buildLocation(location: LocationId): BuiltLocation {
     let built = this.builtLocations.get(location);
     if (!built) {
       const scene = this.inProgress?.location === location && this.inProgress.scene
         ? this.inProgress.scene
         : finish(this.takeBuild(location));
+      const environment = (this.inProgress?.location === location ? this.inProgress.environment : undefined)
+        ?? createEnvironment(this.renderer, scene.environment);
       if (this.inProgress?.location === location) this.inProgress = undefined;
-      built = { scene, environment: createEnvironment(this.renderer, scene.environment) };
+      built = { scene, environment };
       this.builtLocations.set(location, built);
     }
     return built;
@@ -3552,9 +3596,9 @@ export class JugglingRenderer {
 
   /**
    * A location being built a little at a time (see advanceLocationBuild): its steps still to
-   * run, or, once they have all run, the scene waiting for its environment map.
+   * run, or, once they have all run, the scene waiting for its environment map and its shaders.
    */
-  private inProgress: { location: LocationId; build: Build<LocationScene>; scene?: LocationScene } | undefined;
+  private inProgress: { location: LocationId; build: Build<LocationScene>; scene?: LocationScene; environment?: THREE.WebGLRenderTarget } | undefined;
 
   /** The build under way for `location`, picked up where it was left, or a new one. */
   private takeBuild(location: LocationId): Build<LocationScene> {
@@ -3565,7 +3609,7 @@ export class JugglingRenderer {
   /**
    * Builds `location` until `deadline` (a `performance.now()` time), and returns whether it is
    * now built, here and in the second view. A location is built in steps of a few milliseconds
-   * at most, and its environment map, which draws on the GPU, in a call of its own, so the
+   * at most, and its environment map and its shaders, which are the GPU's, in a call each, so the
    * page's preload costs each frame a little rather than holding one frame for a second.
    * Building another location meanwhile, or showing this one, finishes or drops nothing.
    */
@@ -3582,7 +3626,11 @@ export class JugglingRenderer {
         // The environment map waits for a frame of its own.
         return false;
       }
-      this.buildLocation(location);
+      if (!progress.environment) {
+        progress.environment = createEnvironment(this.renderer, progress.scene.environment);
+        return false;
+      }
+      this.precompileAhead(this.buildLocation(location));
       return false;
     }
     return this.mirror?.advanceLocationBuild(location, deadline) ?? true;
@@ -3602,8 +3650,11 @@ export class JugglingRenderer {
     const buildNext = () => {
       const location = waiting.shift();
       if (location === undefined) return;
-      this.buildLocation(location);
-      if (waiting.length > 0) setTimeout(buildNext, gapMs);
+      const built = this.buildLocation(location);
+      setTimeout(() => {
+        if (this.location !== location) this.precompileAhead(built);
+        if (waiting.length > 0) setTimeout(buildNext, gapMs);
+      }, gapMs);
     };
     if (waiting.length > 0) setTimeout(buildNext, gapMs);
   }

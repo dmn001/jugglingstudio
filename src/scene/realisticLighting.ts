@@ -129,6 +129,11 @@ export class RealisticComposer {
     this.setSize(width, height, renderer.getPixelRatio());
   }
 
+  /** What the scene is drawn into, which decides the shaders its materials need. */
+  get sceneTarget(): THREE.WebGLRenderTarget {
+    return this.composer.readBuffer;
+  }
+
   setCamera(camera: THREE.Camera): void {
     for (const pass of this.composer.passes) {
       if (pass instanceof RenderPass) pass.camera = camera;

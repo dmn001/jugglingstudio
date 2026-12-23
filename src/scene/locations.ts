@@ -26,6 +26,8 @@ import {
   setPropType,
   throwContactBeat,
   throwReleaseBeat,
+  beginThrowBeatCache,
+  endThrowBeatCache,
   LONGEST_FLIGHT_BEATS,
   throwsBetween,
 } from "../simulation/trajectory";
@@ -1132,14 +1134,21 @@ const CUTAWAY_HIDDEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWri
  * into view: three.js compiles a shader the first frame it is needed, and that frame stalls.
  * Walls that cut away (see updateCutaways) draw with two materials, their own and the hidden
  * one, so both are compiled whichever they show now.
+ *
+ * `target` is what the stage is drawn into, or null for straight to the screen. The two take
+ * different shaders, so compiled for the wrong one they are all compiled again when drawn.
  */
-export function precompileLocation(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, root: THREE.Object3D): void {
+export function precompileLocation(
+  renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, root: THREE.Object3D, target: THREE.WebGLRenderTarget | null,
+): void {
   const cutParts: THREE.Mesh[] = [];
   for (const wall of (root.userData.cutaways as THREE.Group[] | undefined) ?? []) {
     wall.traverse(part => { if (part instanceof THREE.Mesh && part.castShadow) cutParts.push(part); });
   }
   const showing = cutParts.map(part => part.material);
   const compile = (): void => { void renderer.compileAsync(scene, camera).catch(() => undefined); };
+  const drawnTo = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
   for (const part of cutParts) part.material = (part.userData.solidMaterial as THREE.Material | undefined) ?? part.material;
   compile();
   if (cutParts.length > 0) {
@@ -1147,6 +1156,7 @@ export function precompileLocation(renderer: THREE.WebGLRenderer, scene: THREE.S
     compile();
   }
   cutParts.forEach((part, index) => { part.material = showing[index]; });
+  renderer.setRenderTarget(drawnTo);
 }
 
 /**
@@ -1427,10 +1437,12 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
 
   // Painted multi-sport court markings on the gym floor, under the same varnish as the boards.
   yield "sportshall: hoops";
-  const white = shineLikeVarnish(lineMaterial(0xf2f5f8));
-  const keyBlue = shineLikeVarnish(lineMaterial(0x1f456e));
-  const yellow = shineLikeVarnish(lineMaterial(0xe0b636));
-  const green = shineLikeVarnish(lineMaterial(0x2c7d4f));
+  // One paint goes over another where they cross, so each colour is a step in front of the one
+  // below it: at one step they flickered through each other as the camera moved.
+  const keyBlue = shineLikeVarnish(lineMaterial(0x1f456e, 1));
+  const green = shineLikeVarnish(lineMaterial(0x2c7d4f, 2));
+  const yellow = shineLikeVarnish(lineMaterial(0xe0b636, 3));
+  const white = shineLikeVarnish(lineMaterial(0xf2f5f8, 4));
   const courtW = 15;
   const courtL = 28;
   // FIBA court markings, 5 cm lines. The 28 x 15 m playing court is measured to the inner
@@ -6551,6 +6563,9 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
         const { cfg, schedule } = actor;
         setPropType(cfg.prop);
         setLiveFit({ ...USUAL_FIT, catchWidth: defaultCatchWidthCm(cfg.prop, schedule.ballCount) / 100 });
+        // Each throw's timing is asked for many times over in posing one juggler. Begun again for
+        // each, as it holds only for their own prop and width.
+        beginThrowBeatCache();
 
         const plans = plansByActor[actorIndex];
         // A drop's falls are let go once it is well past, and simulated again if it is seen again.
@@ -6575,9 +6590,11 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
           stepSounds(actorIndex, walkBeatAt(actorIndex, plans, lastTime), walkBeat);
         }
       }
+      endThrowBeatCache();
       if (live) touchMainJuggler(timeSeconds);
       for (const sync of syncs) sync();
     } finally {
+      endThrowBeatCache();
       setPropType(prevProp);
       setLiveFit(previousFit);
       lastTime = timeSeconds;
@@ -6896,14 +6913,15 @@ function flatMaterial(colour: number): THREE.MeshBasicMaterial {
 /**
  * A painted line or architectural panel on a floor or wall: lit, and drawn from its front
  * side so a camera that pulls back outside a wall looks straight through that wall's panels.
+ * `layer` counts up from the surface: where two overlap, the higher is always drawn in front.
  */
-function lineMaterial(colour: number): THREE.MeshStandardMaterial {
+function lineMaterial(colour: number, layer = 1): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color: colour,
     roughness: 0.7,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -layer,
+    polygonOffsetUnits: -2 * layer,
   });
 }
 

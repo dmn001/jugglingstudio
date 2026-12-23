@@ -1577,18 +1577,37 @@ function buildBroadleaf(base: THREE.Vector3, kind: BroadleafSpecies, seed: numbe
   return radius * 0.95;
 }
 
+/**
+ * The random values at the eight corners of the cells noise3 was last asked about, each cell in the
+ * slot its place gives it. Neighbouring points share a cell, and working the corners out again for
+ * each was most of the time the beach took to build.
+ */
+const NOISE_SLOTS = 8192;
+const noiseCells = new Float64Array(NOISE_SLOTS * 3).fill(NaN);
+const noiseCorners = new Float64Array(NOISE_SLOTS * 8);
+
+function cornerNoise(a: number, b: number, c: number): number {
+  const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
 /** Smooth 3D value noise in [0, 1]. */
-function noise3(x: number, y: number, z: number): number {
+export function noise3(x: number, y: number, z: number): number {
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
   const fx = x - ix, fy = y - iy, fz = z - iz;
   const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
-  const h = (a: number, b: number, c: number) => {
-    const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
-    return n - Math.floor(n);
-  };
+  const slot = ((Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) >>> 0) % NOISE_SLOTS;
+  const cell = slot * 3, h = slot * 8;
+  if (noiseCells[cell] !== ix || noiseCells[cell + 1] !== iy || noiseCells[cell + 2] !== iz) {
+    noiseCells[cell] = ix;
+    noiseCells[cell + 1] = iy;
+    noiseCells[cell + 2] = iz;
+    // Corner k is one further along x, y and z for each of its bits 1, 2 and 4.
+    for (let k = 0; k < 8; k++) noiseCorners[h + k] = cornerNoise(ix + (k & 1), iy + (k >> 1 & 1), iz + (k >> 2));
+  }
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
   return lerp(
-    lerp(lerp(h(ix, iy, iz), h(ix + 1, iy, iz), u), lerp(h(ix, iy + 1, iz), h(ix + 1, iy + 1, iz), u), v),
-    lerp(lerp(h(ix, iy, iz + 1), h(ix + 1, iy, iz + 1), u), lerp(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), u), v),
+    lerp(lerp(noiseCorners[h], noiseCorners[h + 1], u), lerp(noiseCorners[h + 2], noiseCorners[h + 3], u), v),
+    lerp(lerp(noiseCorners[h + 4], noiseCorners[h + 5], u), lerp(noiseCorners[h + 6], noiseCorners[h + 7], u), v),
     w);
 }

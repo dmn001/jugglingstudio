@@ -118,7 +118,8 @@ class SoftSurface {
     const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+      // In front of the painted lines on the floor, which go up to four steps (see lineMaterial).
+      polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10,
     }));
     mesh.userData.skipAo = true;
     return mesh;
@@ -227,7 +228,8 @@ export function createGymSun(sun: { across: number; along: number }): { hall: TH
   const material = new THREE.MeshBasicMaterial({
     vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false,
     blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    // In front of the painted lines on the floor, which go up to four steps (see lineMaterial).
+    polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10,
   });
   // Drawn straight to the screen (as on a phone), what is under it is already in screen values, so the
   // brightening is turned into the same: linearToOutputTexel only changes a value when it is.

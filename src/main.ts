@@ -970,20 +970,19 @@ function savedCrowdDensity(): CrowdDensity {
     return "high";
   }
 }
-const renderer = new JugglingRenderer(stage, savedLocation(), savedCrowdDensity());
-const clock = new SimulationClock();
-// Development builds hand the renderer and clock to the pose check (scripts/poses.mjs),
-// which steps frames itself so every capture is repeatable. Production builds leave it out.
-if (import.meta.env.DEV) Object.assign(window, { __jugglingStudio: { renderer, clock } });
 /**
  * A phone or tablet, by its main input being a finger. Their GPUs cannot draw this scene at
  * 60 fps as a desktop does, so the live stage leaves out the ambient occlusion (exports keep
  * it), draws at an adaptive resolution, and defaults to the 60 fps lock.
  */
 const touchFirstDevice = matchMedia("(pointer: coarse)").matches;
+const renderer = new JugglingRenderer(stage, savedLocation(), savedCrowdDensity(), !touchFirstDevice);
+const clock = new SimulationClock();
+// Development builds hand the renderer and clock to the pose check (scripts/poses.mjs),
+// which steps frames itself so every capture is repeatable. Production builds leave it out.
+if (import.meta.env.DEV) Object.assign(window, { __jugglingStudio: { renderer, clock } });
 const adaptiveResolution = touchFirstDevice ? new AdaptiveResolution() : undefined;
 if (adaptiveResolution) renderer.setPixelRatioCap(adaptiveResolution.ratio);
-if (touchFirstDevice) renderer.setLiveAmbientOcclusion(false);
 if (touchFirstDevice) renderer.setLiveMobileShadows(true);
 if (touchFirstDevice) showPhoneNote();
 

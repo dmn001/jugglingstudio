@@ -155,3 +155,24 @@ test("keeps running when a script that is not its own is blocked", async ({ page
   expect(blocked).toBe(1);
   expect(opened).toBe(1);
 });
+
+test("draws each colour of line on the gym floor in front of the one below it", async ({ page }) => {
+  // Where two colours cross at one depth, the lower one flickers through the upper as the camera moves.
+  await page.goto("/?location=sports-hall");
+  await expectFramesToAdvance(page);
+  const steps = await page.evaluate(() => {
+    const { renderer } = (window as unknown as { __jugglingStudio: { renderer: { environmentGroup: import("three").Group } } }).__jugglingStudio;
+    const found = new Map<string, number>();
+    renderer.environmentGroup.traverse(object => {
+      const mesh = object as import("three").Mesh;
+      const material = mesh.material as import("three").MeshStandardMaterial | undefined;
+      if (!mesh.isMesh || !material?.polygonOffset || !material.isMeshStandardMaterial) return;
+      mesh.geometry.computeBoundingBox();
+      // Flat on the floor.
+      if (mesh.geometry.boundingBox!.max.y < 0.01) found.set(material.color.getHexString(), material.polygonOffsetFactor);
+    });
+    return [...found.values()];
+  });
+  expect(steps).toHaveLength(4);
+  expect(new Set(steps).size).toBe(4);
+});
