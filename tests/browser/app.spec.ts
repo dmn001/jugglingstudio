@@ -120,6 +120,26 @@ test("carries on after a frame that fails, and says what happened", async ({ pag
   await expectFramesToAdvance(page);
 });
 
+test("shows a loading screen until the app takes over, even when the app is ready at once", async ({ page }) => {
+  // Notes whether the browser had a frame to draw the loading screen in before the app replaced it.
+  await page.addInitScript(() => {
+    let frames: number | undefined;
+    const count = () => { frames!++; requestAnimationFrame(count); };
+    new MutationObserver((_changes, observer) => {
+      if (frames === undefined && document.querySelector(".loading")) {
+        frames = 0;
+        requestAnimationFrame(count);
+      }
+      if (!document.querySelector(".app-shell")) return;
+      observer.disconnect();
+      document.documentElement.dataset.loadingShown = String(Boolean(frames));
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await openApp(page);
+  await expect(page.locator("html")).toHaveAttribute("data-loading-shown", "true");
+  await expect(page.locator(".loading")).toHaveCount(0);
+});
+
 test("tries again when its script is missing just after an update", async ({ page }) => {
   let asked = 0;
   // The site answers for a missing file with the page itself.

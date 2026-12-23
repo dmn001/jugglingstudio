@@ -57,9 +57,24 @@
         addEventListener("load", () => { if (!failed) try { sessionStorage.removeItem(key); } catch { /* No storage. */ } });
       })();
     </script>
+    <style>
+      /* The loading screen, here so it shows before the app's own styles arrive. */
+      html { background: #08111f; }
+      .loading { display: grid; place-content: center; gap: 0.6rem; min-height: 100vh; padding: 1.5rem; text-align: center; color: #eaf2ff; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .loading h1, .loading p { margin: 0; }
+      .loading h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); }
+      .loading p { color: #9db4cc; }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <!-- The app replaces the loading screen with itself, its first picture already drawn. -->
+    <div id="app">
+      <div class="loading">
+        <h1>Juggling Studio</h1>
+        <p>Turn siteswaps and routines into 3D juggling, and export them as video.</p>
+        <p>Loading…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

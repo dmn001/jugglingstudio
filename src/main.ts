@@ -90,6 +90,13 @@ const queryPattern = pageQuery.get("pattern") ?? "5";
 /** Show live turn/transition phase debug banners at the bottom left only with ?debug=1. */
 const debugPhaseOverlay = new URLSearchParams(window.location.search).get("debug") === "1";
 
+// Building the app holds the page for a second or more, so the loading screen (see index.html) is
+// given a frame to show first. A tab in the background draws no frames, so it does not wait for one.
+await new Promise<void>(resolve => {
+  requestAnimationFrame(() => setTimeout(resolve));
+  setTimeout(resolve, 500);
+});
+
 document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <main class="app-shell">
     <div id="menu-overlay" class="menu-overlay"></div>
