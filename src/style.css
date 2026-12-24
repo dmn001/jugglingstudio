@@ -1951,8 +1951,74 @@ summary {
 /* A long line scrolls sideways rather than wrapping, so the copy behind cannot wrap it in a
    different place. The copy has no scroll bars, so it needs spare room at its right and its
    foot to scroll as far as the box, which loses some of its own to them. */
-#routine-editor { white-space: pre; overflow-x: auto; }
+#routine-editor { white-space: pre; overflow-x: auto; padding-left: 1.7rem; }
 #routine-highlighter > div { box-sizing: border-box; width: max-content; min-width: 100%; padding-right: 3rem; }
+
+/* A column of arrows down the box's left side, a row to a line, which scrolls with it. */
+.routine-gutter {
+  position: absolute;
+  z-index: 2;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  width: 1.45rem;
+  padding: 0.5rem 0 3rem;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 7px 0 0 7px;
+  background: #0c1a2a;
+  font-family: monospace;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.control-panel .routine-gutter button,
+.routine-gutter button {
+  display: flex;
+  visibility: hidden;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 1.4em;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: #6f8dab;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.routine-gutter button.is-trick { visibility: visible; pointer-events: auto; }
+.control-panel .routine-gutter button.is-playing,
+.routine-gutter button.is-playing { color: #55d2ff; }
+.control-panel .routine-gutter button:hover,
+.routine-gutter button:hover { color: #06131e; background: #55d2ff; }
+
+/* The routine's timeline: a tick where each trick starts, and the trick's name over the pointer. */
+.routine-scrub { position: relative; flex: 1; min-width: 0; }
+.routine-scrub #routine-timeline { display: block; width: 100%; margin: 0 0 7px; cursor: pointer; }
+.routine-ticks { position: absolute; bottom: 0; left: 8px; right: 8px; height: 6px; pointer-events: none; }
+.routine-ticks i { position: absolute; bottom: 0; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: #7fa3c4; }
+.routine-tick-name {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 4px);
+  max-width: 100%;
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 6px;
+  color: #0b1929;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 
 /* The recognised words behind the script's own text, a colour for each kind. Only colour: any
    padding or border would push the copy out of line with the text above it. */
@@ -2136,6 +2202,12 @@ summary {
   color: #0b1929;
 }
 
+.app-shell.sidebar-light .routine-gutter { background: #e3edf8; }
+.app-shell.sidebar-light .routine-script .routine-gutter button:not(.primary) { color: #5b7590; background: none; }
+.app-shell.sidebar-light .routine-script .routine-gutter button.is-playing:not(.primary) { color: #0b6bcb; }
+.app-shell.sidebar-light .routine-script .routine-gutter button:not(.primary):hover { color: #ffffff; background: #0b6bcb; }
+.app-shell.sidebar-light .routine-ticks i { background: #5b7590; }
+.app-shell.sidebar-light .routine-tick-name { color: #ffffff; background: #12263a; }
 .app-shell.sidebar-light .control-panel .routine-script {
   background: #ffffff;
 }
@@ -2435,6 +2507,7 @@ summary {
 .script-window .script-head { display: none; }
 .script-window .routine-script { flex: 1; min-height: 0; }
 .script-window #routine-editor,
+.script-window .routine-gutter,
 .script-window #routine-highlighter { font-size: 1rem !important; }
 .script-window #routine-editor { resize: none; overflow-y: auto; }
 

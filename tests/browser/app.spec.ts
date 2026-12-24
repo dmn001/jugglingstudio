@@ -75,6 +75,125 @@ test("opens a built-in routine from the front, and leaves the view alone otherwi
   await pressed("side");
 });
 
+test("lights no camera button once the camera is moved by hand", async ({ page }) => {
+  await openApp(page);
+  const lit = () => page.locator('[data-camera][aria-pressed="true"]').evaluateAll(buttons => buttons.map(button => (button as HTMLElement).dataset.camera));
+  const press = (view: string) => page.locator(`[data-camera="${view}"]`).dispatchEvent("click");
+  const { x, y, width, height } = (await page.locator("#stage canvas").first().boundingBox())!;
+  const middle = { x: x + width / 2, y: y + height / 2 };
+  const drag = async (by: number) => {
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x + by, middle.y, { steps: 4 });
+    await page.mouse.up();
+  };
+  await press("front");
+  await expect.poll(lit).toEqual(["front"]);
+  // A click is not a move.
+  await drag(0);
+  await expectFramesToAdvance(page);
+  expect(await lit()).toEqual(["front"]);
+  await drag(120);
+  await expect.poll(lit).toEqual([]);
+  await press("front");
+  await expect.poll(lit).toEqual(["front"]);
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(lit).toEqual([]);
+
+  // Back to Side after a drag is the same side as before; pressed again, it is the other one.
+  const side = () => page.evaluate(() => Math.sign((window as unknown as { __jugglingStudio: { renderer: { camera: { position: { x: number } } } } }).__jugglingStudio.renderer.camera.position.x));
+  await press("side");
+  const first = await side();
+  await drag(60);
+  await expect.poll(lit).toEqual([]);
+  await press("side");
+  expect(await side()).toBe(first);
+  await expect.poll(lit).toEqual(["side"]);
+  await press("side");
+  expect(await side()).toBe(-first);
+
+  // Orbit goes on orbiting after a drag, so it stays lit.
+  await press("orbit");
+  await drag(60);
+  await expectFramesToAdvance(page);
+  expect(await lit()).toEqual(["orbit"]);
+});
+
+test("offers the conference audience only in the conference room", async ({ page }) => {
+  // The smallest one, which is the lightest to draw.
+  await page.addInitScript(() => localStorage.setItem("juggling.crowdDensity", "low"));
+  await openApp(page);
+  await page.locator('details[data-section="display"]').evaluate(section => { (section as HTMLDetailsElement).open = true; });
+  await expect(page.locator("#location")).toBeVisible();
+  await expect(page.locator("#crowd-density")).toBeHidden();
+  await expect(page.locator('label[for="crowd-density"]')).toBeHidden();
+  await page.locator("#location").selectOption("conference-room");
+  await expect(page.locator("#crowd-density")).toBeVisible();
+  await expect(page.locator('label[for="crowd-density"]')).toBeVisible();
+  await page.locator("#location").selectOption("studio");
+  await expect(page.locator("#crowd-density")).toBeHidden();
+});
+
+test("marks each trick on the routine timeline, and a drag catches on them", async ({ page }) => {
+  await openApp(page);
+  await page.locator("#routine-select").selectOption("5 club");
+  await expect(page.locator("#routine-message")).toContainText("ready at the start");
+  const beat = () => page.evaluate(() => (window as unknown as { __jugglingStudio: { clock: { beat: number } } }).__jugglingStudio.clock.beat);
+  const ticks = page.locator("#routine-ticks i");
+  const lines = (await page.locator("#routine-editor").inputValue()).split("\n");
+  // One for every line but the place it opens in.
+  await expect(ticks).toHaveCount(await page.locator("#routine-gutter button.is-trick").count());
+  expect(await ticks.count()).toBeLessThan(lines.length);
+
+  await page.locator("#routine-timeline").scrollIntoViewIfNeeded();
+  const bar = (await page.locator("#routine-timeline").boundingBox())!;
+  const middle = bar.y + bar.height / 2;
+  const at = async (index: number) => { const box = (await ticks.nth(index).boundingBox())!; return box.x + box.width / 2; };
+  const third = await at(3);
+  await page.mouse.move(bar.x + 8, middle);
+  await page.mouse.down();
+  await page.mouse.move(third - 1.5, middle, { steps: 6 });
+  const starts = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#routine-ticks i")].map(mark => parseFloat(mark.style.left) / 100 * Number(document.querySelector<HTMLInputElement>("#routine-timeline")!.max)));
+  expect(await beat()).toBeCloseTo(starts[3], 2);
+  await expect(page.locator("#routine-tick-name")).toBeVisible();
+  // Between two ticks it goes where it is put.
+  await page.mouse.move((await at(4) + await at(5)) / 2, middle, { steps: 6 });
+  const between = await beat();
+  expect(between).toBeGreaterThan(starts[4] + 0.5);
+  expect(between).toBeLessThan(starts[5] - 0.5);
+  await page.mouse.up();
+  // The arrow keys can still step off a tick.
+  await page.locator("#routine-timeline").press("ArrowRight");
+  expect(await beat()).toBeGreaterThan(between);
+});
+
+test("plays a routine from the arrow beside a line, and leaves the text for editing", async ({ page }) => {
+  await openApp(page);
+  type Studio = { __jugglingStudio: { clock: { beat: number; playing: boolean }; renderer: { schedule: { ballCount: number } } } };
+  const state = () => page.evaluate(() => { const { clock, renderer } = (window as unknown as Studio).__jugglingStudio; return { beat: clock.beat, playing: clock.playing, props: renderer.schedule.ballCount }; });
+  const arrow = (line: number) => page.locator(`#routine-gutter button[data-line="${line}"]`);
+  await saveNewRoutine(page, "Browser test", "studio\n3 balls\n531\n3");
+  await expect(arrow(0)).toBeHidden();
+  await arrow(2).click();
+  await expect.poll(async () => (await state()).playing).toBe(true);
+  const from531 = (await state()).beat;
+  expect(from531).toBeGreaterThan(2);
+  await page.locator("#play-pause").click();
+  await expect.poll(async () => (await state()).playing).toBe(false);
+
+  // A click in the text only places the cursor.
+  const stopped = (await state()).beat;
+  await page.locator("#routine-editor").click({ position: { x: 60, y: 30 } });
+  await page.waitForTimeout(300);
+  expect((await state()).beat).toBe(stopped);
+
+  // An edited script is built first, and a line of a part with other props is reached too.
+  await page.locator("#routine-editor").fill("studio\n3 balls\n531\n4 balls\n4\n3 balls\n3");
+  await arrow(4).click();
+  await expect.poll(async () => { const { playing, props } = await state(); return playing && props; }).toBe(4);
+});
+
 test("exports a routine as a video", async ({ page }) => {
   test.skip(Boolean(process.env.CI), "Takes minutes without a graphics card, so it runs on a PC only.");
   await openApp(page);

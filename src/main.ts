@@ -21,7 +21,7 @@ import { buildChainedSchedule } from "./core/buildChainedSchedule";
 import { routineCompetence, routineErrorLineIndices, type RoutineCameraId, type RoutineCameraSwitch, type RoutineScriptResult } from "./core/buildRoutineScript";
 import { applyRoutineAutocomplete, routineAutocompleteSuggestions, routineClickSuggestions, type AutocompleteResult } from "./core/routineAutocomplete";
 import { readSharedRoutine, sharedRoutineHash, type SharedRoutine } from "./core/sharedRoutine";
-import { isRoutineLineWrong, propCountAbove, routineWords } from "./core/routineWords";
+import { isRoutineLineWrong, isTrickLine, propCountAbove, routineWords } from "./core/routineWords";
 import { patternCatchWidthCm, routineCatchWidthCm } from "./core/patternCatchWidth";
 import { CHECKED_COMPETENCES, patternFit } from "./core/patternFit";
 import { TRICK_LIST_STEPS, trickEntriesAt, type TrickEntry } from "./core/routineTrickList";
@@ -268,7 +268,11 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <button type="button" id="pause-routine" class="grow" hidden>Pause</button>
         </div>
         <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; align-items: center; display: none;" id="routine-timeline-container">
-          <input type="range" id="routine-timeline" min="0" max="100" value="0" step="0.1" style="flex: 1; cursor: pointer;" />
+          <div class="routine-scrub">
+            <input type="range" id="routine-timeline" min="0" max="100" value="0" step="0.1" aria-label="Routine position" />
+            <div id="routine-ticks" class="routine-ticks" aria-hidden="true"></div>
+            <div id="routine-tick-name" class="routine-tick-name" aria-hidden="true" hidden></div>
+          </div>
           <span id="routine-length" class="routine-length" title="How long the routine runs: every line runs at its own tempo"></span>
         </div>
         <div class="button-row routine-steps">
@@ -296,8 +300,9 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <button type="button" id="script-pop-out" title="Edit the script in a window you can move and resize">Pop out</button>
         </div>
         <div class="routine-script">
-          <div id="routine-highlighter" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0.5rem 0.5rem 3rem; font-family: monospace; font-size: 0.78rem; line-height: 1.4; color: transparent; pointer-events: none; overflow: hidden; white-space: pre; border: 1px solid transparent; box-sizing: border-box; border-radius: 8px;"></div>
+          <div id="routine-highlighter" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0.5rem 0.5rem 3rem 1.7rem; font-family: monospace; font-size: 0.78rem; line-height: 1.4; color: transparent; pointer-events: none; overflow: hidden; white-space: pre; border: 1px solid transparent; box-sizing: border-box; border-radius: 8px;"></div>
           <textarea id="routine-editor" rows="6" placeholder="e.g.&#10;club&#10;7&#10;7 backcrosses&#10;7 360&#10;7 normal throws&#10;stop"></textarea>
+          <div id="routine-gutter" class="routine-gutter"></div>
           <div id="routine-autocomplete" class="routine-autocomplete" role="listbox" hidden></div>
         </div>
         <div class="button-row">
@@ -419,8 +424,8 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         <select id="location" title="The place the routine is filmed in. Every location is drawn in code, and the choice applies to exports too.">
           ${LOCATION_IDS.map(id => `<option value="${id}"${id === "lawn" ? " selected" : ""}>${LOCATION_LABELS[id]}</option>`).join("")}
         </select>
-        <label for="crowd-density">Conference audience</label>
-        <select id="crowd-density" title="How full the conference room's audience is: about 65, 130 or 260 people. A fuller room costs more to draw. Applies to exports too.">
+        <label for="crowd-density" hidden>Conference audience</label>
+        <select id="crowd-density" hidden title="How full the conference room's audience is: about 65, 130 or 260 people. A fuller room costs more to draw. Applies to exports too.">
           <option value="low">Low (about 65)</option>
           <option value="medium">Medium (about 130)</option>
           <option value="high" selected>High (about 260)</option>
@@ -1084,6 +1089,10 @@ function syncStageLocation(location: LocationId): void {
   }
   const toggle = document.querySelector<HTMLButtonElement>("#location-bar-toggle");
   if (toggle) toggle.title = `Location: ${LOCATION_LABELS[location]} (L)`;
+  // Only the conference room has an audience to set.
+  for (const part of document.querySelectorAll<HTMLElement>('#crowd-density, label[for="crowd-density"]')) {
+    part.hidden = location !== "conference-room";
+  }
 }
 
 function setStageLocation(location: LocationId): void {
@@ -1495,10 +1504,23 @@ function applyCameraView(view: CameraView): void {
   renderer.setCameraView(view);
   // A second view takes its zoom from this one, so it follows a view change too.
   secondRenderer?.setZoomSource(view);
-  cameraButtons.forEach(candidate =>
-    candidate.setAttribute("aria-pressed", String(candidate.dataset.camera === view))
-  );
+  lightCameraButton();
   scheduleAddressSync();
+}
+
+let litCamera: CameraView | "none" | undefined;
+
+/**
+ * Lights the button of the view the stage is on, or none of them once the viewer has moved a still
+ * view's camera: it is no longer Front, say, and pressing Front goes back to it. Checked every
+ * frame, as a new pattern or a drag can change it too. The views that move by themselves stay lit.
+ */
+function lightCameraButton(): void {
+  const view = renderer.getCameraView();
+  const lit = renderer.isCameraAimed() && renderer.isStaticCameraView(view) ? "none" : view;
+  if (lit === litCamera) return;
+  litCamera = lit;
+  for (const button of cameraButtons) button.setAttribute("aria-pressed", String(button.dataset.camera === lit));
 }
 
 cameraButtons.forEach(button => {
@@ -1506,9 +1528,9 @@ cameraButtons.forEach(button => {
     const view = button.dataset.camera as CameraView;
     releaseScriptCamera();
     // Pressing Side or ¾ view while already on it swaps to the juggler's other side; coming
-    // to it from another view keeps whichever side was used last.
-    if (view === "side" && renderer.getCameraView() === "side") renderer.flipSideView();
-    if (view === "three-quarter" && renderer.getCameraView() === "three-quarter") {
+    // to it from another view, or back to it after moving the camera, keeps whichever side was used last.
+    if (view === "side" && litCamera === "side") renderer.flipSideView();
+    if (view === "three-quarter" && litCamera === "three-quarter") {
       renderer.flipThreeQuarterView();
     }
     if (view === "first-person") renderer.recentrePov();
@@ -3081,6 +3103,7 @@ function reportFrameError(error: unknown, now: number): void {
 function drawLiveFrame(now: number): void {
   const callbackStart = performance.now();
   saveCameraNow(now);
+  lightCameraButton();
   preloadWhenIdle(now);
   // A cap skips display refreshes rather than timing frames itself, so frames stay on
   // vsync. The 1 ms slack stops rAF jitter from dropping a frame that is only just due.
@@ -3949,6 +3972,7 @@ function allRoutineNames(): string[] {
  * rebuild a dropdown the user may have open. */
 let routineDropdownMarkup = "";
 const routineHighlighter = document.querySelector<HTMLDivElement>("#routine-highlighter")!;
+const routineGutter = document.querySelector<HTMLDivElement>("#routine-gutter")!;
 const routineAutocomplete = document.querySelector<HTMLDivElement>("#routine-autocomplete")!;
 const scriptWindow = document.querySelector<HTMLDivElement>("#script-window")!;
 const scriptWindowHead = document.querySelector<HTMLDivElement>("#script-window-head")!;
@@ -4155,8 +4179,51 @@ function renderRoutineOverlay(playingLine: number): void {
     const style = background === undefined ? "" : ` style="background-color: ${background}; color: transparent; border-radius: 2px;"`;
     return `<div${style}>${routineLineMarkup(line, read, wrong) || " "}</div>`;
   }).join("");
+  renderRoutineGutter(lines.map((line, i) => (stopLine === -1 || i < stopLine) && isTrickLine(line)), bandedLine);
   routineHighlighter.scrollTop = routineEditor.scrollTop;
   routineHighlighter.scrollLeft = routineEditor.scrollLeft;
+  routineGutter.scrollTop = routineEditor.scrollTop;
+}
+
+/** The arrows beside the script: one for each line that is juggled, which plays the routine from there. */
+function renderRoutineGutter(tricks: boolean[], playingLine: number): void {
+  if (routineGutter.childElementCount !== tricks.length) {
+    routineGutter.replaceChildren(...tricks.map((_, line) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      // The timeline is the keyboard's way to a line; these would be a stop for every one of them.
+      button.tabIndex = -1;
+      button.dataset.line = String(line);
+      button.title = "Play from here";
+      button.setAttribute("aria-label", `Play from line ${line + 1}`);
+      button.innerHTML = '<svg viewBox="0 0 10 10" width="11" height="11" aria-hidden="true"><path d="M2 1l7 4-7 4z" fill="currentColor" /></svg>';
+      return button;
+    }));
+  }
+  tricks.forEach((trick, line) => {
+    const button = routineGutter.children[line];
+    button.classList.toggle("is-trick", trick);
+    button.classList.toggle("is-playing", line === playingLine);
+  });
+}
+
+/** Plays the routine in the box from one of its lines, building it first if it has been edited. */
+async function playFromLine(line: number): Promise<void> {
+  if (!boxHoldsStageScript()) await playRoutine(routineEditor.value, false);
+  // One that does not build has said why, above the box.
+  if (!boxHoldsStageScript() || !activeRoutineLines) return;
+  if (activeRoutineActs && !activeRoutineLines.some(({ lineIndex }) => lineIndex === line)) {
+    const { acts, fullScript } = activeRoutineActs;
+    const index = acts.findIndex(act => act.lineMap.includes(line));
+    if (index >= 0 && index !== activeRoutineActs.index) {
+      activeRoutineActs.index = index;
+      await playRoutineAct(acts[index], false, fullScript);
+    }
+  }
+  const from = activeRoutineLines.find(({ lineIndex }) => lineIndex >= line);
+  if (!from) return;
+  seekRoutine(from.startBeat);
+  if (!clock.playing) setPlaybackState(true);
 }
 
 /** One script line with its recognised words coloured, and the rest of a wrong line underlined. */
@@ -4210,8 +4277,14 @@ function showRoutineError(message: string): void {
   }
 }
 
+routineGutter.addEventListener("click", event => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("button.is-trick");
+  if (button) void playFromLine(Number(button.dataset.line));
+});
+
 routineEditor.addEventListener("scroll", () => {
   routineHighlighter.scrollTop = routineEditor.scrollTop;
+  routineGutter.scrollTop = routineEditor.scrollTop;
   routineHighlighter.scrollLeft = routineEditor.scrollLeft;
 });
 
@@ -4224,16 +4297,6 @@ function isOnScriptWord(x: number, y: number): boolean {
 }
 
 routineEditor.addEventListener("click", event => {
-  if (schedule && activeRoutineLines) {
-    const textUntilCursor = routineEditor.value.substring(0, routineEditor.selectionStart);
-    const lineIndex = textUntilCursor.split("\n").length - 1;
-    // A setting line (camera, location, prop) juggles nothing itself, so it goes to the
-    // first line below it that does, which is where the setting takes effect.
-    const match = activeRoutineLines.find(l => l.lineIndex >= lineIndex);
-    if (match) {
-       seekRoutine(match.startBeat);
-    }
-  }
   // Clicking a word offers what else could go there, and an empty box offers everything. A click
   // beside a word is only placing the cursor.
   if (routineEditor.selectionStart !== routineEditor.selectionEnd) return;
@@ -5192,9 +5255,69 @@ importRoutinesInput.addEventListener("change", () => {
   reader.readAsText(file);
 });
 
+/** Where each trick starts on the timeline, in beats, and its name as the trick list writes it. */
+let routineTicks: { beat: number; name: string }[] = [];
+const routineTickMarks = document.querySelector<HTMLDivElement>("#routine-ticks")!;
+const routineTickName = document.querySelector<HTMLDivElement>("#routine-tick-name")!;
+/** The width of the slider's thumb, whose middle runs from half of it in from one end to half in from the other. */
+const TIMELINE_THUMB = 16;
+/** How near a tick, in pixels, a drag of the timeline catches on it. */
+const TIMELINE_SNAP = 7;
+
+/** Marks the start of every trick on the timeline. A line's repeats are one trick, marked once. */
+function renderRoutineTicks(): void {
+  const lines = activeRoutineLines ?? [];
+  const names = routineTrickEntries(Infinity);
+  routineTicks = lines.filter((line, index) => line.lineIndex !== lines[index - 1]?.lineIndex)
+    .map((line, index) => ({ beat: line.startBeat, name: names[index]?.name ?? "" }));
+  const end = Number(routineTimeline.max);
+  routineTickMarks.replaceChildren(...routineTicks.map(({ beat }) => {
+    const mark = document.createElement("i");
+    mark.style.left = `${beat / end * 100}%`;
+    return mark;
+  }));
+}
+
+/** The beat the timeline is at under the pointer. */
+function timelineBeatAt(clientX: number): number {
+  const { left, width } = routineTimeline.getBoundingClientRect();
+  return Math.min(Math.max((clientX - left - TIMELINE_THUMB / 2) / (width - TIMELINE_THUMB), 0), 1) * Number(routineTimeline.max);
+}
+
+/** The start of a trick that `beat` is close enough to to catch on, never reaching past a third of the way to the next. */
+function snappedToTick(beat: number): number {
+  const reach = TIMELINE_SNAP / (routineTimeline.clientWidth - TIMELINE_THUMB) * Number(routineTimeline.max);
+  const near = routineTicks.find((tick, index) => {
+    const gap = beat < tick.beat ? tick.beat - (routineTicks[index - 1]?.beat ?? -Infinity) : (routineTicks[index + 1]?.beat ?? Infinity) - tick.beat;
+    return Math.abs(beat - tick.beat) <= Math.min(reach, gap / 3);
+  });
+  return near?.beat ?? beat;
+}
+
+function showTickName(clientX: number): void {
+  const beat = snappedToTick(timelineBeatAt(clientX));
+  const trick = routineTicks.findLast(tick => tick.beat <= beat + 1e-6);
+  routineTickName.hidden = !trick?.name;
+  if (!trick?.name) return;
+  routineTickName.textContent = trick.name;
+  // Over the pointer, and kept within the timeline's own width.
+  const { left, width } = routineTimeline.getBoundingClientRect();
+  const half = routineTickName.offsetWidth / 2;
+  routineTickName.style.left = `${Math.min(Math.max(clientX - left, half), Math.max(half, width - half))}px`;
+}
+
+let draggingTimeline = false;
+routineTimeline.addEventListener("pointerdown", event => { draggingTimeline = true; showTickName(event.clientX); });
+routineTimeline.addEventListener("pointermove", event => showTickName(event.clientX));
+for (const end of ["pointerup", "pointercancel"]) routineTimeline.addEventListener(end, () => { draggingTimeline = false; });
+routineTimeline.addEventListener("pointerleave", () => { if (!draggingTimeline) routineTickName.hidden = true; });
+routineTimeline.addEventListener("change", () => { if (!routineTimeline.matches(":hover")) routineTickName.hidden = true; });
+
 routineTimeline.addEventListener("input", () => {
   if (schedule && activeRoutineLines) {
-    seekRoutine(parseFloat(routineTimeline.value));
+    const beat = parseFloat(routineTimeline.value);
+    // Only a drag catches on the ticks: the arrow keys step a little at a time, and could not leave one.
+    seekRoutine(draggingTimeline ? snappedToTick(beat) : beat);
   }
 });
 
@@ -5600,6 +5723,7 @@ async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act
     routineTimeline.max = totalBeats.toString();
     routineTimeline.value = "0";
     routineLength.textContent = routineLengthLabel(regions, totalBeats);
+    renderRoutineTicks();
 
     scheduleAddressSync();
     setPlaybackState(play);

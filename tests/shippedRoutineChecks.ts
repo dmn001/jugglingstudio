@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { buildRoutineScript, routineCompetence, type RoutineRegion, type RoutineScriptResult } from "../src/core/buildRoutineScript";
 import { routineCatchWidthCm } from "../src/core/patternCatchWidth";
 import { parseRoutineFile } from "../src/core/routineFile";
+import { isTrickLine } from "../src/core/routineWords";
 import { splitRoutineActs } from "../src/core/splitRoutineActs";
 import { findFlightCollision } from "../src/simulation/collisions";
 import { isHoldEvent, setCatchWidth, setPatternScale, setPropType } from "../src/simulation/trajectory";
@@ -61,6 +62,9 @@ export function checkShippedRoutines(wanted: (objects: number | undefined) => bo
       // A turn waits for the throws in the air, and must not wait past the whole of the line after it.
       const starts = built.regions.map(region => region.startBeat);
       expect(starts).toEqual([...starts].sort((a, b) => a - b));
+      // The script box offers to play from exactly the lines that are juggled.
+      expect(act.script.split("\n").flatMap((line, index) => isTrickLine(line) ? [index] : []))
+        .toEqual([...new Set(built.regions.map(region => region.lineIndex))]);
       // A routine with its own competence line is juggled at that competence, not the default.
       const own = routineCompetence(act.script);
       for (const competence of own === undefined ? [1, 0.95] : [own / 100]) {

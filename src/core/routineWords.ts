@@ -107,3 +107,8 @@ export function isRoutineLineWrong(line: string, propCount: number | undefined):
   }
   return wrong;
 }
+
+/** Whether a script line is juggled, rather than only setting a place, a prop or a camera for the lines below it. */
+export function isTrickLine(line: string): boolean {
+  return routineWords(line).some(({ kind }) => kind === "pattern" || kind === "turn" || kind === "shower" || kind === "style" || kind === "spin");
+}

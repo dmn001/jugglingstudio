@@ -168,6 +168,9 @@ export type ViewAdjustment = {
  * throws are running at. Fitting one line at a time is what makes a line change
  * land the same framing the Front button gives a single pattern.
  */
+/** A press that moves less than this is a click, and further is a drag of the camera. */
+const CLICK_SLOP_PIXELS = 6;
+
 export type FramingLine = { start: number; end: number; secondsPerBeat?: number };
 
 /**
@@ -456,15 +459,22 @@ export class JugglingRenderer {
     // coming back in afterwards.
     this.renderer.domElement.addEventListener("wheel", (event) => {
       this.lastUserZoomAt = performance.now();
+      if (this.controls.enabled) this.userAimedCamera = true;
       // The orbit controls are off in POV, so the wheel zooms the eye's lens instead.
       if (this.cameraView !== "first-person") return;
       event.preventDefault();
       this.zoomPov(event.deltaY);
     }, { passive: false });
-    // The controls only start on a viewer's own drag or wheel, never on the camera's own moves.
-    this.controls.addEventListener("start", () => { this.userAimedCamera = true; });
-
     const canvas = this.renderer.domElement;
+    // A drag, with any button or a finger, makes the camera the viewer's own. A press that goes
+    // nowhere, such as a click on a prop, does not.
+    const drags = new Map<number, { x: number; y: number }>();
+    canvas.addEventListener("pointerdown", event => { drags.set(event.pointerId, { x: event.clientX, y: event.clientY }); });
+    canvas.addEventListener("pointermove", event => {
+      const from = drags.get(event.pointerId);
+      if (from && this.controls.enabled && Math.hypot(event.clientX - from.x, event.clientY - from.y) >= CLICK_SLOP_PIXELS) this.userAimedCamera = true;
+    });
+    for (const end of ["pointerup", "pointercancel"] as const) canvas.addEventListener(end, event => { drags.delete(event.pointerId); });
 
     // A drag on the stage is always the camera. With text selected on the page, a
     // selection that reached the stage made the browser drag the canvas itself as
@@ -481,7 +491,7 @@ export class JugglingRenderer {
       this.pressedProp = pressed && this.propAt(event.clientX, event.clientY);
     });
     canvas.addEventListener("pointerup", event => {
-      if (pressed?.id === event.pointerId && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 6 &&
+      if (pressed?.id === event.pointerId && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < CLICK_SLOP_PIXELS &&
         this.pressedProp !== undefined) this.onPropClick?.(this.pressedProp);
       pressed = undefined;
     });
