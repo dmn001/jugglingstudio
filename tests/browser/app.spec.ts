@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
+import { isTrickLine } from "../../src/core/routineWords";
 
 let pageErrors: string[];
 
@@ -142,8 +143,8 @@ test("marks each trick on the routine timeline, and a drag catches on them", asy
   const beat = () => page.evaluate(() => (window as unknown as { __jugglingStudio: { clock: { beat: number } } }).__jugglingStudio.clock.beat);
   const ticks = page.locator("#routine-ticks i");
   const lines = (await page.locator("#routine-editor").inputValue()).split("\n");
-  // One for every line but the place it opens in.
-  await expect(ticks).toHaveCount(await page.locator("#routine-gutter button.is-trick").count());
+  // One for every line that is juggled, not the place it opens in.
+  await expect(ticks).toHaveCount(lines.filter(isTrickLine).length);
   expect(await ticks.count()).toBeLessThan(lines.length);
 
   await page.locator("#routine-timeline").scrollIntoViewIfNeeded();
@@ -168,30 +169,49 @@ test("marks each trick on the routine timeline, and a drag catches on them", asy
   expect(await beat()).toBeGreaterThan(between);
 });
 
-test("plays a routine from the arrow beside a line, and leaves the text for editing", async ({ page }) => {
+test("hovers and clicks a line to jump and play, while leaving an edited script for editing", async ({ page }) => {
   await openApp(page);
   type Studio = { __jugglingStudio: { clock: { beat: number; playing: boolean }; renderer: { schedule: { ballCount: number } } } };
   const state = () => page.evaluate(() => { const { clock, renderer } = (window as unknown as Studio).__jugglingStudio; return { beat: clock.beat, playing: clock.playing, props: renderer.schedule.ballCount }; });
-  const arrow = (line: number) => page.locator(`#routine-gutter button[data-line="${line}"]`);
+  const lineRow = (line: number) => page.locator("#routine-highlighter > div").nth(line);
+  const linePoint = async (line: number) => {
+    await page.locator("#routine-editor").scrollIntoViewIfNeeded();
+    const box = (await lineRow(line).boundingBox())!;
+    return { x: box.x + 20, y: box.y + box.height / 2 };
+  };
+
   await saveNewRoutine(page, "Browser test", "studio\n3 balls\n531\n3");
-  await expect(arrow(0)).toBeHidden();
-  await arrow(2).click();
+  await page.locator("#play-routine").click();
   await expect.poll(async () => (await state()).playing).toBe(true);
-  const from531 = (await state()).beat;
-  expect(from531).toBeGreaterThan(2);
   await page.locator("#play-pause").click();
   await expect.poll(async () => (await state()).playing).toBe(false);
 
-  // A click in the text only places the cursor.
-  const stopped = (await state()).beat;
-  await page.locator("#routine-editor").click({ position: { x: 60, y: 30 } });
-  await page.waitForTimeout(300);
-  expect((await state()).beat).toBe(stopped);
+  // Hovering a line highlights it, and clicking jumps there and starts playing.
+  const line2 = await linePoint(2);
+  await page.mouse.move(line2.x, line2.y);
+  await expect(lineRow(2)).toHaveClass(/is-hovered/);
+  await page.mouse.click(line2.x, line2.y);
+  await expect.poll(async () => (await state()).playing).toBe(true);
+  expect((await state()).beat).toBeGreaterThan(2);
 
-  // An edited script is built first, and a line of a part with other props is reached too.
+  // A multi-act routine jumps across acts when a line in another act is clicked.
   await page.locator("#routine-editor").fill("studio\n3 balls\n531\n4 balls\n4\n3 balls\n3");
-  await arrow(4).click();
+  await page.locator("#play-routine").click();
+  await expect.poll(async () => { const { playing, props } = await state(); return playing && props; }).toBe(3);
+  const line4 = await linePoint(4);
+  await page.mouse.click(line4.x, line4.y);
   await expect.poll(async () => { const { playing, props } = await state(); return playing && props; }).toBe(4);
+
+  // Once the script is edited without rebuilding, hovering does not light lines and clicking only edits.
+  await page.locator("#routine-editor").fill("studio\n3 balls\n531\n4 balls\n4\n3 balls\n3\n531");
+  await expect.poll(async () => (await state()).playing).toBe(false);
+  const stopped = (await state()).beat;
+  const editedLine2 = await linePoint(2);
+  await page.mouse.move(editedLine2.x, editedLine2.y);
+  await expect(lineRow(2)).not.toHaveClass(/is-hovered/);
+  await page.mouse.click(editedLine2.x, editedLine2.y);
+  await page.waitForTimeout(300);
+  expect(await state()).toMatchObject({ beat: stopped, playing: false });
 });
 
 test("exports a routine as a video", async ({ page }) => {

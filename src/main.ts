@@ -300,9 +300,8 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <button type="button" id="script-pop-out" title="Edit the script in a window you can move and resize">Pop out</button>
         </div>
         <div class="routine-script">
-          <div id="routine-highlighter" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0.5rem 0.5rem 3rem 1.7rem; font-family: monospace; font-size: 0.78rem; line-height: 1.4; color: transparent; pointer-events: none; overflow: hidden; white-space: pre; border: 1px solid transparent; box-sizing: border-box; border-radius: 8px;"></div>
+          <div id="routine-highlighter" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0.5rem 0.5rem 3rem; font-family: monospace; font-size: 0.78rem; line-height: 1.4; color: transparent; pointer-events: none; overflow: hidden; white-space: pre; border: 1px solid transparent; box-sizing: border-box; border-radius: 8px;"></div>
           <textarea id="routine-editor" rows="6" placeholder="e.g.&#10;club&#10;7&#10;7 backcrosses&#10;7 360&#10;7 normal throws&#10;stop"></textarea>
-          <div id="routine-gutter" class="routine-gutter"></div>
           <div id="routine-autocomplete" class="routine-autocomplete" role="listbox" hidden></div>
         </div>
         <div class="button-row">
@@ -3972,7 +3971,6 @@ function allRoutineNames(): string[] {
  * rebuild a dropdown the user may have open. */
 let routineDropdownMarkup = "";
 const routineHighlighter = document.querySelector<HTMLDivElement>("#routine-highlighter")!;
-const routineGutter = document.querySelector<HTMLDivElement>("#routine-gutter")!;
 const routineAutocomplete = document.querySelector<HTMLDivElement>("#routine-autocomplete")!;
 const scriptWindow = document.querySelector<HTMLDivElement>("#script-window")!;
 const scriptWindowHead = document.querySelector<HTMLDivElement>("#script-window-head")!;
@@ -4155,6 +4153,44 @@ function boxHoldsStageScript(): boolean {
   return activeRoutineScript !== undefined && activeRoutineScript === routineEditor.value;
 }
 
+/** The line the pointer is over in the script box when clicking it would jump the stage, or -1. */
+let hoveredRoutineLine = -1;
+
+/** The first juggled line at or below `line` (before any `stop`), or -1 when nothing below is juggled. */
+function targetTrickLine(lines: string[], line: number): number {
+  const stopLine = lines.findIndex(entry => entry.trim().toLowerCase() === "stop");
+  const end = stopLine === -1 ? lines.length : stopLine;
+  for (let i = Math.max(0, line); i < end; i++) {
+    if (isTrickLine(lines[i])) return i;
+  }
+  return -1;
+}
+
+/** Updates the hover band on the highlighter without rebuilding its markup. */
+function setHoveredRoutineLine(line: number): void {
+  if (hoveredRoutineLine === line) return;
+  if (hoveredRoutineLine >= 0) routineHighlighter.children[hoveredRoutineLine]?.classList.remove("is-hovered");
+  hoveredRoutineLine = line;
+  if (hoveredRoutineLine >= 0) routineHighlighter.children[hoveredRoutineLine]?.classList.add("is-hovered");
+}
+
+/** The script line under a pointer coordinate inside the script box's text area, or -1. */
+function routineLineAtPoint(clientX: number, clientY: number): number {
+  const box = routineEditor.getBoundingClientRect();
+  const left = box.left + routineEditor.clientLeft;
+  const top = box.top + routineEditor.clientTop;
+  if (
+    clientX < left || clientX >= left + routineEditor.clientWidth ||
+    clientY < top || clientY >= top + routineEditor.clientHeight
+  ) return -1;
+  const first = routineHighlighter.firstElementChild as HTMLElement | null;
+  if (!first) return -1;
+  const firstBox = first.getBoundingClientRect();
+  if (firstBox.height <= 0 || clientY < firstBox.top) return -1;
+  const index = Math.floor((clientY - firstBox.top) / firstBox.height);
+  return index >= 0 && index < routineHighlighter.childElementCount ? index : -1;
+}
+
 /**
  * Draws the copy behind the script box. It mirrors the text so a line can carry a
  * background: the line now playing, and any line the last failed build blamed.
@@ -4163,12 +4199,14 @@ function renderRoutineOverlay(playingLine: number): void {
   // The band marks the line the stage is on, and that line belongs to the script that
   // was built: an edited box would band whatever text now sits at that number, so the
   // band is dropped until the box holds the built script again.
-  const bandedLine = boxHoldsStageScript() ? playingLine : -1;
+  const matched = boxHoldsStageScript();
+  const bandedLine = matched ? playingLine : -1;
   const lines = routineEditor.value.split("\n");
   const typingLine = document.activeElement === routineEditor
     ? routineEditor.value.slice(0, routineEditor.selectionStart).split("\n").length - 1
     : -1;
   const stopLine = lines.findIndex(line => line.trim().toLowerCase() === "stop");
+  if (!matched || hoveredRoutineLine >= lines.length) hoveredRoutineLine = -1;
   routineHighlighter.innerHTML = lines.map((line, i) => {
     const background = routineErrorLines.includes(i)
       ? ERROR_LINE_BACKGROUND
@@ -4176,51 +4214,28 @@ function renderRoutineOverlay(playingLine: number): void {
     // Nothing below "stop" is read, so it is neither coloured nor checked.
     const read = stopLine === -1 || i <= stopLine;
     const wrong = read && i !== typingLine && isRoutineLineWrong(line, propCountAbove(lines, i));
+    const cls = i === hoveredRoutineLine && background === undefined ? ' class="is-hovered"' : "";
     const style = background === undefined ? "" : ` style="background-color: ${background}; color: transparent; border-radius: 2px;"`;
-    return `<div${style}>${routineLineMarkup(line, read, wrong) || " "}</div>`;
+    return `<div${cls}${style}>${routineLineMarkup(line, read, wrong) || " "}</div>`;
   }).join("");
-  renderRoutineGutter(lines.map((line, i) => (stopLine === -1 || i < stopLine) && isTrickLine(line)), bandedLine);
   routineHighlighter.scrollTop = routineEditor.scrollTop;
   routineHighlighter.scrollLeft = routineEditor.scrollLeft;
-  routineGutter.scrollTop = routineEditor.scrollTop;
 }
 
-/** The arrows beside the script: one for each line that is juggled, which plays the routine from there. */
-function renderRoutineGutter(tricks: boolean[], playingLine: number): void {
-  if (routineGutter.childElementCount !== tricks.length) {
-    routineGutter.replaceChildren(...tricks.map((_, line) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      // The timeline is the keyboard's way to a line; these would be a stop for every one of them.
-      button.tabIndex = -1;
-      button.dataset.line = String(line);
-      button.title = "Play from here";
-      button.setAttribute("aria-label", `Play from line ${line + 1}`);
-      button.innerHTML = '<svg viewBox="0 0 10 10" width="11" height="11" aria-hidden="true"><path d="M2 1l7 4-7 4z" fill="currentColor" /></svg>';
-      return button;
-    }));
-  }
-  tricks.forEach((trick, line) => {
-    const button = routineGutter.children[line];
-    button.classList.toggle("is-trick", trick);
-    button.classList.toggle("is-playing", line === playingLine);
-  });
-}
-
-/** Plays the routine in the box from one of its lines, building it first if it has been edited. */
+/** Jumps the built routine on stage to `line` (switching acts if needed) and starts playing. */
 async function playFromLine(line: number): Promise<void> {
-  if (!boxHoldsStageScript()) await playRoutine(routineEditor.value, false);
-  // One that does not build has said why, above the box.
   if (!boxHoldsStageScript() || !activeRoutineLines) return;
-  if (activeRoutineActs && !activeRoutineLines.some(({ lineIndex }) => lineIndex === line)) {
+  const target = targetTrickLine(routineEditor.value.split("\n"), line);
+  if (target === -1) return;
+  if (activeRoutineActs && !activeRoutineLines.some(({ lineIndex }) => lineIndex === target)) {
     const { acts, fullScript } = activeRoutineActs;
-    const index = acts.findIndex(act => act.lineMap.includes(line));
+    const index = acts.findIndex(act => act.lineMap.includes(target));
     if (index >= 0 && index !== activeRoutineActs.index) {
       activeRoutineActs.index = index;
       await playRoutineAct(acts[index], false, fullScript);
     }
   }
-  const from = activeRoutineLines.find(({ lineIndex }) => lineIndex >= line);
+  const from = activeRoutineLines.find(({ lineIndex }) => lineIndex >= target);
   if (!from) return;
   seekRoutine(from.startBeat);
   if (!clock.playing) setPlaybackState(true);
@@ -4277,16 +4292,23 @@ function showRoutineError(message: string): void {
   }
 }
 
-routineGutter.addEventListener("click", event => {
-  const button = (event.target as HTMLElement).closest<HTMLElement>("button.is-trick");
-  if (button) void playFromLine(Number(button.dataset.line));
-});
-
 routineEditor.addEventListener("scroll", () => {
   routineHighlighter.scrollTop = routineEditor.scrollTop;
-  routineGutter.scrollTop = routineEditor.scrollTop;
   routineHighlighter.scrollLeft = routineEditor.scrollLeft;
 });
+
+routineEditor.addEventListener("pointermove", event => {
+  if (!boxHoldsStageScript() || !activeRoutineLines) {
+    setHoveredRoutineLine(-1);
+    return;
+  }
+  const line = routineLineAtPoint(event.clientX, event.clientY);
+  const lines = routineEditor.value.split("\n");
+  const clickable = line >= 0 && lines[line].trim().length > 0 && targetTrickLine(lines, line) !== -1;
+  setHoveredRoutineLine(clickable ? line : -1);
+});
+
+routineEditor.addEventListener("pointerleave", () => setHoveredRoutineLine(-1));
 
 /** Whether a point is on the inner part of a coloured word, rather than at its edge or past it. */
 function isOnScriptWord(x: number, y: number): boolean {
@@ -4297,9 +4319,14 @@ function isOnScriptWord(x: number, y: number): boolean {
 }
 
 routineEditor.addEventListener("click", event => {
+  // Dragging to select text should never jump the stage or open suggestions.
+  if (routineEditor.selectionStart !== routineEditor.selectionEnd) return;
+  if (boxHoldsStageScript() && activeRoutineLines) {
+    const lineIndex = routineEditor.value.substring(0, routineEditor.selectionStart).split("\n").length - 1;
+    void playFromLine(lineIndex);
+  }
   // Clicking a word offers what else could go there, and an empty box offers everything. A click
   // beside a word is only placing the cursor.
-  if (routineEditor.selectionStart !== routineEditor.selectionEnd) return;
   if (routineEditor.value.trim() !== "" && !isOnScriptWord(event.clientX, event.clientY)) {
     hideRoutineAutocomplete();
   } else {
