@@ -96,15 +96,12 @@ describe("skill levels", () => {
     expect(behind.z).toBeCloseTo(-ahead.z, 6);
   });
 
-  it("keeps an average juggler going, and drops sooner with less skill and more props", () => {
-    const middle = (source: string, competence: number) => runLengths(source, competence, 9)[4];
-    expect(middle("3", 0.75)).toBe(60);
-    expect(middle("5", 0.75)).toBe(60);
-    expect(middle("7", 0.75)).toBeLessThan(60);
-    const shaky = middle("5", 0.5);
-    expect(shaky).toBeGreaterThan(4);
-    expect(shaky).toBeLessThan(25);
-    expect(middle("5", 0.25)).toBeLessThan(5);
+  it.each([
+    ["3", 0.75, 60, 60], ["5", 0.75, 60, 60], ["7", 0.75, 0, 59.9], ["5", 0.5, 4.1, 24.9], ["5", 0.25, 0, 4.9],
+  ])("keeps an average juggler going, and drops sooner with less skill and more props: %s at %d", (source, competence, least, most) => {
+    const middle = runLengths(source, competence, 9)[4];
+    expect(middle).toBeGreaterThanOrEqual(least);
+    expect(middle).toBeLessThanOrEqual(most);
   });
 
   it("leaves turns and the other styles on the older error model", () => {

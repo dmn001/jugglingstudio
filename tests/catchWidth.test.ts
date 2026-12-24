@@ -71,45 +71,37 @@ describe("catch width", () => {
     }
   });
 
-  it("juggles every catalogue pattern of balls clear at the width it loads at", () => {
-    const problems: string[] = [];
-    for (const [count, sources] of Object.entries(SWEEP_PATTERNS)) {
-      for (const source of sources) {
-        setPropType("ball");
-        const width = patternCatchWidthCm(parseSiteswap(source), "ball");
-        // Only where the pattern was clear at the old 65 cm: nothing new collides.
-        if (clearAt(source, 65) && !clearAt(source, width)) problems.push(`${count}: ${source} at ${width} cm`);
-      }
-    }
-    expect(problems).toEqual([]);
-  }, 120000);
+  it.each(Object.entries(SWEEP_PATTERNS).flatMap(([count, sources]) => sources.map(source => ({ count, source }))))(
+    "juggles $source with $count balls clear at the width it loads at", ({ source }) => {
+      setPropType("ball");
+      const width = patternCatchWidthCm(parseSiteswap(source), "ball");
+      // Only where the pattern was clear at the old 65 cm: nothing new collides.
+      if (clearAt(source, 65)) expect(clearAt(source, width), `at ${width} cm`).toBe(true);
+    });
 
-  it("finds the interior clear band for ascending sequentials across balls, clubs, and rings", () => {
-    const sequentials = ["423", "45123", "4560123", "645", "67345", "6782345", "678912345", "6789A012345"];
-    for (const prop of ["ball", "club", "ring"] as const) {
-      for (const source of sequentials) {
-        const pattern = parseSiteswap(source);
-        const width = patternCatchWidthCm(pattern, prop);
-        expect(clearAt(source, width, prop, 400), `${prop} ${source} at ${width} cm`).toBe(true);
-      }
-    }
+  const props = ["ball", "club", "ring"] as const;
+  const eachProp = (sources: string[]) => props.flatMap(prop => sources.map(source => ({ prop, source })));
+
+  it.each(eachProp(["423", "45123", "4560123", "645", "67345", "6782345", "678912345", "6789A012345"]))(
+    "finds the interior clear band for an ascending sequential: $prop $source", ({ prop, source }) => {
+      const width = patternCatchWidthCm(parseSiteswap(source), prop);
+      expect(clearAt(source, width, prop, 400), `at ${width} cm`).toBe(true);
+    });
+
+  it("narrows a club routine for a line that needs it", () => {
     // Routines that include a club line narrowed away from 65 cm honour that ceiling.
     const width = routineCatchWidthCm("5 club\n5\n678912345\n5", "club")!;
     expect(width).toBeLessThan(65);
     expect(clearAt("5", width, "club")).toBe(true);
     expect(clearAt("678912345", width, "club", 400)).toBe(true);
-  }, 60000);
+  });
 
-  it("opens past 65 cm when a pattern only clears wider (963, 9753, 993, b9753)", () => {
-    for (const prop of ["ball", "club", "ring"] as const) {
-      for (const source of ["963", "9753", "993", "b9753"]) {
-        const width = patternCatchWidthCm(parseSiteswap(source), prop);
-        expect(width, `${prop} ${source}`).toBeGreaterThan(65);
-        expect(width, `${prop} ${source}`).toBeLessThanOrEqual(80);
-        expect(clearAt(source, width, prop, 400), `${prop} ${source} at ${width} cm`).toBe(true);
-      }
-    }
-  }, 60000);
+  it.each(eachProp(["963", "9753", "993", "b9753"]))("opens past 65 cm when a pattern only clears wider: $prop $source", ({ prop, source }) => {
+    const width = patternCatchWidthCm(parseSiteswap(source), prop);
+    expect(width).toBeGreaterThan(65);
+    expect(width).toBeLessThanOrEqual(80);
+    expect(clearAt(source, width, prop, 400), `at ${width} cm`).toBe(true);
+  });
 
   it("gives a routine the widest width any of its lines needs", () => {
     setPropType("ball");

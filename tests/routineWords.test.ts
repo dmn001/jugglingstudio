@@ -55,26 +55,23 @@ describe("the popular siteswaps on offer", () => {
     }
   });
 
-  it.each(["club", "ball", "ring"] as const)("builds every one clear of collisions with a %s", prop => {
+  it.each((["club", "ball", "ring"] as const).flatMap(prop => Object.entries(POPULAR_SITESWAPS)
+    .flatMap(([count, siteswaps]) => siteswaps.map(siteswap => ({ prop, count, siteswap })))),
+  )("builds $siteswap clear of collisions with $count $prop props", ({ prop, count, siteswap }) => {
     try {
       setPropType(prop);
-      for (const [count, siteswaps] of Object.entries(POPULAR_SITESWAPS)) {
-        for (const siteswap of siteswaps) {
-          const script = `${count} ${prop}\n${count}\n${siteswap}\n${count}`;
-          setCatchWidth((routineCatchWidthCm(script, prop) ?? 65) / 100);
-          const { schedule, regions, totalBeats } = buildRoutineScript(script);
-          for (const event of schedule.events) event.competence = 0.95;
-          for (const region of regions) {
-            expect(findFlightCollision(schedule, region.startBeat, Math.min(region.endBeat, totalBeats), 60 / region.tempo, false),
-              `${siteswap} with ${prop}s`).toBeUndefined();
-          }
-        }
+      const script = `${count} ${prop}\n${count}\n${siteswap}\n${count}`;
+      setCatchWidth((routineCatchWidthCm(script, prop) ?? 65) / 100);
+      const { schedule, regions, totalBeats } = buildRoutineScript(script);
+      for (const event of schedule.events) event.competence = 0.95;
+      for (const region of regions) {
+        expect(findFlightCollision(schedule, region.startBeat, Math.min(region.endBeat, totalBeats), 60 / region.tempo, false)).toBeUndefined();
       }
     } finally {
       setPropType("ball");
       setCatchWidth(0.65);
     }
-  }, 300000);
+  });
 });
 
 describe("routine script menus", () => {

@@ -11,7 +11,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "vitest run --coverage --project fast --project slow && vitest run --project routines",
     "test:fast": "vitest run --project fast",
     "test:related": "vitest related --run",
     "test:browser": "playwright test",

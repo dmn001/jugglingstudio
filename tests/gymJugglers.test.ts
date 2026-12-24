@@ -70,6 +70,67 @@ describe("the gym's background jugglers", () => {
   });
 });
 
+describe("the gym's jugglers out of the picture", () => {
+  /** Two gyms at the same time: one posing everyone, one only those a camera sees. */
+  function twoGyms(place: [number, number, number], target: [number, number, number]) {
+    const groups = [new THREE.Group(), new THREE.Group()];
+    for (const group of groups) addGymBackgroundJugglers(group);
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.05, 260);
+    const look = (from: [number, number, number], to: [number, number, number]) => {
+      camera.position.set(...from);
+      camera.lookAt(...to);
+      camera.updateMatrixWorld();
+    };
+    look(place, target);
+    groups[1].userData.posedWhenDrawn = true;
+    const update = (seconds: number) => {
+      for (const group of groups) group.userData.updateLocation(0, 0.5, seconds);
+      groups[1].userData.poseSeen(camera);
+    };
+    const [all, seen] = groups.map(group => group.userData.gymFigures as Figure[]);
+    /** Whether a prop is where the camera could see it. */
+    const inPicture = (prop: THREE.Object3D) => new THREE.Frustum()
+      .setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+      .containsPoint(prop.position);
+    return { all, seen, update, look, inPicture };
+  }
+
+  it("leaves everyone in the picture exactly as when all are posed, and does not pose the rest", () => {
+    const { all, seen, update, inPicture } = twoGyms([6.5, 2, -14], [6.5, 1.5, -5]);
+    let shown = 0;
+    const still = seen.map(({ props }) => props[0].position.clone());
+    const moved = new Set<number>();
+    for (let frame = 0; frame < 120; frame++) {
+      update(30 + frame / 60);
+      all.forEach(({ figure, props }, index) => {
+        // Where each juggler stands is always kept, for their sounds and for what bumps into them.
+        expect(seen[index].figure.position.distanceTo(figure.position)).toBeLessThan(1e-9);
+        if (seen[index].props[0].position.distanceTo(still[index]) > 1e-6) moved.add(index);
+        props.forEach((prop, i) => {
+          if (!inPicture(prop)) return;
+          shown += 1;
+          expect(seen[index].props[i].position.distanceTo(prop.position)).toBeLessThan(1e-9);
+        });
+      });
+    }
+    expect(shown).toBeGreaterThan(500);
+    expect(moved.size).toBeLessThan(all.length);
+  });
+
+  it("poses a juggler at once when the camera turns to them", () => {
+    const { all, seen, update, look } = twoGyms([0, 40, 60], [0, 60, 100]);
+    for (let frame = 0; frame <= 60 * 2; frame++) update(28.5 + frame / 60);
+    look([0, 12, 26], [0, 0, 0]);
+    update(30.5);
+    const furthest = () => Math.max(...all.flatMap(({ props }, index) =>
+      props.map((prop, i) => seen[index].props[i].position.distanceTo(prop.position))));
+    // Within what a thrown prop moves in a frame.
+    expect(furthest()).toBeLessThan(0.075);
+    for (let frame = 1; frame <= 60 * 4; frame++) update(30.5 + frame / 60);
+    expect(furthest()).toBeLessThan(0.001);
+  });
+});
+
 describe("the sun in the gym", () => {
   it("lights the floor and wall only where it comes through the windows, all five of them", () => {
     const sun = { across: 0.67, along: 0.75 };

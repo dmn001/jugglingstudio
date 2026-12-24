@@ -55,8 +55,16 @@ function spill(source: string, kind: DropKind, attempt: number): { cause: "colli
   return { cause: collision ? "collision" : "fumble", onFloor: dropped.size - carried.size };
 }
 
-const spills = (source: string, kind: DropKind, attempts: number) =>
-  Array.from({ length: attempts }, (_, attempt) => spill(source, kind, attempt)).filter(result => result !== undefined);
+const spills = (source: string, kind: DropKind, attempts: number, first = 0) =>
+  Array.from({ length: attempts }, (_, attempt) => spill(source, kind, first + attempt)).filter(result => result !== undefined);
+
+/** Ten spills at a time, kept, so a test about many of them is spread over several short ones. */
+const batches = new Map<string, ReturnType<typeof spills>>();
+function batch(source: string, first: number) {
+  const key = `${source} ${first}`;
+  if (!batches.has(key)) batches.set(key, spills(source, "ball", 10, first));
+  return batches.get(key)!;
+}
 
 describe("what falls after something goes wrong", () => {
   it("makes a fuller hand less likely to catch another", () => {
@@ -66,19 +74,22 @@ describe("what falls after something goes wrong", () => {
     }
   });
 
+  it.each([["7", 0], ["7", 10], ["7", 20], ["7", 30], ["3", 0], ["3", 10], ["3", 20], ["3", 30], ["6", 0], ["6", 10]] as const)(
+    "leaves no more than %s balls on the floor, from attempt %d", (source, first) => {
+      expect(batch(source, first).every(({ onFloor }) => onFloor >= 0 && onFloor <= Number(source))).toBe(true);
+    });
+
+  const firsts = [0, 10, 20, 30];
+
   it("mostly collects what is left of seven balls, but not always", () => {
-    const seven = spills("7", "ball", 40).map(({ onFloor }) => onFloor);
+    const seven = firsts.flatMap(first => batch("7", first)).map(({ onFloor }) => onFloor);
     expect(new Set(seven).size).toBeGreaterThanOrEqual(3);
     expect(seven.filter(count => count <= 2).length).toBeGreaterThan(seven.length / 2);
     expect(seven.filter(count => count >= 4).length).toBeLessThan(seven.length / 5);
   });
 
-  it("never has more than three of three balls on the floor", () => {
-    expect(Math.max(...spills("3", "ball", 40).map(({ onFloor }) => onFloor))).toBeLessThanOrEqual(3);
-  });
-
   it("does not always leave two on the floor after a collision", () => {
-    const counts = [...spills("3", "ball", 40), ...spills("6", "ball", 20)].filter(({ cause }) => cause === "collision").map(({ onFloor }) => onFloor);
+    const counts = [...firsts.flatMap(first => batch("3", first)), ...batch("6", 0), ...batch("6", 10)].filter(({ cause }) => cause === "collision").map(({ onFloor }) => onFloor);
     expect(new Set(counts).size).toBeGreaterThanOrEqual(3);
   });
 

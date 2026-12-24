@@ -7,6 +7,8 @@ import * as THREE from "three";
 export interface PartDraw {
   setMatrixAt(slot: number, matrix: THREE.Matrix4): void;
   setColorAt(slot: number, color: THREE.Color): void;
+  /** Draws a slot, or leaves it out altogether. */
+  setVisibleAt(slot: number, visible: boolean): void;
   /**
    * Swaps in another geometry for every slot (a simplified one arriving later). Kept as it was
    * when the new one does not fit the space the first reserved or has other attributes: the
@@ -33,6 +35,10 @@ class BatchedPartDraw implements PartDraw {
 
   setColorAt(slot: number, color: THREE.Color): void {
     this.built().setColorAt(this.instanceIds[slot], color);
+  }
+
+  setVisibleAt(slot: number, visible: boolean): void {
+    this.built().setVisibleAt(this.instanceIds[slot], visible);
   }
 
   setGeometry(geometry: THREE.BufferGeometry): void {

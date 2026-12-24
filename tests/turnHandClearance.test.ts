@@ -75,14 +75,14 @@ describe("turn hand clearance", () => {
     }
   }, 60000);
 
-  it.each([0, 0.2, 0.5])("never shares a hand when the live button turns at any phase (dwell %s)", dwell => {
-    setPropType("club");
-    setDwellAdjustment(dwell);
-    for (const source of patterns) {
+  it.each([0, 0.2, 0.5].flatMap(dwell => patterns.map(source => ({ dwell, source }))))(
+    "never shares a hand when the live button turns $source at any phase (dwell $dwell)", ({ dwell, source }) => {
+      setPropType("club");
+      setDwellAdjustment(dwell);
       const parsed = parseSiteswap(source);
       const validation = validateSiteswap(parsed);
       expect(validation.valid, source).toBe(true);
-      if (!validation.valid) continue;
+      if (!validation.valid) return;
       const tempo = defaultTempoForSiteswap(parsed.values);
       const preset = turnPresetsForBallCount(validation.ballCount)
         .find(candidate => candidate.up === validation.ballCount && candidate.turns === 1)!;
@@ -92,20 +92,18 @@ describe("turn hand clearance", () => {
         const shared = sharedHandBeats(schedule, window.from, window.to);
         expect(shared.slice(0, 4), `${source} at ${now} (${preset.id})`).toEqual([]);
       }
-    }
-  }, 120000);
+    });
 
-  it.each([0, 0.2])("never shares a hand through a routine's turns (dwell %s)", dwell => {
-    setPropType("club");
-    setDwellAdjustment(dwell);
-    for (const script of turnRoutines) {
+  it.each([0, 0.2].flatMap(dwell => turnRoutines.map(script => ({ dwell, script }))))(
+    "never shares a hand through a routine's turns (dwell $dwell): $script", ({ dwell, script }) => {
+      setPropType("club");
+      setDwellAdjustment(dwell);
       const { schedule } = buildRoutineScript(script);
       for (const move of scheduledTurns(schedule).filter(turn => turn.id !== "siteswap")) {
         const shared = sharedHandBeats(schedule, move.launchStartBeat, move.resumeBeat + move.ballCount * 2);
         expect(shared.slice(0, 4), `${JSON.stringify(script)} turn ${move.id}@${move.launchStartBeat}`).toEqual([]);
       }
-    }
-  }, 120000);
+    });
 
   /**
    * The Dwell slider at its maximum (+0.5 beats) shortens every catch by half a
@@ -116,22 +114,18 @@ describe("turn hand clearance", () => {
    * routine below, and every live turn, is clear. Recorded here so the extent is
    * visible rather than assumed fixed.
    */
-  it("still crowds a hand at the dwell slider's maximum", () => {
+  const crowded: Record<string, string[]> = {
+    [turnRoutines[3]]: ["7b-7up-staged-720: 24"],
+    [turnRoutines[5]]: ["5b-5up-720: 15", "5b-3up-720: 15", "5b-5up-staged-720: 12"],
+  };
+  it.each(turnRoutines)("crowds a hand at the dwell slider's maximum only where it is known to: %j", script => {
     setPropType("club");
     setDwellAdjustment(0.5);
-    const crowded: string[] = [];
-    for (const script of turnRoutines) {
-      const { schedule } = buildRoutineScript(script);
-      for (const move of scheduledTurns(schedule).filter(turn => turn.id !== "siteswap")) {
-        const shared = sharedHandBeats(schedule, move.launchStartBeat, move.resumeBeat + move.ballCount * 2);
-        if (shared.length > 0) crowded.push(`${move.id}: ${shared.length}`);
-      }
-    }
-    expect(crowded).toEqual([
-      "7b-7up-staged-720: 24",
-      "5b-5up-720: 15",
-      "5b-3up-720: 15",
-      "5b-5up-staged-720: 12",
-    ]);
-  }, 120000);
+    const { schedule } = buildRoutineScript(script);
+    const found = scheduledTurns(schedule).filter(turn => turn.id !== "siteswap").flatMap(move => {
+      const shared = sharedHandBeats(schedule, move.launchStartBeat, move.resumeBeat + move.ballCount * 2);
+      return shared.length > 0 ? [`${move.id}: ${shared.length}`] : [];
+    });
+    expect(found).toEqual(crowded[script] ?? []);
+  });
 });

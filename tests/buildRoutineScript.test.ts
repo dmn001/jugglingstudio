@@ -282,29 +282,28 @@ describe("routine script", () => {
     expect(clubFlightTurns(7, "standard", 7, 1)).toBe(1);
   });
 
-  it("builds every example from routine_help.txt", () => {
-    const examples = [
-      "start\nclub\n7\n7 backcrosses\n7 single spins\n7 normal throws\nstop",
-      "start\n7 club\n7 club backcrosses\n7 club 360\n7 club normal throws\nstop",
-      "start\nclub\n7\n7 backcrosses\n7 360\n7 normal throws\nstop",
-      "start\nball\n3\n531\n51 single spins\n3\nstop",
-      "start\nclub\n5 normal throws\n645\n5 360\n5 backcrosses\n5 720\n5 normal throws single spins\nstop",
-      "start\nclub\n7\n(8x,6)*\n7\nstop",
-      "start\nclub\n5\n360\nsingles\n(6x, 4)*\nstop",
-    ];
-    for (const script of examples) {
-      setPropType(script.includes("ball") ? "ball" : "club");
-      const { schedule, regions, totalBeats } = buildRoutineScript(script);
-      expect(schedule.ballCount).toBeGreaterThan(2);
-      expect(regions.length).toBeGreaterThan(0);
-      expect(totalBeats).toBeGreaterThan(0);
-    }
-    // "5-up 360" (no degree sign) names the 5-up preset rather than the x-up
-    // default: in a 7-object routine the default would be a 7-up 360.
+  it.each([
+    "start\nclub\n7\n7 backcrosses\n7 single spins\n7 normal throws\nstop",
+    "start\n7 club\n7 club backcrosses\n7 club 360\n7 club normal throws\nstop",
+    "start\nclub\n7\n7 backcrosses\n7 360\n7 normal throws\nstop",
+    "start\nball\n3\n531\n51 single spins\n3\nstop",
+    "start\nclub\n5 normal throws\n645\n5 360\n5 backcrosses\n5 720\n5 normal throws single spins\nstop",
+    "start\nclub\n7\n(8x,6)*\n7\nstop",
+    "start\nclub\n5\n360\nsingles\n(6x, 4)*\nstop",
+  ])("builds an example from routine_help.txt: %j", script => {
+    setPropType(script.includes("ball") ? "ball" : "club");
+    const { schedule, regions, totalBeats } = buildRoutineScript(script);
+    expect(schedule.ballCount).toBeGreaterThan(2);
+    expect(regions.length).toBeGreaterThan(0);
+    expect(totalBeats).toBeGreaterThan(0);
+  });
+
+  it("reads 5-up 360 without a degree sign as the 5-up preset", () => {
+    // Not the x-up default: in a 7-object routine that would be a 7-up 360.
     setPropType("club");
     const { schedule } = buildRoutineScript("start\n7\n5-up 360\nstop");
     expect(schedule.turns?.[0].id).toBe("7b-5up-360");
-  }, 30000);
+  });
 
   it("reads overhead throws and accepts synchronous lines", () => {
     setPropType("club");

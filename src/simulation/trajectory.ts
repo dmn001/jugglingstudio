@@ -773,6 +773,7 @@ export function flightProgress(event: ThrowEvent, beat: number): number {
 }
 
 function flightDurationSeconds(event: ThrowEvent, secondsPerBeat: number): number {
+  if (!event.tempoChanges) return eventFlightBeats(event) * (event.secondsPerBeat ?? secondsPerBeat);
   return flightSeconds(event, throwReleaseBeat(event) + eventFlightBeats(event), secondsPerBeat);
 }
 
@@ -1452,11 +1453,9 @@ export function sampleThrow(
   const spb = event.secondsPerBeat ?? secondsPerBeat;
   const releaseBeat = throwReleaseBeat(event);
   const contactBeat = throwContactBeat(event);
-  const elapsedSeconds = flightSeconds(
-    event,
-    THREE.MathUtils.clamp(beat, releaseBeat, releaseBeat + eventFlightBeats(event)),
-    spb,
-  );
+  const elapsedBeats = THREE.MathUtils.clamp(beat - releaseBeat, 0, eventFlightBeats(event));
+  // Sampled many times over while a routine is built, so the usual throw takes the short way.
+  const elapsedSeconds = event.tempoChanges ? flightSeconds(event, releaseBeat + elapsedBeats, spb) : elapsedBeats * spb;
 
   if (beat > contactBeat) {
     // The carry after the catch is in the juggler's local frame, so it is turned

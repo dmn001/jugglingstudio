@@ -6,9 +6,6 @@ import { defineConfig } from "vitest/config";
  * still runs everything, and is what to run before a commit.
  */
 const slow = [
-  "tests/builtinRoutines.test.ts",
-  "tests/builtinRoutinesSixSeven.test.ts",
-  "tests/builtinRoutinesEightUp.test.ts",
   "tests/buildRoutineScript.test.ts",
   "tests/turnHandClearance.test.ts",
   "tests/presetPatterns.test.ts",
@@ -19,13 +16,20 @@ const slow = [
   "tests/catchWidth.test.ts",
 ];
 
+/**
+ * Every built-in routine, built and checked. Each is one long build, which measuring coverage makes
+ * about three times slower, so `npm run test:coverage` runs these on their own without it.
+ */
+const routines = ["tests/builtinRoutines*.test.ts"];
+
 export default defineConfig({
   test: {
     // Allow headroom for V8 coverage instrumentation and slower CI runners without flaking.
     testTimeout: 30_000,
     projects: [
-      { extends: true, test: { name: "fast", include: ["tests/**/*.test.ts"], exclude: slow } },
+      { extends: true, test: { name: "fast", include: ["tests/**/*.test.ts"], exclude: [...slow, ...routines] } },
       { extends: true, test: { name: "slow", include: slow } },
+      { extends: true, test: { name: "routines", include: routines } },
     ],
     // Scoped to the pure TypeScript engine (compiler, physics simulation, and export
     // logic), excluding WebGL/DOM UI and worker entrypoints that run in the browser.

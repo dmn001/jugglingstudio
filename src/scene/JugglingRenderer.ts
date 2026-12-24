@@ -2209,6 +2209,8 @@ export class JugglingRenderer {
     } else {
       this.environmentSeconds = Math.max(0, this.environmentSeconds + deltaSeconds);
     }
+    // The gym's jugglers are posed as the frame is drawn, once the camera is where it will be.
+    if (this.environmentGroup) this.environmentGroup.userData.posedWhenDrawn = true;
     this.environmentGroup?.userData.updateLocation?.(beat, secondsPerBeat, this.environmentSeconds);
 
     if (deltaBeats < 0 || deltaBeats > 2) {
@@ -3416,6 +3418,8 @@ export class JugglingRenderer {
     this.renderer.shadowMap.autoUpdate = false;
     const updateShadows = !this.liveMobileShadows || Boolean(this.exportSize) || (this.shadowFrameCounter++ % 2 === 0);
     this.renderer.shadowMap.needsUpdate = updateShadows;
+    // A video has everyone posed on every frame, so it is the same however it is filmed.
+    this.environmentGroup?.userData.poseSeen?.(this.exportSize ? undefined : this.camera);
     this.renderVirtualScreens();
     if (this.lightingComposer && this.drawsThroughComposer()) {
       // The composer draws several passes; count them together for the HUD.

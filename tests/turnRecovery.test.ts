@@ -69,14 +69,13 @@ describe("turn recovery chains", () => {
     }
   }, 60000);
 
-  it("keeps every club on one chain through the shipped turn routines", () => {
-    const shipped = [
-      "5 club\n5-up 180\n3-up 180\n5-up 360\n3-up 360\n5-up 720\n3-up 720\n2 stage 720\nnormal",
-      "7 club\n5-up 360\nflats\nsingles\ndoubles\ntrebles\nbackcrosses\n360 x2\nnormal",
-      "9 club\n360\nflats\nsingles\ndoubles\ntrebles\nquads\nbackcrosses\n360\nnormal",
-    ];
-    for (const script of shipped) expect(chainBreaks(script)).toEqual([]);
-  }, 60000);
+  it.each([
+    "5 club\n5-up 180\n3-up 180\n5-up 360\n3-up 360\n5-up 720\n3-up 720\n2 stage 720\nnormal",
+    "7 club\n5-up 360\nflats\nsingles\ndoubles\ntrebles\nbackcrosses\n360 x2\nnormal",
+    "9 club\n360\nflats\nsingles\ndoubles\ntrebles\nquads\nbackcrosses\n360\nnormal",
+  ])("keeps every club on one chain through a routine of turns: %j", script => {
+    expect(chainBreaks(script)).toEqual([]);
+  });
 
   it("does not park clubs in one hand after the two-stage 720", () => {
     const script = "5 club\n5-up 180\n3-up 180\n5-up 360\n3-up 360\n5-up 720\n3-up 720\n2 stage 720\nnormal";

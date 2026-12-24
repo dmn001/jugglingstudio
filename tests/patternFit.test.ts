@@ -33,33 +33,28 @@ describe("settings for siteswaps that collide", () => {
     setPropType("ball");
   });
 
-  it("leaves a pattern that is already clear exactly as it was", () => {
-    for (const prop of ["ball", "club", "ring"] as const) {
-      for (const source of ["3", "441", "5", "753", "645", "97531", "7", "9", "b97531", "(6x,4)*"]) {
-        const usual = usualFit(source, prop);
-        const { fit, perfect } = patternFit(parseSiteswap(source), usual);
-        expect(fit, `${prop} ${source}`).toBe(usual);
-        expect(perfect, `${prop} ${source}`).toBe(false);
-      }
-    }
-  }, 60000);
+  const eachProp = <T>(props: readonly Prop[], sources: readonly T[]) => props.flatMap(prop => sources.map(source => ({ prop, source })));
 
-  it("clears patterns that collide even at perfect throws", () => {
-    for (const prop of ["ball", "club"] as const) {
-      for (const source of ["xvtrpnljhfdb97531", "dd4", "ee5", "g", "g8", "ic", "jh", "kkb", "ii9", "me"]) {
-        const pattern = parseSiteswap(source);
-        const usual = usualFit(source, prop);
-        const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values);
-        setLiveFit(usual);
-        expect(isClear(pattern, [1]), `${prop} ${source} before`).toBe(false);
-        const { fit, perfect } = patternFit(pattern, usual);
-        expect(liveFit(), "the live settings are put back").toEqual(usual);
-        setLiveFit(fit);
-        expect(isClear(pattern, perfect ? [1] : CHECKED_COMPETENCES, secondsPerBeat), `${prop} ${source} after`).toBe(true);
-        setLiveFit(USUAL_FIT);
-      }
-    }
-  }, 60000);
+  it.each(eachProp(["ball", "club", "ring"], ["3", "441", "5", "753", "645", "97531", "7", "9", "b97531", "(6x,4)*"]))(
+    "leaves a pattern that is already clear exactly as it was: $prop $source", ({ prop, source }) => {
+      const usual = usualFit(source, prop);
+      const { fit, perfect } = patternFit(parseSiteswap(source), usual);
+      expect(fit).toBe(usual);
+      expect(perfect).toBe(false);
+    });
+
+  it.each(eachProp(["ball", "club"], ["xvtrpnljhfdb97531", "dd4", "ee5", "g", "g8", "ic", "jh", "kkb", "ii9", "me"]))(
+    "clears a pattern that collides even at perfect throws: $prop $source", ({ prop, source }) => {
+      const pattern = parseSiteswap(source);
+      const usual = usualFit(source, prop);
+      const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values);
+      setLiveFit(usual);
+      expect(isClear(pattern, [1]), "before").toBe(false);
+      const { fit, perfect } = patternFit(pattern, usual);
+      expect(liveFit(), "the live settings are put back").toEqual(usual);
+      setLiveFit(fit);
+      expect(isClear(pattern, perfect ? [1] : CHECKED_COMPETENCES, secondsPerBeat), "after").toBe(true);
+    });
 
   it("gives perfect throws only to a pattern nothing clears at 95%", () => {
     const usual = usualFit("e", "ball");
@@ -85,27 +80,24 @@ describe("settings for siteswaps that collide", () => {
     }
   }, 60000);
 
-  it("moves only a Mills Mess that collides into deeper lanes", () => {
-    for (const prop of ["ball", "club", "ring"] as const) {
-      for (const [source, clear] of [["3", true], ["5", true], ["441", true], ["6", prop === "club"], ["8", false], ["7", prop !== "club"]] as const) {
-        const pattern = parseSiteswap(source);
-        const usual = usualFit(source, prop);
-        const { fit, perfect } = patternFit(pattern, usual, CHECKED_COMPETENCES, "millsMess");
-        expect(perfect, `${prop} ${source}`).toBe(false);
-        if (clear) {
-          expect(fit, `${prop} ${source}`).toBe(usual);
-          continue;
-        }
-        const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values, "millsMess");
-        expect({ ...fit, millsDepth: undefined }, `${prop} ${source}`).toEqual({ ...usual, millsDepth: undefined });
-        setLiveFit(usual);
-        expect(isClear(pattern, CHECKED_COMPETENCES, secondsPerBeat, "millsMess"), `${prop} ${source} before`).toBe(false);
-        setLiveFit(fit);
-        expect(isClear(pattern, CHECKED_COMPETENCES, secondsPerBeat, "millsMess"), `${prop} ${source} after`).toBe(true);
-        setLiveFit(USUAL_FIT);
+  it.each(eachProp(["ball", "club", "ring"], ["3", "5", "441", "6", "8", "7"]))(
+    "moves only a Mills Mess that collides into deeper lanes: $prop $source", ({ prop, source }) => {
+      const clear = source === "6" ? prop === "club" : source === "7" ? prop !== "club" : source !== "8";
+      const pattern = parseSiteswap(source);
+      const usual = usualFit(source, prop);
+      const { fit, perfect } = patternFit(pattern, usual, CHECKED_COMPETENCES, "millsMess");
+      expect(perfect).toBe(false);
+      if (clear) {
+        expect(fit).toBe(usual);
+        return;
       }
-    }
-  }, 60000);
+      const secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values, "millsMess");
+      expect({ ...fit, millsDepth: undefined }).toEqual({ ...usual, millsDepth: undefined });
+      setLiveFit(usual);
+      expect(isClear(pattern, CHECKED_COMPETENCES, secondsPerBeat, "millsMess"), "before").toBe(false);
+      setLiveFit(fit);
+      expect(isClear(pattern, CHECKED_COMPETENCES, secondsPerBeat, "millsMess"), "after").toBe(true);
+    });
 
   it("gives a routine's Mills Mess lines a depth of their own", () => {
     const script = "9 ball\n9\n9 mills mess\n9 normal throws";

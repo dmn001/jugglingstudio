@@ -17,26 +17,42 @@ describe("background sounds", () => {
     expect(far).toBeCloseTo(near / 2);
   });
 
-  it("are made by the gym's jugglers as time steps forward, and not by a seek", () => {
-    const group = new THREE.Group();
-    addGymBackgroundJugglers(group);
-    const update = group.userData.updateLocation as (beat: number, secondsPerBeat: number, seconds: number) => void;
-    const take = group.userData.takeSounds as () => LocationSound[];
+  describe("in the gym", () => {
     const heard = new Map<string, number>();
-    // Half a minute at 60 frames a second.
-    for (let frame = 1; frame <= 60 * 30; frame++) {
-      update(0, 0.5, frame / 60);
-      for (const sound of take()) heard.set(sound.kind, (heard.get(sound.kind) ?? 0) + 1);
-    }
-    expect(heard.get("catch")).toBeGreaterThan(300);
-    expect(heard.get("release")).toBeGreaterThan(300);
-    // Now and then, not every step.
-    expect(heard.get("squeak")).toBeGreaterThan(3);
-    expect(heard.get("squeak")).toBeLessThan(100);
-    // A jump forward is a seek: nothing is heard for the time skipped.
-    update(0, 0.5, 400);
-    expect(take()).toEqual([]);
-  }, 60_000);
+    let frame = 0;
+    let gym: { update: (beat: number, secondsPerBeat: number, seconds: number) => void; takeSounds: () => LocationSound[] };
+    /** Plays the gym on to this many seconds at 60 frames a second, from wherever it had got to. */
+    const playTo = (seconds: number) => {
+      if (!gym) {
+        const group = new THREE.Group();
+        addGymBackgroundJugglers(group);
+        gym = { update: group.userData.updateLocation, takeSounds: group.userData.takeSounds };
+      }
+      while (frame < 60 * seconds) {
+        frame += 1;
+        gym.update(0, 0.5, frame / 60);
+        for (const sound of gym.takeSounds()) heard.set(sound.kind, (heard.get(sound.kind) ?? 0) + 1);
+      }
+    };
+
+    // Half a minute, a few seconds to a test.
+    it.each([5, 10, 15, 20, 25])("are made by the jugglers as time steps forward: %d seconds", seconds => {
+      playTo(seconds);
+      expect(heard.get("catch")).toBeGreaterThan(10 * seconds);
+      expect(heard.get("release")).toBeGreaterThan(10 * seconds);
+    });
+
+    it("come now and then, not every step, and not from a seek", () => {
+      playTo(30);
+      expect(heard.get("catch")).toBeGreaterThan(300);
+      expect(heard.get("release")).toBeGreaterThan(300);
+      expect(heard.get("squeak")).toBeGreaterThan(3);
+      expect(heard.get("squeak")).toBeLessThan(100);
+      // A jump forward is a seek: nothing is heard for the time skipped.
+      gym.update(0, 0.5, 400);
+      expect(gym.takeSounds()).toEqual([]);
+    });
+  });
 });
 
 describe("scheduling an export's background sounds", () => {

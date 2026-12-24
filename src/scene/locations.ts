@@ -1524,9 +1524,7 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   for (const x of [-4.5, 4.5]) floorLine(line, 18, green, x, 0, 0.003);
 
   yield "sportshall: volleyball";
-  // The way the hall's key light travels, turned into the hall's own space (see the end of this function).
-  const [keyX, keyY, keyZ] = LOCATION_LOOKS["sports-hall"].key.position;
-  const sun = createGymSun({ across: keyZ / keyY, along: -keyX / keyY });
+  const sun = createGymSun(GYM_KEY_SLANT);
   group.add(createScuffs(), sun.hall);
   sideWalls.get(1)!.add(sun.wall);
   yield "sportshall: light";
@@ -3187,20 +3185,83 @@ function foamLaceTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-/** A smooth step that goes from 1 down to 0 as `value` goes from `low` up to `high`. */
-function fadeOut(value: number, low: number, high: number): number {
-  return 1 - THREE.MathUtils.smoothstep(value, low, high);
-}
+/** Waves on the breakers' grid at once, with one to spare either side. */
+const WAVES_AT_ONCE = Math.ceil(BREAKER_DEPTH / WAVELENGTH) + 4;
 
-/** Where a wave is at a distance `offshore` metres out from the waterline, in waves: whole at each crest. */
-function wavePhase(offshore: number, x: number, seconds: number): number {
-  // The crests are not quite straight along the beach.
-  return offshore / WAVELENGTH + seconds / WAVE_PERIOD + 0.056 * Math.sin(x * 0.045) + 0.032 * Math.sin(x * 0.11 + 1.3);
-}
+const glsl = (value: number): string => value.toFixed(6);
 
-/** How far out wave number `wave` starts to break at `x`, in metres: early in some places, late in others. */
-function breakDistance(wave: number, x: number): number {
-  return 8.5 + 1.8 * waveSize(wave) + 2.6 * Math.sin(x * 0.075 + wave * 2.1) + 1.7 * Math.sin(x * 0.19 + wave * 4.7);
+/**
+ * The swells' shape, worked out on the graphics card: `seaAt` gives a point's height, how much low
+ * sun shows through it and how much foam lies on it. The waves are counted from `seaTravel`'s first
+ * one; `seaWaves` holds, for each, its size and where its wanderings along the beach start.
+ */
+const SEA_SHAPE = `
+  uniform float seaTravel;
+  uniform float seaChop;
+  uniform vec4 seaWaves[${WAVES_AT_ONCE}];
+  attribute vec2 rowEitherSide;
+
+  float seaFadeOut(float value, float low, float high) { return 1.0 - smoothstep(low, high, value); }
+
+  // How far out a wave starts to break at x, in metres: early in some places, late in others.
+  float seaBreaksAt(vec4 wave, float x) {
+    return 8.5 + 1.8 * wave.x + 2.6 * sin(x * 0.075 + wave.y) + 1.7 * sin(x * 0.19 + wave.z);
+  }
+
+  vec3 seaAt(float x, float offshore) {
+    // Low out at sea, building towards the beach, then gone as they reach the sand.
+    float envelope = (0.1 + 0.9 * seaFadeOut(offshore, 11.0, 46.0)) * smoothstep(0.4, 7.0, offshore);
+    float steep = seaFadeOut(offshore, 9.0, 34.0);
+    float edge = max(smoothstep(${glsl(BREAKER_DEPTH - 22)}, ${glsl(BREAKER_DEPTH - 4)}, offshore),
+      smoothstep(${glsl(BREAKER_HALF_WIDTH - 40)}, ${glsl(BREAKER_HALF_WIDTH)}, abs(x)));
+    // In waves, whole at each crest. The crests are not quite straight along the beach.
+    float phase = offshore / ${glsl(WAVELENGTH)} + seaTravel + 0.056 * sin(x * 0.045) + 0.032 * sin(x * 0.11 + 1.3);
+    float own = floor(phase + 0.5);
+    vec4 wave = seaWaves[int(own)];
+    // Metres seaward of the nearest crest: below 0 is the wave's front.
+    float behind = (phase - own) * ${glsl(WAVELENGTH)};
+    float breaksAt = seaBreaksAt(wave, x);
+    float tall = (0.62 + 0.3 * wave.x) * (0.85 + 0.15 * sin(x * 0.09 + wave.w));
+    float broken = smoothstep(0.0, 3.5, breaksAt - (offshore - behind));
+    // Round out at sea; near the beach the front stands up steeply, with a long back.
+    float width = behind < 0.0 ? 4.2 - 3.1 * steep : 4.2 - 1.4 * steep;
+    float crest = exp(-(behind * behind) / (width * width));
+    float y = ${glsl(SEA_LEVEL)} + envelope * tall * (1.0 - 0.5 * broken) * (crest - 0.18)
+      + 0.022 * sin(6.283185 * offshore / 6.3 + x * 0.21 + seaChop);
+    y = mix(y, ${glsl(OPEN_SEA_LEVEL)}, edge);
+    // Low sun behind the wave shows green through the thin top of it, until it breaks.
+    float glow = steep * steep * envelope * tall * crest * crest * (behind < 0.0 ? 1.0 : exp(-behind * 1.5)) * (1.0 - broken) * (1.0 - edge);
+    float foam = 0.0;
+    if (offshore < 18.0) {
+      // White spills from the crest down the front as it breaks, and is left lying behind it.
+      float spill = broken * (behind < 0.0 ? smoothstep(-0.5 - 1.5 * broken, -0.2, behind) : 1.0);
+      float laidHere = smoothstep(0.0, 3.0, breaksAt - offshore);
+      float trail = behind < 0.0 ? spill : max(spill * exp(-behind * 0.9), laidHere * 0.8 * exp(-behind / 8.0));
+      // What the wave before left, on the water this one is running over.
+      float older = behind < 0.0 ? smoothstep(0.0, 3.0, seaBreaksAt(seaWaves[int(own) - 1], x) - offshore)
+        * 0.8 * exp(-(behind + ${glsl(WAVELENGTH)}) / 8.0) : 0.0;
+      foam = max(trail, older) * smoothstep(-1.2, 0.6, offshore) * (1.0 - edge);
+    }
+    return vec3(y, glow, foam);
+  }
+`;
+
+type SeaUniforms = Record<"seaTravel" | "seaChop", { value: number }> & { seaWaves: { value: THREE.Vector4[] } };
+
+/** Shapes a grid lying `offshore` of the waterline as the swells, each point's normal taken from its neighbours. */
+function seaShaping(shader: { vertexShader: string; uniforms: object }, uniforms: SeaUniforms, waterlineZ: number, columns: number): void {
+  Object.assign(shader.uniforms, uniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", `#include <common>\n${SEA_SHAPE}`)
+    .replace("#include <beginnormal_vertex>", `
+        float seaX = position.x, seaOffshore = ${glsl(waterlineZ)} - position.z;
+        vec3 sea = seaAt(seaX, seaOffshore);
+        float seaLeft = max(seaX - ${glsl(BREAKER_HALF_WIDTH * 2 / columns)}, ${glsl(-BREAKER_HALF_WIDTH)});
+        float seaRight = min(seaX + ${glsl(BREAKER_HALF_WIDTH * 2 / columns)}, ${glsl(BREAKER_HALF_WIDTH)});
+        vec3 objectNormal = normalize(vec3(
+          -(seaAt(seaRight, seaOffshore).x - seaAt(seaLeft, seaOffshore).x) / (seaRight - seaLeft), 1.0,
+          -(seaAt(seaX, rowEitherSide.y).x - seaAt(seaX, rowEitherSide.x).x) / (rowEitherSide.x - rowEitherSide.y)));`)
+    .replace("#include <begin_vertex>", "vec3 transformed = vec3(position.x, sea.x, position.z);");
 }
 
 /** Lays a second, broader set of ripples over the first, slantwise, so the sea does not show its tile. */
@@ -3231,7 +3292,8 @@ function foamShading(shader: { fragmentShader: string }): void {
 }
 
 /**
- * The swells coming in and breaking: a grid of water near the beach, moved every frame. Far
+ * The swells coming in and breaking: a grid of water near the beach, shaped by the graphics card
+ * (see SEA_SHAPE), so a frame costs the processor only where the waves have got to. Far
  * out the swells are low and round; nearer in they rise and their fronts steepen, with the low sun
  * showing green through the crest. Each then breaks at a different distance along its length, spills
  * down its front and rolls in as a lower, white bore, leaving foam behind it that thins to lace.
@@ -3246,66 +3308,54 @@ function createBreakers(seaMaterial: THREE.MeshStandardMaterial, waterlineZ: num
   const geometry = new THREE.PlaneGeometry(BREAKER_HALF_WIDTH * 2, BREAKER_DEPTH, columns, rows);
   geometry.rotateX(-Math.PI / 2);
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
-  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
   const uv = geometry.getAttribute("uv");
-  position.setUsage(THREE.DynamicDrawUsage);
-  normal.setUsage(THREE.DynamicDrawUsage);
   const count = position.count;
-  const spacingX = BREAKER_HALF_WIDTH * 2 / columns;
   // Row 0 is the furthest out.
   const rowOffshore = Float32Array.from({ length: rows + 1 }, (_, r) => {
     const fromShore = rows - r;
     return fromShore <= surfRows ? shoreEnd + (surfEnd - shoreEnd) * fromShore / surfRows
       : surfEnd + (BREAKER_DEPTH + shoreEnd - surfEnd) * (fromShore - surfRows) / (rows - surfRows);
   });
-
-  // Everything about each point that does not change with time, worked out once.
-  const phaseBase = new Float32Array(count), envelope = new Float32Array(count), steepness = new Float32Array(count);
-  const chopBase = new Float32Array(count), edge = new Float32Array(count), foamZone = new Float32Array(count);
-  const columnX = new Float32Array(across);
+  // How far out the rows either side of each point are, for its slope.
+  const rowEitherSide = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
   for (let i = 0; i < count; i++) {
-    const x = position.getX(i), offshore = rowOffshore[Math.floor(i / across)];
-    if (i < across) columnX[i] = x;
-    position.setXYZ(i, x, SEA_LEVEL, waterlineZ - offshore);
+    const row = Math.floor(i / across), offshore = rowOffshore[row];
+    position.setXYZ(i, position.getX(i), SEA_LEVEL, waterlineZ - offshore);
     uv.setY(i, (offshore - shoreEnd) / BREAKER_DEPTH);
-    phaseBase[i] = wavePhase(offshore, x, 0);
-    // Low out at sea, building towards the beach, then gone as they reach the sand.
-    envelope[i] = (0.1 + 0.9 * fadeOut(offshore, 11, 46)) * THREE.MathUtils.smoothstep(offshore, 0.4, 7);
-    steepness[i] = fadeOut(offshore, 9, 34);
-    chopBase[i] = Math.PI * 2 * offshore / 6.3 + x * 0.21;
-    edge[i] = Math.max(THREE.MathUtils.smoothstep(offshore, BREAKER_DEPTH - 22, BREAKER_DEPTH - 4),
-      THREE.MathUtils.smoothstep(Math.abs(x), BREAKER_HALF_WIDTH - 40, BREAKER_HALF_WIDTH));
-    foamZone[i] = THREE.MathUtils.smoothstep(offshore, -1.2, 0.6) * (1 - edge[i]);
+    rowEitherSide.setXY(i, rowOffshore[Math.max(0, row - 1)], rowOffshore[Math.min(rows, row + 1)]);
   }
+  geometry.setAttribute("rowEitherSide", rowEitherSide);
+  const uniforms: SeaUniforms = {
+    seaTravel: { value: 0 },
+    seaChop: { value: 0 },
+    seaWaves: { value: Array.from({ length: WAVES_AT_ONCE }, () => new THREE.Vector4()) },
+  };
+
   const material = seaMaterial.clone();
   material.onBeforeCompile = shader => {
     rippleShading(shader);
+    seaShaping(shader, uniforms, waterlineZ, columns);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float glow;\nvarying float vGlow;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGlow = glow;");
+      .replace("#include <common>", "#include <common>\nvarying float vGlow;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvGlow = sea.y;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying float vGlow;")
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.16, 0.25, 0.17) * vGlow;");
   };
   material.customProgramCacheKey = () => "breakers";
-  const glow = new THREE.BufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute("glow", glow);
   const water = new THREE.Mesh(geometry, material);
   water.receiveShadow = true;
   water.frustumCulled = false;
 
-  // The foam layer shares the water's shape and its normals, with its own see-through white.
+  // The foam layer shares the water's shape, with its own see-through white.
   const foamGeometry = new THREE.BufferGeometry();
-  foamGeometry.setAttribute("position", position);
-  foamGeometry.setAttribute("normal", normal);
-  foamGeometry.setAttribute("uv", uv);
+  for (const name of ["position", "normal", "uv", "rowEitherSide"]) foamGeometry.setAttribute(name, geometry.getAttribute(name));
   // The lace, about four metres to a tile, drifting in with the waves.
   const lace = foamLaceTexture().clone();
   lace.repeat.set(BREAKER_HALF_WIDTH * 2 / 4, BREAKER_DEPTH / 4);
   foamGeometry.setIndex(geometry.getIndex());
-  const foamColour = new THREE.BufferAttribute(new Float32Array(count * 4).fill(1), 4);
-  foamColour.setUsage(THREE.DynamicDrawUsage);
-  foamGeometry.setAttribute("color", foamColour);
+  // White throughout: its alpha, how much foam there is, comes from the waves.
+  foamGeometry.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(count * 4).fill(255), 4, true));
   // Foam scatters light every way, so it stays bright even with the sun this low: a little glow of
   // its own, warm like the sunset, keeps it white rather than grey.
   const foamMaterial = new THREE.MeshStandardMaterial({
@@ -3320,83 +3370,29 @@ function createBreakers(seaMaterial: THREE.MeshStandardMaterial, waterlineZ: num
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -4,
   });
-  foamMaterial.onBeforeCompile = foamShading;
+  foamMaterial.onBeforeCompile = shader => {
+    foamShading(shader);
+    seaShaping(shader, uniforms, waterlineZ, columns);
+    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvColor.a = sea.z;");
+  };
+  foamMaterial.customProgramCacheKey = () => "breaker-foam";
   const foam = new THREE.Mesh(foamGeometry, foamMaterial);
   foam.position.y = 0.012;
   foam.frustumCulled = false;
 
-  const heights = new Float32Array(count);
-  const positions = position.array as Float32Array;
-  const normals = normal.array as Float32Array;
-  const alphas = foamColour.array as Float32Array;
-  const glows = glow.array as Float32Array;
-  /** Waves on the grid at once, with one to spare either side, and where each breaks and how tall it is, by column. */
-  const WAVES = Math.ceil(BREAKER_DEPTH / WAVELENGTH) + 4;
-  const breaks = new Float32Array(WAVES * across), talls = new Float32Array(WAVES * across);
+  const turn = Math.PI * 2;
   const update = (seconds: number): void => {
-    const travel = seconds / WAVE_PERIOD;
     lace.offset.set(seconds * 0.01, -seconds * 0.05);
-    const chopTravel = Math.PI * 2 * seconds / 4.1;
-    // Each wave's own shape along the beach, once a column rather than at every point.
+    const travel = seconds / WAVE_PERIOD;
+    // Counted from the first wave in sight, and the angles within one turn, so the numbers stay
+    // small enough for the graphics card however long the scene has run.
     const firstWave = Math.floor(travel) - 2;
-    for (let w = 0; w < WAVES; w++) for (let c = 0; c < across; c++) {
-      const wave = firstWave + w, x = columnX[c];
-      breaks[w * across + c] = breakDistance(wave, x);
-      talls[w * across + c] = (0.62 + 0.3 * waveSize(wave)) * (0.85 + 0.15 * Math.sin(x * 0.09 + wave * 1.3));
-    }
-    for (let i = 0; i < count; i++) {
-      const column = i % across, offshore = rowOffshore[(i - column) / across];
-      const phase = phaseBase[i] + travel;
-      const wave = Math.round(phase);
-      // Metres seaward of the nearest crest: below 0 is the wave's front.
-      const behind = (phase - wave) * WAVELENGTH;
-      const own = (wave - firstWave) * across + column;
-      const breaksAt = breaks[own];
-      const broken = THREE.MathUtils.smoothstep(breaksAt - (offshore - behind), 0, 3.5);
-      const steep = steepness[i];
-      // Round out at sea; near the beach the front stands up steeply, with a long back.
-      const width = behind < 0 ? 4.2 - 3.1 * steep : 4.2 - 1.4 * steep;
-      const crest = Math.exp(-(behind * behind) / (width * width));
-      const rise = envelope[i] * talls[own] * (1 - 0.5 * broken);
-      let y = SEA_LEVEL + rise * (crest - 0.18) + 0.022 * Math.sin(chopBase[i] + chopTravel);
-      y += (OPEN_SEA_LEVEL - y) * edge[i];
-      heights[i] = y;
-      positions[i * 3 + 1] = y;
-      // Low sun behind the wave shows green through the thin top of it, until it breaks.
-      glows[i] = steep * steep * envelope[i] * talls[own] * crest * crest * (behind < 0 ? 1 : Math.exp(-behind * 1.5)) * (1 - broken) * (1 - edge[i]);
-
-      let amount = 0;
-      if (foamZone[i] > 0 && offshore < 18) {
-        // White spills from the crest down the front as it breaks, and is left lying behind it.
-        const spill = broken * (behind < 0 ? THREE.MathUtils.smoothstep(behind, -0.5 - 1.5 * broken, -0.2) : 1);
-        const laidHere = THREE.MathUtils.smoothstep(breaksAt - offshore, 0, 3);
-        const trail = behind < 0 ? spill : Math.max(spill * Math.exp(-behind * 0.9), laidHere * 0.8 * Math.exp(-behind / 8));
-        // What the wave before left, on the water this one is running over.
-        const older = behind < 0 ? THREE.MathUtils.smoothstep(breaks[own - across] - offshore, 0, 3)
-          * 0.8 * Math.exp(-(behind + WAVELENGTH) / 8) : 0;
-        amount = Math.max(trail, older) * foamZone[i];
-      }
-      alphas[i * 4 + 3] = amount;
-    }
-    // Normals from the neighbouring heights: across the grid and along it.
-    for (let r = 0; r <= rows; r++) {
-      const rowBack = Math.max(0, r - 1), rowForward = Math.min(rows, r + 1);
-      const depth = rowOffshore[rowBack] - rowOffshore[rowForward];
-      for (let c = 0; c < across; c++) {
-        const i = r * across + c;
-        const left = heights[c > 0 ? i - 1 : i], right = heights[c < columns ? i + 1 : i];
-        const dx = (right - left) / (spacingX * (c > 0 && c < columns ? 2 : 1));
-        const dz = (heights[rowForward * across + c] - heights[rowBack * across + c]) / depth;
-        const length = Math.sqrt(dx * dx + 1 + dz * dz);
-        normals[i * 3] = -dx / length;
-        normals[i * 3 + 1] = 1 / length;
-        normals[i * 3 + 2] = -dz / length;
-      }
-    }
-    position.needsUpdate = true;
-    normal.needsUpdate = true;
-    foamColour.needsUpdate = true;
-    glow.needsUpdate = true;
+    uniforms.seaTravel.value = travel - firstWave;
+    uniforms.seaChop.value = (turn * seconds / 4.1) % turn;
+    uniforms.seaWaves.value.forEach((wave, index) => {
+      const number = firstWave + index;
+      wave.set(waveSize(number), (number * 2.1) % turn, (number * 4.7) % turn, (number * 1.3) % turn);
+    });
   };
   update(0);
   const group = new THREE.Group();
@@ -4821,8 +4817,12 @@ function buildInstancedParts(perRoot: THREE.Mesh[][], distant = false, far = fal
  * each, while every other part of it is hidden and drawn through the instances.
  *
  * Objects that are not built alike are simply added as they are, and drawn the ordinary way.
+ *
+ * Given `posed`, only the objects it says were posed are copied, and the rest are not drawn.
  */
-function instanceLookalikes(crowd: THREE.Group, roots: THREE.Object3D[], distant = false, far = false): () => void {
+function instanceLookalikes(
+  crowd: THREE.Group, roots: THREE.Object3D[], distant = false, far = false,
+): (posed?: (slot: number) => boolean) => void {
   const perRoot = roots.map(rigidMeshesOf);
   const built = buildInstancedParts(perRoot, distant, far);
   if (!built) {
@@ -4846,14 +4846,22 @@ function instanceLookalikes(crowd: THREE.Group, roots: THREE.Object3D[], distant
   const empty = new THREE.Matrix4().makeScale(0, 0, 0);
   const toCrowd = new THREE.Matrix4();
   const relative = new THREE.Matrix4();
-  return () => {
+  const drawn = roots.map(() => true);
+  return posed => {
     if (bends) {
       crowd.updateWorldMatrix(true, false);
       toCrowd.copy(crowd.matrixWorld).invert();
     }
-    for (const root of roots) root.updateMatrixWorld(true);
+    const moved = roots.map((root, slot) => {
+      const show = posed?.(slot) ?? true;
+      if (show !== drawn[slot]) for (const part of parts) part.draw.setVisibleAt(slot, show);
+      drawn[slot] = show;
+      if (show) root.updateMatrixWorld(true);
+      return show;
+    });
     for (const part of parts) {
       part.meshes.forEach((mesh, slot) => {
+        if (!moved[slot]) return;
         const matrix = !shown[slot][part.index]
           ? empty
           : bends ? relative.multiplyMatrices(toCrowd, mesh.matrixWorld) : mesh.matrixWorld;
@@ -5154,6 +5162,10 @@ const GYM_BLEACHER_X = 11.75;
 const GYM_BLEACHER_Z = 11.2;
 /** Where the main juggler stands in the hall. */
 const GYM_MAIN_PLACE = { x: 6.5, z: -5.5 };
+/** How far the hall's key light travels for each metre it comes down, in the hall's own space (see createSportsHall's end). */
+const GYM_KEY_SLANT = (([x, y, z]) => ({ across: z / y, along: -x / y }))(LOCATION_LOOKS["sports-hall"].key.position);
+/** How far from a juggler the shadow of their highest throw falls. */
+const GYM_SHADOW_REACH = new THREE.Vector3(GYM_KEY_SLANT.across, 0, GYM_KEY_SLANT.along).multiplyScalar(6.5);
 /** How fast a juggler walks to a dropped prop and back, in metres a second, and the shortest walk. */
 const GYM_WALK_SPEED = 1.3;
 const GYM_SHORTEST_WALK = 0.9;
@@ -5502,10 +5514,13 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
   const crowd = new THREE.Group();
   crowd.userData.animated = true;
   group.add(crowd);
-  const syncs = [instanceLookalikes(crowd, actors.map(actor => actor.juggler.group), true)];
+  const syncJugglers = instanceLookalikes(crowd, actors.map(actor => actor.juggler.group), true);
+  const syncs = [(posed: boolean[]) => syncJugglers(slot => posed[slot])];
   for (const prop of ["ball", "club", "ring"] as const) {
-    const objects = actors.filter(actor => actor.cfg.prop === prop).flatMap(actor => actor.props);
-    if (objects.length > 0) syncs.push(instanceLookalikes(crowd, objects, true));
+    const owners = actors.flatMap((actor, index) => actor.cfg.prop === prop ? actor.props.map(() => index) : []);
+    if (owners.length === 0) continue;
+    const sync = instanceLookalikes(crowd, actors.filter(actor => actor.cfg.prop === prop).flatMap(actor => actor.props), true);
+    syncs.push(posed => sync(slot => posed[owners[slot]]));
   }
   yield "gym: crowd";
 
@@ -6546,6 +6561,61 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
     }
   };
 
+  /** How each juggler is to be posed at the time of the last update, until they have been: `arriving` if they were not before it. */
+  const poses: (((arriving: boolean) => void) | undefined)[] = actors.map(() => undefined);
+  const posed = actors.map(() => true);
+  /** Works in a juggler's own prop and width, with their throws' timing kept to hand. */
+  const asJuggler = (actor: (typeof actors)[number], work: () => void): void => {
+    setPropType(actor.cfg.prop);
+    setLiveFit({ ...USUAL_FIT, catchWidth: defaultCatchWidthCm(actor.cfg.prop, actor.schedule.ballCount) / 100 });
+    // Each throw's timing is asked for many times over in posing one juggler. Begun again for
+    // each, as it holds only for their own prop and width.
+    beginThrowBeatCache();
+    work();
+  };
+  const seenFrustum = new THREE.Frustum();
+  const seenMatrix = new THREE.Matrix4();
+  const seenSphere = new THREE.Sphere();
+  /** Whether a juggler, their props or their shadow could be in the camera's picture. */
+  const inView = (actor: (typeof actors)[number]): boolean => {
+    const { x, z } = actor.juggler.group.position;
+    // The juggler and the tallest pattern, then where the key light lays the shadow of both.
+    seenSphere.set(seenSphere.center.set(x, 3, z), 3.8);
+    if (seenFrustum.intersectsSphere(seenSphere)) return true;
+    seenSphere.set(seenSphere.center.set(x + GYM_SHADOW_REACH.x / 2, 0, z + GYM_SHADOW_REACH.z / 2), GYM_SHADOW_REACH.length() / 2 + 1);
+    return seenFrustum.intersectsSphere(seenSphere);
+  };
+  /**
+   * Poses the jugglers the camera can see, or all of them without one, where the last update left
+   * them. Posing is most of the gym's work, and from most views most of them are out of the picture.
+   */
+  const poseSeen = (camera?: THREE.Camera): void => {
+    if (camera) {
+      camera.updateMatrixWorld();
+      group.updateWorldMatrix(true, false);
+      seenFrustum.setFromProjectionMatrix(seenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(group.matrixWorld));
+    }
+    const previousProp = currentPropType;
+    const previousFit = liveFit();
+    try {
+      actors.forEach((actor, index) => {
+        const seen = !camera || inView(actor);
+        const pose = seen ? poses[index] : undefined;
+        if (pose) {
+          asJuggler(actor, () => pose(!posed[index]));
+          poses[index] = undefined;
+        }
+        posed[index] = seen;
+      });
+      endThrowBeatCache();
+      for (const sync of syncs) sync(posed);
+    } finally {
+      endThrowBeatCache();
+      setPropType(previousProp);
+      setLiveFit(previousFit);
+    }
+  };
+
   const update = (beat: number, mainSecondsPerBeat = 60 / 130, environmentSeconds?: number): void => {
     const timeSeconds = environmentSeconds ?? beat * mainSecondsPerBeat;
     const prevProp = currentPropType;
@@ -6559,14 +6629,8 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
       // from the start, so the ones the main juggler set off live are forgotten.
       if (timeSeconds < lastTime - 0.5) resetPlans();
       planUpTo(timeSeconds);
-      for (const [actorIndex, actor] of actors.entries()) {
-        const { cfg, schedule } = actor;
-        setPropType(cfg.prop);
-        setLiveFit({ ...USUAL_FIT, catchWidth: defaultCatchWidthCm(cfg.prop, schedule.ballCount) / 100 });
-        // Each throw's timing is asked for many times over in posing one juggler. Begun again for
-        // each, as it holds only for their own prop and width.
-        beginThrowBeatCache();
-
+      for (const [actorIndex, actor] of actors.entries()) asJuggler(actor, () => {
+        const { cfg } = actor;
         const plans = plansByActor[actorIndex];
         // A drop's falls are let go once it is well past, and simulated again if it is seen again.
         for (const plan of plans) {
@@ -6574,25 +6638,46 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
         }
         const plan = activePlan(plans, timeSeconds);
         if (plan) {
+          // A drop is posed at once, seen or not: where the juggler has walked to comes of it.
           poseDrop(actor, plan, timeSeconds);
+          poses[actorIndex] = undefined;
           if (stepped) landingSounds(plan, lastTime - plan.start, timeSeconds - plan.start);
-          continue;
+          return;
         }
         const walkBeat = walkBeatAt(actorIndex, plans, timeSeconds);
         const root = samplePosition(cfg, walkBeat);
-        const leftFoot = samplePlantedFoot(cfg, "left", walkBeat, scratchLeftFoot);
-        const rightFoot = samplePlantedFoot(cfg, "right", walkBeat, scratchRightFoot);
-        const stepPhase = (((walkBeat % 2) + 2) % 2) / 2;
-        const bounce = Math.sin(stepPhase * Math.PI) * 0.01;
-        poseJuggling(actor, phaseAt(actorIndex, plans, timeSeconds), root, leftFoot, rightFoot, bounce);
+        actor.juggler.group.position.set(root.x, 0, root.z);
+        poses[actorIndex] = arriving => {
+          const leftFoot = samplePlantedFoot(cfg, "left", walkBeat, scratchLeftFoot);
+          const rightFoot = samplePlantedFoot(cfg, "right", walkBeat, scratchRightFoot);
+          const stepPhase = (((walkBeat % 2) + 2) % 2) / 2;
+          const bounce = Math.sin(stepPhase * Math.PI) * 0.01;
+          const phase = phaseAt(actorIndex, plans, timeSeconds);
+          if (arriving && cfg.prop === "club") {
+            // A club spins from the way it was held, and settles in the hand from the way it came
+            // down, so each one in the air or just caught is first seen leaving, and landing.
+            const moments = [...phase.track.schedule.eventsByBall.values()].flatMap(events => {
+              const event = eventAtBeat(events, phase.beat);
+              if (!event || isHoldEvent(event)) return [];
+              const release = throwReleaseBeat(event), contact = throwContactBeat(event);
+              if (release >= phase.beat || contact + 0.25 <= phase.beat) return [];
+              return contact < phase.beat ? [release, contact] : [release];
+            }).sort((a, b) => a - b);
+            for (const prop of actor.props) prop.userData.clubCatchEvent = undefined;
+            for (const moment of moments) poseJuggling(actor, { ...phase, beat: moment - 1e-3 }, root, leftFoot, rightFoot, bounce);
+          }
+          // The arms find their place from where they last were, so a first time brings them near.
+          if (arriving) poseJuggling(actor, phase, root, leftFoot, rightFoot, bounce);
+          poseJuggling(actor, phase, root, leftFoot, rightFoot, bounce);
+        };
         if (stepped) {
           patternSounds(actorIndex, plans, lastTime, timeSeconds);
           stepSounds(actorIndex, walkBeatAt(actorIndex, plans, lastTime), walkBeat);
         }
-      }
+      });
       endThrowBeatCache();
       if (live) touchMainJuggler(timeSeconds);
-      for (const sync of syncs) sync();
+      if (!group.userData.posedWhenDrawn) poseSeen();
     } finally {
       endThrowBeatCache();
       setPropType(prevProp);
@@ -6651,6 +6736,8 @@ function* buildGymBackgroundJugglers(group: THREE.Group): Build<void> {
   group.userData.setGymMainJuggler = (state: typeof mainJuggler): void => { mainJuggler = state; };
 
   group.userData.updateLocation = update;
+  /** Set `posedWhenDrawn` and call this before each draw to have only the jugglers in the picture posed. */
+  group.userData.poseSeen = poseSeen;
   /** The sounds the last update made, each where it happened (world space). */
   group.userData.takeSounds = (): LocationSound[] => pendingSounds;
   update(0);
