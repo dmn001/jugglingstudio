@@ -570,6 +570,7 @@ export class JugglingRenderer {
   public setCameraView(view: CameraView): void {
     this.userAimedCamera = false;
     this.turnZoomActive = false;
+    this.turnFitsViewAt = undefined;
 
     if (view === "first-person" && this.cameraView !== "first-person") {
       this.povYaw = 0;
@@ -1286,11 +1287,13 @@ export class JugglingRenderer {
     this.turnZoomActive = false;
     if (!this.wideAutoZooming) return;
 
-    const currentBack = this.fittedBack && !this.userAimedCamera
+    const currentBack = this.fittedBack && !this.userAimedCamera && !this.controls.autoRotate
       ? this.fittedBack
       : this.camera.position.clone().sub(this.controls.target).normalize();
 
     this.wideAutoZooming = false;
+    // An orbiting camera keeps turning on its own; locking a fixed frameEase target would fight autoRotate.
+    if (this.controls.autoRotate) return;
     this.frameEase = {
       position: this.wideReturnTarget.clone().addScaledVector(currentBack, this.wideReturnDistance),
       target: this.wideReturnTarget.clone(),
@@ -1427,9 +1430,9 @@ export class JugglingRenderer {
     }
 
     // Use current camera direction to allow manual rotation during turns. Left alone, it goes on
-    // round to the side the line after a 180 is watched from.
+    // round to the side the line after a 180 is watched from (orbiting views keep their own spin).
     const currentBack = this.camera.position.clone().sub(this.controls.target).normalize();
-    if (this.fittedBack && !this.userAimedCamera) {
+    if (this.fittedBack && !this.userAimedCamera && !this.controls.autoRotate) {
       stepOrbitFrameEase(currentBack, new THREE.Vector3(), this.fittedBack, new THREE.Vector3(), dampingAlpha(moveSeconds, 5));
       currentBack.normalize();
     }
@@ -1471,7 +1474,7 @@ export class JugglingRenderer {
     );
     const expandedDistance = Math.max(
       this.wideReturnDistance,
-      expandedFrame.distance * 1.1,
+      expandedFrame.distance * (this.cameraView === "orbit-2" ? 1.3 : 1.1),
       // The same zoom source through the turn, so a pair of views dollies out and back
       // together rather than to two different frames.
       (this.zoomSourceDistance({ start: turn.launchStartBeat - 0.25, end: queueEnd }) ?? 0) * 1.1,
@@ -4395,12 +4398,13 @@ export class JugglingRenderer {
   }
 
   /**
-   * Whether the wide turn camera drives this view. Front, back and wide do; so does any view
-   * taking its zoom from one of them, since the frame it is matching dollies out for a turn
-   * and the pair must dolly together.
+   * Whether the wide turn camera drives this view. Front, back, wide and orbit views do; so
+   * does any view taking its zoom from one of them, since the frame it is matching dollies out
+   * for a turn and the pair must dolly together.
    */
   private usesWideTurnCamera(): boolean {
     return this.cameraView === "wide" || this.cameraView === "front" || this.cameraView === "back" ||
+      this.cameraView === "orbit" || this.cameraView === "orbit-2" ||
       this.zoomSourceView() !== undefined;
   }
 

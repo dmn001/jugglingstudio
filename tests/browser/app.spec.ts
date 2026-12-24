@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { isTrickLine } from "../../src/core/routineWords";
+import { playInMadeUpTime } from "./madeUpTime";
 
 let pageErrors: string[];
 
@@ -363,4 +364,62 @@ test("draws each colour of line on the gym floor in front of the one below it", 
   });
   expect(steps).toHaveLength(4);
   expect(new Set(steps).size).toBe(4);
+});
+
+test("zooms out an orbiting camera far enough to keep an 8-up 360 in frame", async ({ page }) => {
+  await playInMadeUpTime(page);
+  await page.goto("/");
+  await page.waitForFunction(() => "__jugglingStudio" in window);
+  await page.locator("#routine-select").selectOption("");
+  await page.locator("#routine-editor").fill("club\n8\ncamera orbit\n8 up 360 conference room\ncamera wide smooth\n8");
+  const result = await page.evaluate(async () => {
+    const { renderer, clock } = (window as unknown as { __jugglingStudio: {
+      renderer: {
+        drawFrame?: () => void;
+        onCollision?: (a: number, b: number) => void;
+        balls: import("three").Object3D[];
+        camera: import("three").Camera;
+        controls: { target: import("three").Vector3 };
+        getCameraView: () => string;
+      };
+      clock: { beat: number; playing: boolean };
+    } }).__jugglingStudio;
+    const wait = () => new Promise(done => setTimeout(done, 20));
+    const message = document.querySelector("#routine-message")!;
+    document.querySelector<HTMLButtonElement>("#play-routine")!.click();
+    while (!clock.playing || !/Playing/.test(message.textContent!)) await wait();
+    let fault: string | undefined;
+    let maxOrbitDist = 0;
+    const orbitAzimuths: number[] = [];
+    const orig = renderer.onCollision;
+    renderer.onCollision = (a, b) => { fault ??= `collision ${a},${b} at beat ${clock.beat.toFixed(2)}`; orig?.(a, b); };
+    renderer.drawFrame = () => {
+      if (!clock.playing || clock.beat < 0.5) return;
+      renderer.camera.updateMatrixWorld();
+      const offset = renderer.camera.position.clone().sub(renderer.controls.target);
+      if (renderer.getCameraView() === "orbit") {
+        maxOrbitDist = Math.max(maxOrbitDist, offset.length());
+        orbitAzimuths.push(Math.atan2(offset.x, offset.z));
+      }
+      renderer.balls.forEach((ball, id) => {
+        if (!ball.visible) return;
+        const { x, y } = ball.position.clone().project(renderer.camera);
+        if (Math.max(Math.abs(x), Math.abs(y)) > 1) {
+          fault ??= `prop ${id} left the picture at beat ${clock.beat.toFixed(2)} (x=${x.toFixed(2)}, y=${y.toFixed(2)})`;
+        }
+      });
+    };
+    document.documentElement.dataset.fast = "yes";
+    while (clock.playing && fault === undefined) await wait();
+    delete document.documentElement.dataset.fast;
+    delete renderer.drawFrame;
+    renderer.onCollision = orig;
+    const orbitTurned = orbitAzimuths.length > 2
+      ? Math.abs(orbitAzimuths[orbitAzimuths.length - 1] - orbitAzimuths[0])
+      : 0;
+    return { fault, maxOrbitDist, orbitTurned };
+  });
+  expect(result.fault).toBeUndefined();
+  expect(result.maxOrbitDist).toBeGreaterThan(11);
+  expect(result.orbitTurned).toBeGreaterThan(0.1);
 });

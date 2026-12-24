@@ -125,4 +125,24 @@ describe("autoCameraScript", () => {
     const orbitLines = outLines.filter(line => line === "camera orbit");
     expect(orbitLines.length).toBeGreaterThanOrEqual(3);
   });
+
+  it("frames body throws from the side and Mills Mess from a close front angle", async () => {
+    const styleScript = [
+      "gym",
+      "club",
+      "5",
+      "5 body throws",
+      "5 normal throws x2",
+      "5 reverse body throws",
+      "5 normal throws x2",
+      "5 mills mess",
+      "5 normal throws x2",
+      "stop",
+    ].join("\n");
+    const filled = await autoCameraScript(styleScript, compile, "club", "sports-hall");
+    const outLines = filled.split("\n");
+    expect(["camera side left", "camera side right"]).toContain(outLines[outLines.indexOf("5 body throws") - 1]);
+    expect(["camera side left", "camera side right"]).toContain(outLines[outLines.indexOf("5 reverse body throws") - 1]);
+    expect(["camera front", "camera low front", "camera high front"]).toContain(outLines[outLines.indexOf("5 mills mess") - 1]);
+  });
 });

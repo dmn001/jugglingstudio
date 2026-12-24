@@ -152,6 +152,75 @@ describe("Auto shot V2", () => {
     expect(chosen).toEqual(new Set(["back", "high-front"]));
   });
 
+  it("uses pure side views on body throw and reverse body throw lines, even with preferFront", () => {
+    const regions = lines(8);
+    for (const style of ["albert", "trebla"] as const) {
+      const chosen = new Set<string>();
+      for (let seed = 1; seed <= 40; seed++) {
+        const shots = buildShotListV2({
+          regions,
+          totalBeats: 8 * 24,
+          turns: [],
+          locationAt: at("sports-hall"),
+          styleAt: beat => (beat >= 3 * 24 && beat < 4 * 24 ? style : "standard"),
+          preferFrontAt: () => true,
+          seed,
+        });
+        const shot = shots.find(entry => entry.startBeat === 3 * 24);
+        expect(["side-left", "side-right"]).toContain(shot?.angle.id);
+        if (shot) chosen.add(shot.angle.id);
+      }
+      expect(chosen).toEqual(new Set(["side-left", "side-right"]));
+    }
+  });
+
+  it("falls back to three-quarter views for body throws in the narrow squash court", () => {
+    const regions = lines(8);
+    for (let seed = 1; seed <= 40; seed++) {
+      const shots = buildShotListV2({
+        regions,
+        totalBeats: 8 * 24,
+        turns: [],
+        locationAt: at("squash-court"),
+        styleAt: beat => (beat >= 3 * 24 && beat < 4 * 24 ? "albert" : "standard"),
+        seed,
+      });
+      const shot = shots.find(entry => entry.startBeat === 3 * 24);
+      expect(["three-quarter-left", "three-quarter-right"]).toContain(shot?.angle.id);
+    }
+  });
+
+  it("uses close front views (front, low-front, high-front, never wide) on Mills Mess lines", () => {
+    const regions = lines(8);
+    const chosen = new Set<string>();
+    for (let seed = 1; seed <= 60; seed++) {
+      const shots = buildShotListV2({
+        regions,
+        totalBeats: 8 * 24,
+        turns: [],
+        locationAt: at("sports-hall"),
+        styleAt: beat => (beat >= 3 * 24 && beat < 4 * 24 ? "millsMess" : "standard"),
+        seed,
+      });
+      const shot = shots.find(entry => entry.startBeat === 3 * 24);
+      expect(["front", "low-front", "high-front"]).toContain(shot?.angle.id);
+      if (shot) chosen.add(shot.angle.id);
+    }
+    expect(chosen).toEqual(new Set(["front", "low-front", "high-front"]));
+
+    // Keeps close front framing even right before the closing wide shot.
+    const beforeClose = buildShotListV2({
+      regions,
+      totalBeats: 8 * 24,
+      turns: [],
+      locationAt: at("sports-hall"),
+      styleAt: beat => (beat >= 6 * 24 && beat < 7 * 24 ? "millsMess" : "standard"),
+      seed: 3,
+    });
+    const lastMiddle = beforeClose.find(entry => entry.startBeat === 6 * 24);
+    expect(["front", "low-front", "high-front"]).toContain(lastMiddle?.angle.id);
+  });
+
   it("avoids pure side angles on lines that prefer a front view", () => {
     const regions = lines(10);
     for (let seed = 1; seed <= 40; seed++) {

@@ -69,22 +69,26 @@ export function buildScriptCameraCuts(
 ): ScriptCameraCut[] {
   const cuts: ScriptCameraCut[] = [];
   let previous: RoutineCameraId | undefined;
-  const cutTo = (beat: number, camera: RoutineCameraId | undefined, smooth: boolean | undefined) => {
+  const cutTo = (beat: number, camera: RoutineCameraId | undefined, smooth: boolean | undefined, midSpin = false) => {
     if (camera === previous) return;
     previous = camera;
     const span = smooth ? smoothMoveSpan(beat, catchBeats, catchesEachSide) : undefined;
-    const startBeat = span?.startBeat ?? beat;
+    // A smooth move must not pull its start back inside a turn that already waited to land.
+    const turnFloor = midSpin
+      ? -Infinity
+      : turns.reduce((max, turn) => (turn.catchEndBeat <= beat ? Math.max(max, turn.catchEndBeat) : max), -Infinity);
+    const startBeat = span !== undefined ? Math.max(span.startBeat, turnFloor) : beat;
     while (cuts.length > 0 && cuts[cuts.length - 1].startBeat >= startBeat) cuts.pop();
     cuts.push({
       startBeat,
       angle: camera === undefined ? undefined : scriptCameraAngle(camera),
-      ...(span !== undefined && span.endBeat > span.startBeat ? { endBeat: span.endBeat } : {}),
+      ...(span !== undefined && span.endBeat > startBeat ? { endBeat: span.endBeat } : {}),
     });
   };
   for (const line of lines) {
     cutTo(cutBeatClearOfTurns(line.startBeat, turns), line.camera, line.cameraSmooth);
     const own = line.cameraSwitch;
-    if (own !== undefined) cutTo(own.midSpin ? own.beat : cutBeatClearOfTurns(own.beat, turns), own.camera, own.smooth);
+    if (own !== undefined) cutTo(own.midSpin ? own.beat : cutBeatClearOfTurns(own.beat, turns), own.camera, own.smooth, own.midSpin);
   }
   return cuts;
 }

@@ -25,8 +25,19 @@ export type ShotV2 = {
 /** Straight in front of the juggler: used for opening variety and tricks that flatten from the side. */
 const FRONT: ShotAngle = { id: "front", view: "front", back: [0, 0, 1] };
 
-/** Elevated front-top view: shows backcrosses and crossing depth clearly from above. */
+/** Low straight-on front view: part of the close front set for Mills Mess and synchronous patterns. */
+const LOW_FRONT: ShotAngle = { id: "low-front", view: "front", back: [0, -0.22, 1] };
+
+/** Elevated front-top view: shows backcrosses, Mills Mess and crossing depth clearly from above. */
 const HIGH_FRONT: ShotAngle = { id: "high-front", view: "front", back: [0, 0.65, 1], zoom: 1.05 };
+
+/** Three-quarter front angles: fallback for body throws in narrow rooms where pure side clips outside the walls. */
+const THREE_QUARTER_LEFT: ShotAngle = { id: "three-quarter-left", view: "front", back: [-0.64, 0.05, 0.77] };
+const THREE_QUARTER_RIGHT: ShotAngle = { id: "three-quarter-right", view: "front", back: [0.64, 0.05, 0.77] };
+
+/** Pure side profile angles: show body throws and reverse body throws clearly in profile. */
+const SIDE_LEFT: ShotAngle = { id: "side-left", view: "front", back: [-1, 0.05, 0] };
+const SIDE_RIGHT: ShotAngle = { id: "side-right", view: "front", back: [1, 0.05, 0] };
 
 /** The location's own wide shot: the routine opens and closes on it where it is wide. */
 const WIDE: ShotAngle = { id: "wide", view: "wide" };
@@ -53,15 +64,24 @@ const CRAMPED_WIDE: ReadonlySet<LocationId> = new Set<LocationId>(["squash-court
 /** Straight-on front angles that preserve left-right symmetry for synchronous patterns. */
 const FRONT_SYMMETRIC_ANGLES: ReadonlySet<string> = new Set(["front", "low-front", "high-front", "wide"]);
 
+/** Close straight-on front angles for Mills Mess (excludes wide, which is too far to read the weave). */
+const MILLS_MESS_ANGLES: readonly ShotAngle[] = [FRONT, LOW_FRONT, HIGH_FRONT];
+
+/** Pure side angles for body throws and reverse body throws. */
+const BODY_THROW_ANGLES: readonly ShotAngle[] = [SIDE_LEFT, SIDE_RIGHT];
+
+/** Fallback angled side views where pure side angles are unsuited (e.g. squash court). */
+const BODY_THROW_FALLBACK_ANGLES: readonly ShotAngle[] = [THREE_QUARTER_LEFT, THREE_QUARTER_RIGHT];
+
 /** The angles the edit cuts between, after the opening shot. */
 export const SHOT_ANGLES_V2: readonly ShotAngle[] = [
   FRONT,
-  { id: "low-front", view: "front", back: [0, -0.22, 1] },
+  LOW_FRONT,
   HIGH_FRONT,
-  { id: "three-quarter-left", view: "front", back: [-0.64, 0.05, 0.77] },
-  { id: "three-quarter-right", view: "front", back: [0.64, 0.05, 0.77] },
-  { id: "side-left", view: "front", back: [-1, 0.05, 0] },
-  { id: "side-right", view: "front", back: [1, 0.05, 0] },
+  THREE_QUARTER_LEFT,
+  THREE_QUARTER_RIGHT,
+  SIDE_LEFT,
+  SIDE_RIGHT,
   { id: "behind-left", view: "front", back: [-0.55, 0.3, -0.78] },
   { id: "behind-right", view: "front", back: [0.55, 0.3, -0.78] },
   BACK,
@@ -200,16 +220,36 @@ export function cutBeatClearOfTurns(beat: number, turns: readonly TurnSpan[]): n
   return cut;
 }
 
+/** Whether a throw style is a behind-the-back / under-the-leg body throw that reads best in profile. */
+function isBodyThrowStyle(style: ThrowStyle | undefined): boolean {
+  return style === "albert" || style === "trebla";
+}
+
+/** Whether a throw style claims its own camera framing (overriding minimum hold and rooftop drone). */
+function isDedicatedStyle(style: ThrowStyle | undefined): boolean {
+  return style === "backcross" || isBodyThrowStyle(style) || style === "millsMess";
+}
+
+/** Suited side angles for body throws in `location`: pure sides, or 3/4 where pure sides clip outside the room. */
+function bodyThrowCandidates(location: LocationId): readonly ShotAngle[] {
+  const unsuited = UNSUITED[location];
+  const pure = BODY_THROW_ANGLES.filter(angle => !unsuited?.has(angle.id));
+  return pure.length > 0 ? pure : BODY_THROW_FALLBACK_ANGLES.filter(angle => !unsuited?.has(angle.id));
+}
+
 /**
  * Auto shot V2: a director's edit. It opens on a wide shot of
  * the place (a high corner shot where the place's wide shot is cramped) and closes on one.
  * Between, it cuts on the line boundaries, but:
  * - never while a turn is in the air: a cut that would land there waits for its last catch;
  * - never on a shot shorter than MIN_SHOT_SECONDS: a short line keeps the shot before it
- *   (backcross lines still cut to `back` so behind-the-back throws are seen from behind);
+ *   (backcross, body-throw and Mills Mess lines still cut to their preferred framing);
  * - always to an angle at least MIN_CUT_DEGREES from the last, and not one used in the last
  *   few shots, drawn from the seed so the same routine always cuts the same way;
- * - backcross lines get a straight `back` view;
+ * - backcross lines get a straight `back` or `high-front` view;
+ * - body throw and reverse body throw lines get pure side views (`side-left` / `side-right`,
+ *   falling back to three-quarter in narrow rooms where side angles are unsuited);
+ * - Mills Mess lines get close front views (`front`, `low-front`, `high-front`, never `wide`);
  * - open outdoor locations (`rooftop`, `beach`, `lawn`, `park`) can take a `drone` shot, with the
  *   `rooftop` city view guaranteed one when visited;
  * - only to angles that frame the place the routine is in at that moment.
@@ -224,11 +264,16 @@ export function buildShotListV2(options: ShotListV2Options): ShotV2[] {
   // rather than always opening on `wide`. Mix the seed with a multiplicative hash so small
   // consecutive seeds (1, 2, 3, ...) spread evenly instead of clustering on the first LCG step.
   const openRoll = ((Math.imul((options.seed ?? 1) ^ 0x9e3779b9, 2654435761) >>> 0) / 0x100000000);
-  const firstAngle = synchronousAt?.(0)
-    ? (lines.length > 1 && !CRAMPED_WIDE.has(openLocation) && openRoll >= 0.4 ? openingShot(openLocation) : FRONT)
-    : lines.length > 1 && !CRAMPED_WIDE.has(openLocation) && openRoll < 0.4
+  const openStyle = styleAt?.(0);
+  const firstAngle = isBodyThrowStyle(openStyle)
+    ? bodyThrowCandidates(openLocation)[openRoll < 0.5 ? 0 : Math.min(1, bodyThrowCandidates(openLocation).length - 1)]
+    : openStyle === "millsMess"
       ? FRONT
-      : openingShot(openLocation);
+      : synchronousAt?.(0)
+        ? (lines.length > 1 && !CRAMPED_WIDE.has(openLocation) && openRoll >= 0.4 ? openingShot(openLocation) : FRONT)
+        : lines.length > 1 && !CRAMPED_WIDE.has(openLocation) && openRoll < 0.4
+          ? FRONT
+          : openingShot(openLocation);
   const shots: ShotV2[] = [{ startBeat: 0, angle: firstAngle }];
   if (lines.length <= 1) return shots;
 
@@ -239,7 +284,7 @@ export function buildShotListV2(options: ShotListV2Options): ShotV2[] {
   const hasRooftopCut = middleLines.some(line => {
     const beat = cutBeatClearOfTurns(line.startBeat, turns);
     return beat < line.endBeat && locationAt(beat) === "rooftop"
-      && styleAt?.(beat) !== "backcross" && synchronousAt?.(beat) !== true;
+      && !isDedicatedStyle(styleAt?.(beat)) && synchronousAt?.(beat) !== true;
   });
   let droneUsed = false;
 
@@ -251,6 +296,12 @@ export function buildShotListV2(options: ShotListV2Options): ShotV2[] {
       if (target <= 0) return angle;
     }
     return pool[pool.length - 1];
+  };
+
+  const canCutBetween = (from: ShotAngle, candidate: ShotAngle): boolean => {
+    if (candidate.id === from.id) return false;
+    const between = angleBetween(from, candidate);
+    return between === undefined || between >= MIN_CUT_DEGREES;
   };
 
   /** An angle for a cut at `beat` after `previous`, and before `next` if that is known. */
@@ -288,12 +339,16 @@ export function buildShotListV2(options: ShotListV2Options): ShotV2[] {
     const beat = cutBeatClearOfTurns(line.startBeat, turns);
     if (beat >= line.endBeat) continue;
     const previous = shots[shots.length - 1];
-    const isBackcross = styleAt?.(beat) === "backcross";
+    const style = styleAt?.(beat);
+    const isBackcross = style === "backcross";
+    const isBodyThrow = isBodyThrowStyle(style);
+    const isMillsMess = style === "millsMess";
+    const isForcedStyle = isBackcross || isBodyThrow || isMillsMess;
     const isSynchronous = synchronousAt?.(beat) === true;
-    const isRooftopDrone = !isBackcross && !isSynchronous && !droneUsed && locationAt(beat) === "rooftop";
+    const isRooftopDrone = !isForcedStyle && !isSynchronous && !droneUsed && locationAt(beat) === "rooftop";
     // Held long enough, and leaving the next shot (the close) long enough too.
-    // Backcrosses get `back` or `high-front` so behind-the-back throws read clearly.
-    if (!isBackcross && !isRooftopDrone) {
+    // Backcross, body-throw and Mills Mess lines always cut to their preferred framing.
+    if (!isForcedStyle && !isRooftopDrone) {
       if (secondsAt(beat) - secondsAt(previous.startBeat) < MIN_SHOT_SECONDS) continue;
       if (secondsAt(closingBeat) - secondsAt(beat) < MIN_SHOT_SECONDS) continue;
     } else if (beat >= closingBeat) {
@@ -304,19 +359,43 @@ export function buildShotListV2(options: ShotListV2Options): ShotV2[] {
       const alreadyBackcross = styleAt?.(previous.startBeat) === "backcross"
         && (previous.angle.id === BACK.id || previous.angle.id === HIGH_FRONT.id);
       if (alreadyBackcross) continue;
-      const canCutTo = (candidate: ShotAngle): boolean => {
-        if (candidate.id === previous.angle.id) return false;
-        const between = angleBetween(previous.angle, candidate);
-        return between === undefined || between >= MIN_CUT_DEGREES;
-      };
-      const canBack = canCutTo(BACK);
-      const canHighFront = canCutTo(HIGH_FRONT);
+      const canBack = canCutBetween(previous.angle, BACK);
+      const canHighFront = canCutBetween(previous.angle, HIGH_FRONT);
       const backcrossAngle = canBack && canHighFront
         ? (random() < 0.65 ? BACK : HIGH_FRONT)
         : canBack ? BACK
         : HIGH_FRONT;
       shots.push({ startBeat: beat, angle: backcrossAngle });
       recent.push(backcrossAngle.id);
+      continue;
+    }
+
+    if (isBodyThrow) {
+      const candidates = bodyThrowCandidates(locationAt(beat));
+      const alreadyBodyThrow = isBodyThrowStyle(styleAt?.(previous.startBeat))
+        && candidates.some(candidate => candidate.id === previous.angle.id);
+      if (alreadyBodyThrow) continue;
+      const fresh = candidates.filter(candidate => canCutBetween(previous.angle, candidate) && !recent.slice(-3).includes(candidate.id));
+      const clear = candidates.filter(candidate => canCutBetween(previous.angle, candidate));
+      const other = candidates.filter(candidate => candidate.id !== previous.angle.id);
+      const pool = fresh.length > 0 ? fresh : clear.length > 0 ? clear : other.length > 0 ? other : candidates;
+      const sideAngle = pickWeighted(pool);
+      shots.push({ startBeat: beat, angle: sideAngle });
+      recent.push(sideAngle.id);
+      continue;
+    }
+
+    if (isMillsMess) {
+      const alreadyMillsMess = styleAt?.(previous.startBeat) === "millsMess"
+        && MILLS_MESS_ANGLES.some(candidate => candidate.id === previous.angle.id);
+      if (alreadyMillsMess) continue;
+      const fresh = MILLS_MESS_ANGLES.filter(candidate => canCutBetween(previous.angle, candidate) && !recent.slice(-3).includes(candidate.id));
+      const clear = MILLS_MESS_ANGLES.filter(candidate => canCutBetween(previous.angle, candidate));
+      const other = MILLS_MESS_ANGLES.filter(candidate => candidate.id !== previous.angle.id);
+      const pool = fresh.length > 0 ? fresh : clear.length > 0 ? clear : other;
+      const frontAngle = pickWeighted(pool);
+      shots.push({ startBeat: beat, angle: frontAngle });
+      recent.push(frontAngle.id);
       continue;
     }
 
@@ -338,15 +417,23 @@ export function buildShotListV2(options: ShotListV2Options): ShotV2[] {
   const close = openingShot(locationAt(closingBeat));
   if (closingBeat < totalBeats) {
     const beforeClose = shots[shots.length - 1];
-    const keepForStyle = (beforeClose.angle.id === BACK.id || beforeClose.angle.id === HIGH_FRONT.id)
-      && styleAt?.(beforeClose.startBeat) === "backcross";
+    const beforeStyle = styleAt?.(beforeClose.startBeat);
+    const keepForStyle =
+      (beforeStyle === "backcross" && (beforeClose.angle.id === BACK.id || beforeClose.angle.id === HIGH_FRONT.id)) ||
+      (isBodyThrowStyle(beforeStyle) && bodyThrowCandidates(locationAt(beforeClose.startBeat)).some(c => c.id === beforeClose.angle.id)) ||
+      (beforeStyle === "millsMess" && MILLS_MESS_ANGLES.some(c => c.id === beforeClose.angle.id));
     if (shots.length > 1 && !keepForStyle && secondsAt(closingBeat) - secondsAt(beforeClose.startBeat) < MIN_SHOT_SECONDS) {
       shots.pop();
     }
     const last = shots[shots.length - 1];
+    const lastStyle = styleAt?.(last.startBeat);
+    const lockLastForStyle =
+      (lastStyle === "backcross" && (last.angle.id === BACK.id || last.angle.id === HIGH_FRONT.id)) ||
+      (isBodyThrowStyle(lastStyle) && bodyThrowCandidates(locationAt(last.startBeat)).some(c => c.id === last.angle.id)) ||
+      (lastStyle === "millsMess" && MILLS_MESS_ANGLES.some(c => c.id === last.angle.id));
     // The cut into the close turns the camera as far as every other cut does.
     const into = angleBetween(last.angle, close);
-    if (shots.length > 1 && into !== undefined && into < MIN_CUT_DEGREES) {
+    if (shots.length > 1 && !lockLastForStyle && into !== undefined && into < MIN_CUT_DEGREES) {
       last.angle = pick(last.startBeat, shots[shots.length - 2].angle, close);
     }
     if (shots[shots.length - 1].angle.id !== close.id) shots.push({ startBeat: closingBeat, angle: close });

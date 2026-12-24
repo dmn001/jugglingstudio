@@ -171,6 +171,16 @@ describe("smooth camera moves", () => {
     expect(cuts).toEqual([{ startBeat: 7, endBeat: 13, angle: scriptCameraAngle("side") }]);
   });
 
+  it("does not pull a smooth move's start back inside a turn", () => {
+    const catches = Array.from({ length: 30 }, (_, index) => index);
+    const turns = [{ launchStartBeat: 8, catchEndBeat: 16 }];
+    const cuts = buildScriptCameraCuts([
+      { startBeat: 0 },
+      { startBeat: 12, camera: "wide", cameraSmooth: true },
+    ], turns, catches, 4);
+    expect(cuts).toEqual([{ startBeat: 16, endBeat: 20, angle: scriptCameraAngle("wide") }]);
+  });
+
   it("swings round what it looks at rather than through it", () => {
     const target = new Vector3(0, 1, 0);
     const front = { position: new Vector3(0, 1, 5), target };
