@@ -735,6 +735,47 @@ function eventFlightBeats(event: ThrowEvent): number {
   return Math.max(0.05, throwContactBeat(event) - throwReleaseBeat(event));
 }
 
+/** The seconds a throw has been in the air at a beat, through any tempo changes on the way. */
+export function flightSeconds(event: ThrowEvent, beat: number, secondsPerBeat: number): number {
+  let from = throwReleaseBeat(event);
+  let spb = event.secondsPerBeat ?? secondsPerBeat;
+  if (!event.tempoChanges) return (beat - from) * spb;
+  let seconds = 0;
+  for (const change of event.tempoChanges) {
+    if (change.beat >= beat) break;
+    if (change.beat > from) {
+      seconds += (change.beat - from) * spb;
+      from = change.beat;
+    }
+    spb = change.secondsPerBeat;
+  }
+  return seconds + (beat - from) * spb;
+}
+
+/** The beat a throw has been in the air this many seconds at: flightSeconds the other way round. */
+export function flightBeatAt(event: ThrowEvent, seconds: number, secondsPerBeat: number): number {
+  let beat = throwReleaseBeat(event);
+  let spb = event.secondsPerBeat ?? secondsPerBeat;
+  let left = seconds;
+  for (const change of event.tempoChanges ?? []) {
+    const until = Math.max(0, change.beat - beat) * spb;
+    if (until >= left) break;
+    left -= until;
+    beat = Math.max(beat, change.beat);
+    spb = change.secondsPerBeat;
+  }
+  return beat + left / spb;
+}
+
+/** How far through its flight a throw is at a beat, in time: 0 as it is let go, 1 as it is caught. */
+export function flightProgress(event: ThrowEvent, beat: number): number {
+  return flightSeconds(event, beat, 1) / flightDurationSeconds(event, 1);
+}
+
+function flightDurationSeconds(event: ThrowEvent, secondsPerBeat: number): number {
+  return flightSeconds(event, throwReleaseBeat(event) + eventFlightBeats(event), secondsPerBeat);
+}
+
 export function throwVelocityDeviation(
   event: ThrowEvent,
   target = new THREE.Vector3(),
@@ -774,8 +815,7 @@ function velocityBetween(
   target: THREE.Vector3,
   errorYaw = 0,
 ): THREE.Vector3 {
-  const spb = event.secondsPerBeat ?? secondsPerBeat;
-  const durationSeconds = eventFlightBeats(event) * spb;
+  const durationSeconds = flightDurationSeconds(event, secondsPerBeat);
   target.copy(end).sub(start).multiplyScalar(1 / durationSeconds);
   target.y =
     (end.y - start.y +
@@ -832,7 +872,7 @@ export function predictedCatchPosition(
     return eventReleasePosition(event, target);
   }
   const spb = event.secondsPerBeat ?? secondsPerBeat;
-  const durationSeconds = eventFlightBeats(event) * spb;
+  const durationSeconds = flightDurationSeconds(event, spb);
   target
     .copy(eventLaunchPosition(event))
     .addScaledVector(eventVelocity(event, spb, false), durationSeconds);
@@ -1412,13 +1452,11 @@ export function sampleThrow(
   const spb = event.secondsPerBeat ?? secondsPerBeat;
   const releaseBeat = throwReleaseBeat(event);
   const contactBeat = throwContactBeat(event);
-  const flightBeats = eventFlightBeats(event);
-  const elapsedBeats = THREE.MathUtils.clamp(
-    beat - releaseBeat,
-    0,
-    flightBeats,
+  const elapsedSeconds = flightSeconds(
+    event,
+    THREE.MathUtils.clamp(beat, releaseBeat, releaseBeat + eventFlightBeats(event)),
+    spb,
   );
-  const elapsedSeconds = elapsedBeats * spb;
 
   if (beat > contactBeat) {
     // The carry after the catch is in the juggler's local frame, so it is turned
@@ -1925,8 +1963,8 @@ export function applyThrowStyle(
  * Retargeting it moved its whole flight at once: a ball on its way to an overhead catch
  * jumped half a metre towards a low one. Caught overhead and thrown straight on as a
  * backcross instead, the hand had to dash from above the head to behind the back in one
- * dwell. A switch that leaves the catch alone, standard to backcross, is immediate as
- * before. The routine builder knows every style in advance and points them all.
+ * dwell. Mills Mess catches at its own places, so it is the same into and out of that. A
+ * switch that leaves the catch alone, standard to backcross, is immediate as before. The routine builder knows every style in advance and points them all.
  */
 export function refreshNextStyles(eventsByBall: Map<number, ThrowEvent[]>, beat = -Infinity): void {
   for (const events of eventsByBall.values()) {
@@ -1936,9 +1974,10 @@ export function refreshNextStyles(eventsByBall: Map<number, ThrowEvent[]>, beat 
       const proposed = following.style ?? "standard";
       if (beat > -Infinity && !isHoldEvent(event) && throwReleaseBeat(event) <= beat && proposed !== event.nextStyle) {
         const thrownFor = event.nextStyle ?? event.style ?? "standard";
-        const caughtOverhead = isOverheadCatch(event);
+        const caughtAt = eventCatchPosition(event);
+        const contact = throwContactBeat(event);
         event.nextStyle = proposed;
-        if (isOverheadCatch(event) !== caughtOverhead) {
+        if (eventCatchPosition(event).distanceTo(caughtAt) > 1e-6 || throwContactBeat(event) !== contact) {
           event.nextStyle = thrownFor;
           following.style = thrownFor;
         }

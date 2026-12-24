@@ -48,6 +48,33 @@ test("saves a routine, reloads it and plays it", async ({ page }) => {
   await expectFramesToAdvance(page);
 });
 
+test("keeps a saved routine whose name a built-in one has taken", async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() => localStorage.setItem("juggling.routines", JSON.stringify({ "9 club": { name: "9 club", script: "3 balls\n531" } })));
+  await page.reload();
+  await expectFramesToAdvance(page);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("juggling.routines")!)["9 club copy"]?.script)).toBe("3 balls\n531");
+  expect(await storedNames(page)).toEqual(["9 club copy"]);
+});
+
+test("opens a built-in routine from the front, and leaves the view alone otherwise", async ({ page }) => {
+  await openApp(page);
+  const pressed = (view: string) => expect(page.locator(`[data-camera="${view}"]`)).toHaveAttribute("aria-pressed", "true");
+  const press = (view: string) => page.locator(`[data-camera="${view}"]`).dispatchEvent("click");
+  await saveNewRoutine(page, "Browser test", "3 balls");
+  await press("side");
+  await page.locator("#routine-select").selectOption("5 club");
+  await pressed("front");
+
+  // A view picked for it is kept when it is played, and by a routine of one's own.
+  await press("side");
+  await page.locator("#play-routine").click();
+  await expect(page.locator("#routine-message")).toContainText("Playing routine");
+  await pressed("side");
+  await page.locator("#routine-select").selectOption("Browser test");
+  await pressed("side");
+});
+
 test("exports a routine as a video", async ({ page }) => {
   test.skip(Boolean(process.env.CI), "Takes minutes without a graphics card, so it runs on a PC only.");
   await openApp(page);
@@ -103,6 +130,8 @@ test("does not keep an AI script that never builds", async ({ page }) => {
     asked += 1;
     return route.fulfill({ json: { script: "3 balls\nzzzz nonsense" } });
   });
+  await expect(page.locator("#ai-routine-prompt")).toBeHidden();
+  await page.getByText("AI routine prompt", { exact: true }).click();
   await page.locator("#ai-routine-prompt").fill("anything");
   await page.locator("#ai-routine-generate").evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.locator("#ai-routine-status")).toContainText("still has a mistake");

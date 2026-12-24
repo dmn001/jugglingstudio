@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Schedule, ThrowEvent } from "../core/types";
 import { BALL_DIAMETER_METRES, EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "./physicalModel";
-import { beginThrowBeatCache, endThrowBeatCache, cachedLaunchVelocity, eventAtBeat, isHoldEvent, throwContactBeat, throwReleaseBeat } from "./trajectory";
+import { beginThrowBeatCache, endThrowBeatCache, cachedLaunchVelocity, eventAtBeat, flightSeconds, isHoldEvent, throwContactBeat, throwReleaseBeat } from "./trajectory";
 import { sampleWorldThrow, walkingRoot } from "./bodyMotion";
 
 export type FlightCollision = {
@@ -36,9 +36,9 @@ export function collisionVelocities(a: THREE.Vector3, b: THREE.Vector3, normal: 
 export function flightVelocity(event: ThrowEvent, beat: number, spb: number, walking: boolean) {
   const tempo = event.secondsPerBeat ?? spb;
   const velocity = cachedLaunchVelocity(event, tempo);
-  velocity.y -= EARTH_GRAVITY_METRES_PER_SECOND_SQUARED * (beat - throwReleaseBeat(event)) * tempo;
+  velocity.y -= EARTH_GRAVITY_METRES_PER_SECOND_SQUARED * flightSeconds(event, beat, tempo);
   if (walking) velocity.add(walkingRoot(throwContactBeat(event)).sub(walkingRoot(throwReleaseBeat(event)))
-    .divideScalar((throwContactBeat(event) - throwReleaseBeat(event)) * tempo));
+    .divideScalar(flightSeconds(event, throwContactBeat(event), tempo)));
   return velocity;
 }
 

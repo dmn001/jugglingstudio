@@ -1,4 +1,5 @@
 import { buildContinuousRoutine, type ShowerTurn } from "./buildContinuousRoutine";
+import { clearBusyHands } from "./buildMixedRoutine";
 import { insertTurn, separateTransitionFlights } from "./insertTurn";
 import {
   buildTurnRoutine,
@@ -1527,14 +1528,32 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
   // Each line has its own tempo, and a throw keeps the tempo of the line it was
   // thrown in: the renderer stamps this as playback reaches each event, so the
   // build-time flight checks below have to agree with it.
-  for (const region of regions) {
-    for (const event of schedule.events) {
-      if (event.beat >= region.startBeat && event.beat < region.endBeat) {
-        event.secondsPerBeat = 60 / region.tempo;
-        event.lineSecondsPerBeat = event.secondsPerBeat;
-      }
-    }
+  // The clock plays the first line that holds a beat, which matters where a turn runs over a short
+  // line after it and their beats overlap.
+  const secondsPerBeatAt = (beat: number) => {
+    const region = regions.find(candidate => beat >= candidate.startBeat && beat < candidate.endBeat);
+    return region && 60 / region.tempo;
+  };
+  // It takes each tempo at a line's first beat, whatever is in the air.
+  const tempoChanges = [...new Set(regions.flatMap(region => [region.startBeat, region.endBeat]))]
+    .sort((a, b) => a - b)
+    .flatMap(beat => {
+      const secondsPerBeat = secondsPerBeatAt(beat);
+      return secondsPerBeat === undefined ? [] : [{ beat, secondsPerBeat }];
+    })
+    .filter((change, index, all) => change.secondsPerBeat !== all[index - 1]?.secondsPerBeat);
+  for (const event of schedule.events) {
+    const secondsPerBeat = secondsPerBeatAt(event.beat);
+    if (secondsPerBeat !== undefined) event.secondsPerBeat = event.lineSecondsPerBeat = secondsPerBeat;
+    if (isHoldEvent(event) || !Number.isFinite(event.catchBeat)) continue;
+    const during = tempoChanges.filter(change => change.beat > event.beat && change.beat < event.catchBeat);
+    if (during.length > 0) event.tempoChanges = during;
   }
+  // A turn's throws come down into the line after it. Where that line is synchronous, its hands
+  // throw a beat sooner than the turn left them time for: a club landed while the hand was
+  // still throwing the one before it, up to 1.1 m away, and jumped that far to reach it.
+  // The wait is long enough to come back up from a body throw or round from a backcross.
+  clearBusyHands(schedule.events.filter(event => Number.isFinite(event.catchBeat)), 0.6, release => release.synchronous === true);
   // Entering a new pattern changes which ball is where, so a line's throws would
   // otherwise pass straight through the previous line's airborne clubs. Give them
   // their own depth lanes, exactly as a live turn does for its own transition. The

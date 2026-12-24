@@ -1075,23 +1075,7 @@ summary {
 .preload-progress progress { width: 11rem; height: .35rem; accent-color: #55d2ff; }
 
 .control-note { color: #aebed0; font-size: .76rem; line-height: 1.5; }
-.ai-routine {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  margin: 0.55rem 0 0.45rem;
-  padding: 0.5rem;
-  border: 1px solid rgb(126 177 217 / 22%);
-  border-radius: 10px;
-  background: rgb(16 36 55 / 35%);
-}
-.ai-routine-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-}
-.ai-routine-head label { margin: 0; }
+.ai-routine > :not(summary) { margin-top: 0.35rem; }
 .ai-routine-provider {
   width: auto;
   padding: 0.15rem 0.35rem;
@@ -2111,11 +2095,6 @@ summary {
   color: #0b1929;
   background: #ffffff;
   border-color: #8fa6c0;
-}
-
-.app-shell.sidebar-light .control-panel .ai-routine {
-  background: #eef4fb;
-  border-color: #bccce0;
 }
 
 .app-shell.sidebar-light .control-panel .ai-routine-status {

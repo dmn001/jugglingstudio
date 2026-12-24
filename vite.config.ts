@@ -1,10 +1,12 @@
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { readyRoutines } from "./scripts/readyRoutines.mjs";
 import { buildRoutineMessages, extractRoutineScript } from "./src/core/routinePrompt";
 
 const git = (command: string) => execSync(command, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
@@ -85,6 +87,34 @@ function licencesEndpoint(): Plugin {
       // The Cloudflare plugin also builds the worker, which serves no files of its own.
       if (this.environment.name !== "client") return;
       this.emitFile({ type: "asset", fileName: "licenses.txt", source: licenceTexts() });
+    },
+  };
+}
+
+/**
+ * `virtual:ready-routines`: the built-in routines compiled ahead of time, a file each, and what
+ * the page needs to tell which is which. The dev server and GitHub's checks have none, and the
+ * page compiles a routine itself when it is picked, as it does one of the user's own.
+ */
+function readyRoutineFiles(): Plugin {
+  const name = "virtual:ready-routines";
+  let building = false;
+  return {
+    name: "ready-routines",
+    configResolved(config) {
+      building = config.command === "build" && !process.env.CI;
+    },
+    resolveId(id) {
+      return id === name ? `\0${name}` : undefined;
+    },
+    async load(id) {
+      if (id !== `\0${name}`) return undefined;
+      const made = building ? await readyRoutines() : [];
+      return `export default ${JSON.stringify(Object.fromEntries(made.map(({ id: act, data, ...rest }) => {
+        const fileName = `assets/routine-${createHash("sha256").update(data).digest("hex").slice(0, 12)}.json`;
+        this.emitFile({ type: "asset", fileName, source: data });
+        return [act, { ...rest, file: fileName }];
+      })))}`;
     },
   };
 }
@@ -197,6 +227,7 @@ export default defineConfig(({ command, mode }) => {
       ...(command === "build" && hasCloudflareConfig ? [cloudflare()] : []),
       appVersionEndpoint(),
       licencesEndpoint(),
+      readyRoutineFiles(),
       ...(command === "serve" ? [localAiDevEndpoint(mode)] : []),
     ],
     define: {

@@ -633,30 +633,7 @@ export function buildMixedRoutine(
     .filter((event) => Number.isFinite(event.catchBeat))
     .sort((a, b) => a.beat - b.beat);
 
-  // A hand holds one prop at a time, so it has to release its prop before the next
-  // one reaches it. A cadence change re-times a hand to throw again within a beat,
-  // which is tighter than a throw's ordinary dwell, so the incoming throw's dwell is
-  // shortened to clear the hand's own previous release. The clearance is a hand's
-  // width of time rather than a hair: two clubs meeting in one hand at the join is
-  // exactly what a clearance wide enough only to satisfy the arithmetic looks like.
-  const HAND_CLEARANCE_BEATS = 0.35;
-  const releasesByHand: Record<Hand, { beat: number; ball: number }[]> = { left: [], right: [] };
-  for (const event of scheduleEvents) {
-    if (isHoldEvent(event)) continue;
-    releasesByHand[event.sourceHand].push({ beat: throwReleaseBeat(event), ball: event.ballId });
-  }
-  for (const hand of ["left", "right"] as Hand[]) releasesByHand[hand].sort((a, b) => a.beat - b.beat);
-  for (const event of scheduleEvents) {
-    if (event.openingHold) continue;
-    // The ball's own throw at the catch beat is the same prop, not a previous release.
-    const previousRelease = releasesByHand[event.destinationHand]
-      .findLast(release => release.beat <= event.catchBeat + 1e-6 && release.ball !== event.ballId);
-    if (previousRelease === undefined) continue;
-    const clearance = previousRelease.beat + HAND_CLEARANCE_BEATS;
-    if (throwContactBeat(event) < clearance) {
-      event.dwellBeats = Math.max(0.15, event.catchBeat - clearance);
-    }
-  }
+  clearBusyHands(scheduleEvents);
 
   return {
     schedule: { ballCount, events: scheduleEvents, eventsByBall },
@@ -665,3 +642,31 @@ export function buildMixedRoutine(
   };
 }
 
+/**
+ * A hand holds one prop at a time, so it has to release its prop before the next
+ * one reaches it. A cadence change re-times a hand to throw again within a beat,
+ * which is tighter than a throw's ordinary dwell, so the incoming throw's dwell is
+ * shortened to clear the hand's own previous release. The clearance is a hand's
+ * width of time rather than a hair: two clubs meeting in one hand at the join is
+ * exactly what a clearance wide enough only to satisfy the arithmetic looks like.
+ * `after` picks the releases that are cleared this way, every one of them by default.
+ */
+export function clearBusyHands(events: ThrowEvent[], clearanceBeats = 0.35, after: (release: ThrowEvent) => boolean = () => true): void {
+  const releasesByHand: Record<Hand, { beat: number; event: ThrowEvent }[]> = { left: [], right: [] };
+  for (const event of events) {
+    if (isHoldEvent(event)) continue;
+    releasesByHand[event.sourceHand].push({ beat: throwReleaseBeat(event), event });
+  }
+  for (const hand of ["left", "right"] as Hand[]) releasesByHand[hand].sort((a, b) => a.beat - b.beat);
+  for (const event of events) {
+    if (event.openingHold) continue;
+    // The ball's own throw at the catch beat is the same prop, not a previous release.
+    const previousRelease = releasesByHand[event.destinationHand]
+      .findLast(release => release.beat <= event.catchBeat + 1e-6 && release.event.ballId !== event.ballId);
+    if (previousRelease === undefined || !after(previousRelease.event)) continue;
+    const clearance = previousRelease.beat + clearanceBeats;
+    if (throwContactBeat(event) < clearance) {
+      event.dwellBeats = Math.max(0.15, event.catchBeat - clearance);
+    }
+  }
+}

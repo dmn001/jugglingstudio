@@ -1089,7 +1089,7 @@ function pick(mix: [Species, number][], roll: number): Species {
  * The distant tree line: two staggered rows of foliage cards along the far hills, a few to each tree,
  * as a soft woodland ridge fading into the horizon haze.
  */
-function* addHorizonTrees(needles: THREE.BufferGeometry[], leaves: THREE.BufferGeometry[], random: () => number): Build<void> {
+export function* addHorizonTrees(needles: THREE.BufferGeometry[], leaves: THREE.BufferGeometry[], random: () => number): Build<void> {
   const conifersFrom = Math.PI - 1.4, conifersTo = Math.PI - 0.1;
   // Copses standing out in front on the slopes, then two unbroken rows behind, so the far woods
   // have near and far parts and a skyline that rises and falls.
@@ -1120,6 +1120,8 @@ function* addHorizonTrees(needles: THREE.BufferGeometry[], leaves: THREE.BufferG
           const up = (Math.floor(c / 3) - 1 + (random() - 0.5) * 0.5) * height * 0.3;
           const size = height * (0.42 + random() * 0.16);
           const at = new THREE.Vector3(centre.x + inward.z * across, centre.y + up, centre.z - inward.x * across);
+          // Each a step in front of the last: all in one plane, they flickered through each other as the camera moved.
+          at.addScaledVector(inward, c * 0.12);
           cards.add(at, inward, random() * Math.PI * 2, size, size, (p, normal, colour) => {
             normal.set(inward.x * 0.3, 0.82, inward.z * 0.3).normalize();
             const high = THREE.MathUtils.clamp((p.y - ground) / height, 0, 1);

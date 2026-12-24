@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { ThrowEvent } from "../core/types";
-import { isBallInHand, sampleThrow, throwContactBeat, throwReleaseBeat } from "./trajectory";
+import { flightProgress, isBallInHand, sampleThrow, throwContactBeat, throwReleaseBeat } from "./trajectory";
 
 /**
  * Where the juggler goes while juggling. Both ways of moving start where the juggler
@@ -282,7 +282,7 @@ export function sampleWorldThrow(event: ThrowEvent, beat: number, secondsPerBeat
   if (isBallInHand(event, beat)) return target.add(walkingRoot(beat));
   const release = throwReleaseBeat(event);
   const contact = throwContactBeat(event);
-  const progress = THREE.MathUtils.clamp((beat - release) / (contact - release), 0, 1);
+  const progress = THREE.MathUtils.clamp(flightProgress(event, beat), 0, 1);
   // A throw is aimed at the future catch location at release. Linear horizontal
   // travel keeps world-space flight ballistic as the juggler changes direction.
   return target.add(walkingRoot(release).lerp(walkingRoot(contact), progress));

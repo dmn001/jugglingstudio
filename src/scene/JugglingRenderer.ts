@@ -9,7 +9,7 @@ import { createNumberLabel, drawNumberLabel } from "./numberLabel";
 import { throwLabelColours } from "./throwLabelColours";
 import type { ImportedClip } from "../simulation/importedMotion";
 import type { ThrowStyle } from "../core/types";
-import { sampleScheduledFacing, sampleScheduledPirouette, scheduledTurnStands, scheduledTurns } from "../core/buildFiveUp360";
+import { sampleScheduledFacing, sampleScheduledPirouette, scheduledTurnStands, scheduledTurns, type FiveUp360 } from "../core/buildFiveUp360";
 
 import { findFlightCollision, separateStyleSwitch } from "../simulation/collisions";
 import { findShapeCollision } from "../simulation/propShapes";
@@ -51,6 +51,8 @@ import {
   eventAtBeat,
   isBallInHand,
   applyThrowStyle,
+  flightBeatAt,
+  flightProgress,
   refreshNextStyles,
   styleNewThrows,
   isHoldEvent,
@@ -102,6 +104,7 @@ import {
   queuedTurnZoomAmount,
   stepOrbitFrameEase,
 } from "./cameraMotion";
+import { planRoutineZoom, routineZoomAt, type RoutineZoom } from "./routineZoom";
 
 /** A location's scene, and the image-based light made from it. */
 interface BuiltLocation {
@@ -318,11 +321,13 @@ export class JugglingRenderer {
   /** Every line of the routine that owns the camera, for one steady framing across all of them. */
   private routineFramingLines?: FramingLine[];
 
-  /** The routine line whose fit the whole routine is framed on, worked out once per routine and shape. */
-  private steadyFramingCache?: { aspect: number; line: FramingLine };
+  /** Where the routine's camera stands close and where it goes out, worked out once per routine and shape. */
+  private routineZoomCache?: { aspect: number; zoom: RoutineZoom };
+  /** The zoom the camera was last fitted to, so it is fitted again only as that changes. */
+  private routineZoomShown?: { line: number; amount: number };
 
   /**
-   * That line's frame, per view direction and shape, measured once. A throw's tempo is
+   * A line's frame, per view direction and shape, measured once. A throw's tempo is
    * stamped again when the clock jumps past it (a scrub, say), which made a re-measured
    * line look taller and pulled the steady shot out.
    */
@@ -366,6 +371,8 @@ export class JugglingRenderer {
   private lastUserZoomAt = -Infinity;
   private wideAutoZooming = false;
   private wideReturnDistance = 0;
+  /** The direction the camera was last fitted from, which a turn's zoom or a routine's keeps. */
+  private fittedBack?: THREE.Vector3;
   private lastFrameZoomDistance = 0;
   private readonly wideReturnTarget = new THREE.Vector3();
   private outgoingByHand = { left: [] as Schedule["events"], right: [] as Schedule["events"] };
@@ -933,6 +940,11 @@ export class JugglingRenderer {
     // dropdown - has to re-fit the line the routine is on, not the whole
     // look-ahead horizon, which reaches into the lines after it.
     if (line !== undefined) this.routineLine = line;
+    this.fitView(ease);
+  }
+
+  /** Re-fits this camera alone; `reframe` fits the second view's too. */
+  private fitView(ease: boolean, back = this.viewBackDirection(this.cameraView)): void {
     if (this.cameraView === "first-person" || this.cameraView === "drone") return;
     // A camera the viewer has aimed stays aimed; choosing a view or a pattern re-fits it.
     if (this.userAimedCamera) return;
@@ -946,11 +958,12 @@ export class JugglingRenderer {
     const orbiting = this.controls.autoRotate
       ? this.camera.position.clone().sub(this.controls.target).normalize()
       : undefined;
-    this.applyFraming(this.viewAdjustment?.back ?? orbiting ?? this.viewBackDirection(this.cameraView), ease);
+    this.applyFraming(this.viewAdjustment?.back ?? orbiting ?? back, ease);
   }
 
   private applyFraming(back: THREE.Vector3, ease = false): void {
     const { position, target, distance } = this.computeFraming(back, true);
+    this.fittedBack = back.clone();
 
     this.camera.up.set(0, 1, 0);
 
@@ -1010,10 +1023,11 @@ export class JugglingRenderer {
     const adjustment = adjusted ? this.viewAdjustment : undefined;
     const back = adjustment?.back ?? viewBack;
 
-    // A routine is framed once, on its widest line, and held: re-fitting every line
-    // zoomed the camera in and out at each line change, from 5.6 m for a 5-club cascade
-    // to 7.7 m for 744 and back. Turns still widen the shot while their throws are up.
-    const steady = this.steadyRoutineFraming();
+    // A routine is held on one fit, going out only for lines much taller than the rest (see
+    // planRoutineZoom): re-fitting every line zoomed the camera in and out at each line change,
+    // from 5.6 m for a 5-club cascade to 7.7 m for 744 and back. Turns still widen the shot
+    // while their throws are up.
+    const steady = this.routineFrameSize(back);
     const line = this.routineLine;
 
     // A routine section is framed on its own pattern: the turn's seven- and
@@ -1029,13 +1043,13 @@ export class JugglingRenderer {
       !line || steady !== undefined,
       line?.secondsPerBeat,
     );
-    // Held at the widest line's size, centred where the juggler is on this line.
+    // Held at the routine's own size, centred where the juggler is on this line.
     // Fetching dropped props, the juggler may be metres from the pattern, and its throws are
     // not happening: frame the juggler alone rather than the height of the pattern.
     const fetching = this.fetchFollow !== undefined;
     const size = fetching
       ? { minY: 0, maxY: 2.15, width: 1.6, horizontalCentre: this.juggler.group.position.clone().setY(0) }
-      : steady ? this.steadyFrameSize(back, steady) : framing;
+      : steady ?? framing;
 
     // A Juggling Lab cast can stand at very different depths, so it is fitted point
     // by point at each performer's own distance; a procedural pattern keeps the
@@ -1178,9 +1192,10 @@ export class JugglingRenderer {
         const releaseBeat = throwReleaseBeat(event);
         const contactBeat = throwContactBeat(event);
         if (
+          // A line that follows a turn starts with throws of its own, while the turn's land.
           moves.some(move =>
             releaseBeat >= move.launchStartBeat &&
-            releaseBeat < move.resumeBeat + move.ballCount
+            (beatRange !== undefined ? event.beat < move.resumeBeat - 1e-6 : releaseBeat < move.resumeBeat + move.ballCount)
           )
         ) {
           continue;
@@ -1209,10 +1224,7 @@ export class JugglingRenderer {
         const velocity = eventVelocity(event, spb, false);
 
         const apexBeat = THREE.MathUtils.clamp(
-          releaseBeat +
-            Math.max(0, velocity.y) /
-              EARTH_GRAVITY_METRES_PER_SECOND_SQUARED /
-              spb,
+          flightBeatAt(event, Math.max(0, velocity.y) / EARTH_GRAVITY_METRES_PER_SECOND_SQUARED, spb),
           releaseBeat,
           contactBeat,
         );
@@ -1262,7 +1274,9 @@ export class JugglingRenderer {
     this.turnZoomActive = false;
     if (!this.wideAutoZooming) return;
 
-    const currentBack = this.camera.position.clone().sub(this.controls.target).normalize();
+    const currentBack = this.fittedBack && !this.userAimedCamera
+      ? this.fittedBack
+      : this.camera.position.clone().sub(this.controls.target).normalize();
 
     this.wideAutoZooming = false;
     this.frameEase = {
@@ -1304,7 +1318,21 @@ export class JugglingRenderer {
     return fits;
   }
 
-  private updateWideTurnCamera(beat: number, secondsPerBeat: number): void {
+  /** When a turn's throws are all down: a round of catches after it, or later where a shower's tall ones still hang. */
+  private turnLandedBeat(move: FiveUp360): number {
+    let landed = this.turnLandedBeats.get(move);
+    if (landed === undefined) {
+      landed = move.resumeBeat + move.ballCount;
+      for (const event of this.schedule?.events ?? []) {
+        if (event.beat >= move.launchStartBeat && event.beat < move.resumeBeat && Number.isFinite(event.catchBeat)) landed = Math.max(landed, event.catchBeat);
+      }
+      this.turnLandedBeats.set(move, landed);
+    }
+    return landed;
+  }
+  private readonly turnLandedBeats = new WeakMap<FiveUp360, number>();
+
+  private updateWideTurnCamera(beat: number, secondsPerBeat: number, moveSeconds: number): void {
     if (!this.schedule) return;
     const transitionSeconds = 0.7;
     const transitionBeats = transitionSeconds / Math.max(secondsPerBeat, 0.001);
@@ -1321,7 +1349,7 @@ export class JugglingRenderer {
       .sort((a, b) => a.launchStartBeat - b.launchStartBeat);
 
     const turn = moves.find(
-      move => move.resumeBeat + move.ballCount + transitionBeats >= beat,
+      move => this.turnLandedBeat(move) + transitionBeats >= beat,
     );
     if (turn === undefined) {
       this.easeBackToFrame();
@@ -1337,10 +1365,10 @@ export class JugglingRenderer {
     // here ends at this turn's catch round.
     const queue = moves.filter(
       move => move.launchStartBeat >= turn.launchStartBeat &&
-        move.launchStartBeat < turn.resumeBeat + turn.ballCount,
+        move.launchStartBeat < this.turnLandedBeat(turn),
     );
     const queueEnd = Math.max(
-      ...queue.map(move => move.resumeBeat + move.ballCount),
+      ...queue.map(move => this.turnLandedBeat(move)),
     );
     const amount = queuedTurnZoomAmount(
       beat,
@@ -1357,7 +1385,7 @@ export class JugglingRenderer {
 
       transitionSeconds,
 
-      Math.max(...queue.map(move => move.ballCount)) * secondsPerBeat,
+      (queueEnd - Math.max(...queue.map(move => move.resumeBeat))) * secondsPerBeat,
     );
     if (amount <= 0) {
       this.easeBackToFrame();
@@ -1367,7 +1395,10 @@ export class JugglingRenderer {
     // A camera already wide enough for the turn - or easing to a frame that is - is left
     // as it is. This is decided once, as the turn's zoom would start; a dolly already under
     // way keeps going. Letting go of the turn camera's claim lets a pending ease finish.
-    if (!this.turnZoomActive && this.turnFitsViewAt !== turn.launchStartBeat &&
+    // Not while the routine's own zoom is on its way back in, which would cut the turn's throws off.
+    const zoom = this.routineZoom();
+    const staysOut = !zoom || routineZoomAt(zoom, queueEnd).amount >= routineZoomAt(zoom, beat).amount;
+    if (!this.turnZoomActive && staysOut && this.turnFitsViewAt !== turn.launchStartBeat &&
         this.turnFitsCurrentView(turn.launchStartBeat - 0.25, queueEnd)) {
       this.turnFitsViewAt = turn.launchStartBeat;
     }
@@ -1383,8 +1414,13 @@ export class JugglingRenderer {
       this.wideAutoZooming = true;
     }
 
-    // Use current camera direction to allow manual rotation during turns
+    // Use current camera direction to allow manual rotation during turns. Left alone, it goes on
+    // round to the side the line after a 180 is watched from.
     const currentBack = this.camera.position.clone().sub(this.controls.target).normalize();
+    if (this.fittedBack && !this.userAimedCamera) {
+      stepOrbitFrameEase(currentBack, new THREE.Vector3(), this.fittedBack, new THREE.Vector3(), dampingAlpha(moveSeconds, 5));
+      currentBack.normalize();
+    }
 
     // Allow user to zoom during turn, updating the base distance if they do
 
@@ -1431,11 +1467,15 @@ export class JugglingRenderer {
     const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
     const expandedTarget = framing.horizontalCentre.clone();
     expandedTarget.y = framing.minY + 0.975 * expandedDistance * tangent;
-    const target = this.wideReturnTarget.clone().lerp(expandedTarget, amount);
+    // Followed rather than set: a turn that starts while the camera is still on its way somewhere
+    // else, or straight after another turn, would jump to its own zoom in one frame.
+    const follow = dampingAlpha(moveSeconds, 10);
+    const target = this.controls.target.clone()
+      .lerp(this.wideReturnTarget.clone().lerp(expandedTarget, amount), follow);
     const distance = THREE.MathUtils.lerp(
-      this.wideReturnDistance,
-      expandedDistance,
-      amount,
+      currentActualDistance,
+      THREE.MathUtils.lerp(this.wideReturnDistance, expandedDistance, amount),
+      follow,
     );
     this.controls.target.copy(target);
     this.camera.position.copy(target).addScaledVector(currentBack, distance);
@@ -1458,7 +1498,7 @@ export class JugglingRenderer {
       const spb = event.secondsPerBeat ?? this.lastSecondsPerBeat;
       const velocity = eventVelocity(event, spb, false);
       const apexBeat = THREE.MathUtils.clamp(
-        releaseBeat + Math.max(0, velocity.y) / EARTH_GRAVITY_METRES_PER_SECOND_SQUARED / spb,
+        flightBeatAt(event, Math.max(0, velocity.y) / EARTH_GRAVITY_METRES_PER_SECOND_SQUARED, spb),
         releaseBeat,
         contactBeat,
       );
@@ -1837,7 +1877,8 @@ export class JugglingRenderer {
     this.routineLine = undefined;
     this.userAimedCamera = false;
     this.routineFramingLines = undefined;
-    this.steadyFramingCache = undefined;
+    this.routineZoomCache = undefined;
+    this.routineZoomShown = undefined;
     this.steadyFrameSizes.clear();
 
     if (this.fetchFollow) this.easeFromFetch = true;
@@ -2033,9 +2074,8 @@ export class JugglingRenderer {
     if (this.propType === "ring") return RING_FLIGHT_ORIENTATION;
     const { clubReleaseQuaternion, clubCatchQuaternion, clubFlightPlaneNormal: normal, clubCatchEvent } = this.balls[event.ballId].userData;
     if (clubCatchEvent !== event || !clubReleaseQuaternion || !clubCatchQuaternion || !normal) return undefined;
-    const release = throwReleaseBeat(event);
     return sampleClubFlightOrientation(
-      clubReleaseQuaternion, clubCatchQuaternion, normal, (beat - release) / (throwContactBeat(event) - release),
+      clubReleaseQuaternion, clubCatchQuaternion, normal, flightProgress(event, beat),
       clubFlightTurns(event.value, event.style, event.patternBallCount, event.spin), new THREE.Quaternion(), turnsForwardToCatch(event),
     );
   }
@@ -2697,7 +2737,7 @@ export class JugglingRenderer {
               // Flight rotation logic
 
               const flightDuration = throwContactBeat(event) - throwReleaseBeat(event);
-              const t = (beat - throwReleaseBeat(event)) / flightDuration;
+              const t = flightProgress(event, beat);
               if (this.propType === "club") {
                 let releaseQuat = ball.userData.clubReleaseQuaternion as THREE.Quaternion | undefined;
                 if (!releaseQuat) {
@@ -3092,8 +3132,9 @@ export class JugglingRenderer {
         }
       }
       if (this.usesWideTurnCamera()) {
-        this.updateWideTurnCamera(beat, secondsPerBeat);
+        this.updateWideTurnCamera(beat, secondsPerBeat, deltaBeats > 0 && deltaBeats <= 2 ? deltaSeconds : Infinity);
       }
+      this.followRoutineZoom(deltaBeats <= 0 || deltaBeats > 2);
       this.controls.update();
       // A location with uneven ground (the lawn) keeps the camera above it, so a low orbit
       // or a wide shot never dips under the landscape and sees it from below.
@@ -4195,34 +4236,67 @@ export class JugglingRenderer {
   public setRoutineLines(lines: FramingLine[] | undefined): void {
     this.mirror?.setRoutineLines(lines);
     this.routineFramingLines = lines && lines.length > 0 ? lines.map(line => ({ ...line })) : undefined;
-    this.steadyFramingCache = undefined;
+    this.routineZoomCache = undefined;
+    this.routineZoomShown = undefined;
     this.steadyFrameSizes.clear();
   }
 
-  /**
-   * The routine line that needs the widest shot, by the front view's own fit with the
-   * turns' throws left to the turn camera. Its fit holds every other line too.
-   */
-  private steadyRoutineFraming(): FramingLine | undefined {
+  /** Where the routine's camera stands close and where it goes out, by the front view's own fits. */
+  private routineZoom(): RoutineZoom | undefined {
     const lines = this.routineFramingLines;
-    if (!lines || this.imported) return undefined;
-    if (this.steadyFramingCache?.aspect === this.camera.aspect) return this.steadyFramingCache.line;
+    if (!lines || !this.schedule || this.imported) return undefined;
+    if (this.routineZoomCache?.aspect === this.camera.aspect) return this.routineZoomCache.zoom;
     const front = this.viewBackDirection("front");
-    let widest: { line: FramingLine; distance: number } | undefined;
-    for (const line of lines) {
-      if (!(line.end > line.start)) continue;
+    const { events } = this.schedule;
+    // The turns' throws are left to the turn camera.
+    const zoom = planRoutineZoom(lines.map(line => {
       const framing = this.getPatternFraming(front, { start: line.start, end: line.end }, true, line.secondsPerBeat);
-      const distance = fitPerspectiveFrame(framing.minY, framing.maxY, framing.width, this.camera.fov, this.camera.aspect).distance;
-      if (!widest || distance > widest.distance) widest = { line, distance };
-    }
-    if (!widest) return undefined;
-    this.steadyFramingCache = { aspect: this.camera.aspect, line: widest.line };
-    return widest.line;
+      const catches = events.filter(event => event.beat >= line.start && event.beat < line.end && Number.isFinite(event.catchBeat));
+      return {
+        ...line,
+        secondsPerBeat: line.secondsPerBeat ?? this.lastSecondsPerBeat,
+        lastCatch: catches.reduce((last, event) => Math.max(last, event.catchBeat), line.end),
+        distance: fitPerspectiveFrame(framing.minY, framing.maxY, framing.width, this.camera.fov, this.camera.aspect).distance,
+      };
+    }));
+    this.routineZoomCache = { aspect: this.camera.aspect, zoom };
+    return zoom;
   }
 
-  /** The steady line's frame along a view direction, measured once per direction and shape. */
-  private steadyFrameSize(back: THREE.Vector3, line: FramingLine): { minY: number; maxY: number; width: number; horizontalCentre: THREE.Vector3 } {
-    const key = `${this.walking ? 1 : 0}|${this.camera.aspect.toFixed(4)}|${back.x.toFixed(3)},${back.y.toFixed(3)},${back.z.toFixed(3)}`;
+  /** The frame a routine is held on from a direction, part-way between two while the camera goes out or back. */
+  private routineFrameSize(back: THREE.Vector3): { minY: number; maxY: number; width: number; horizontalCentre: THREE.Vector3 } | undefined {
+    const zoom = this.routineZoom();
+    if (!zoom) return undefined;
+    const usual = this.steadyFrameSize(back, this.routineFramingLines![zoom.usual], zoom.usual);
+    const { line, amount } = routineZoomAt(zoom, this.previousBeat);
+    if (amount === 0) return usual;
+    const wide = this.steadyFrameSize(back, this.routineFramingLines![line], line);
+    return {
+      minY: THREE.MathUtils.lerp(usual.minY, wide.minY, amount),
+      maxY: THREE.MathUtils.lerp(usual.maxY, wide.maxY, amount),
+      width: THREE.MathUtils.lerp(usual.width, wide.width, amount),
+      horizontalCentre: usual.horizontalCentre.clone().lerp(wide.horizontalCentre, amount),
+    };
+  }
+
+  /** Moves the camera out for a routine's high throws and back in after them; a jump goes straight there. */
+  private followRoutineZoom(jumped: boolean): void {
+    const zoom = this.routineZoom();
+    if (!zoom || this.fetchFollow) return;
+    const shown = this.routineZoomShown;
+    const next = routineZoomAt(zoom, this.previousBeat);
+    this.routineZoomShown = next;
+    if (!shown || (shown.amount === next.amount && (shown.line === next.line || next.amount === 0))) return;
+    // From where it was last fitted: the front view's own direction turns with a spin under way.
+    // Fitting claims the camera for a turn's zoom, which holds the fit back until the turn is done.
+    const turning = this.wideAutoZooming;
+    this.fitView(!jumped, this.fittedBack);
+    this.wideAutoZooming = turning;
+  }
+
+  /** A line's frame along a view direction, measured once per direction and shape. */
+  private steadyFrameSize(back: THREE.Vector3, line: FramingLine, index: number): { minY: number; maxY: number; width: number; horizontalCentre: THREE.Vector3 } {
+    const key = `${index}|${this.walking ? 1 : 0}|${this.camera.aspect.toFixed(4)}|${back.x.toFixed(3)},${back.y.toFixed(3)},${back.z.toFixed(3)}`;
     let size = this.steadyFrameSizes.get(key);
     if (!size) {
       const framing = this.getPatternFraming(back, { start: line.start, end: line.end }, true, line.secondsPerBeat);
@@ -4286,10 +4360,9 @@ export class JugglingRenderer {
     const source = this.zoomSourceView();
 
     if (this.imported || source === undefined) return undefined;
-    // A routine framed steadily matches its source view's steady frame, line after line.
-    const steady = this.steadyRoutineFraming();
-    if (steady) {
-      const size = this.steadyFrameSize(this.viewBackDirection(source), steady);
+    // A routine matches its source view's own frame, line after line.
+    const size = this.routineFrameSize(this.viewBackDirection(source));
+    if (size) {
       return fitPerspectiveFrame(size.minY, size.maxY, size.width, this.camera.fov, this.camera.aspect).distance;
     }
 

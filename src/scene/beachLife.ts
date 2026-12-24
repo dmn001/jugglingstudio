@@ -1,3 +1,4 @@
+import { EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "../simulation/physicalModel";
 import * as THREE from "three";
 import { swashEdge } from "../simulation/waveTiming";
 import { blobs, PLAN_LENGTH, seededRandom, spellAt } from "./parkLife";
@@ -91,13 +92,17 @@ function createDolphins(seaLevel: number): { group: THREE.Group; update(seconds:
       const breath = Math.floor(local / period);
       const v = local / period - breath;
       const leap = hash(pass * 31 + index, breath) > 0.86;
-      const span = leap ? 0.5 : 0.36;
       const depth = 1.25;
       const height = leap ? 1.5 : 0.1;
+      // A leap rises and falls under gravity; the others only roll through the surface.
+      const airborne = 2 * Math.sqrt(2 * (depth + height) / EARTH_GRAVITY_METRES_PER_SECOND_SQUARED);
+      const span = leap ? airborne / period : 0.36;
       if (v < span) {
         const w = v / span;
-        const y = seaLevel - depth + (depth + height) * Math.sin(Math.PI * w);
-        const climb = ((depth + height) * Math.PI * Math.cos(Math.PI * w)) / (span * period);
+        const arch = leap ? 4 * w * (1 - w) : Math.sin(Math.PI * w);
+        const slope = leap ? 4 - 8 * w : Math.PI * Math.cos(Math.PI * w);
+        const y = seaLevel - depth + (depth + height) * arch;
+        const climb = ((depth + height) * slope) / (span * period);
         const pitch = Math.atan2(climb, POD_SPEED);
         at.set(x, y, z);
         rotation.setFromEuler(euler.set(0, direction === 1 ? 0 : Math.PI, pitch));

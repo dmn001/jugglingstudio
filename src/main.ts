@@ -36,7 +36,9 @@ import { ROUTINES_STORAGE_KEY, RoutineStore, type RoutineChanges } from "./core/
 import { requestCheckedRoutine, routineProblem } from "./core/aiRoutine";
 import shippedRoutinesText from "./routines.json?raw";
 import { buildTransitionRoutine } from "./core/buildTransitionRoutine";
-import { RoutineCompiler, type RoutineActSettings } from "./core/routineCompiler";
+import { actCompileSettings, routineBuildKey, RoutineCompiler, type RoutineActSettings } from "./core/routineCompiler";
+import { readyRoutineId, textHash, unpackRoutine } from "./core/readyRoutine";
+import readyRoutines from "virtual:ready-routines";
 import { buildCopyableAiPrompt } from "./core/routinePrompt";
 import { splitRoutineActs, type RoutineActSpec } from "./core/splitRoutineActs";
 import { parseSiteswap } from "./core/parseSiteswap";
@@ -240,6 +242,19 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
 
       <details class="panel-section" data-section="routine" data-procedural-control open>
         <summary class="panel-heading">Routine</summary>
+        <details class="library ai-routine" data-section="ai">
+          <summary>AI routine prompt</summary>
+          <select id="ai-routine-provider" class="ai-routine-provider" aria-label="AI provider" hidden>
+            <option value="workers-ai">Workers AI</option>
+            <option value="deepseek">DeepSeek</option>
+          </select>
+          <textarea id="ai-routine-prompt" aria-label="AI routine prompt" rows="3" placeholder="e.g. 5 clubs, backcrosses, 360 into gym, singles" autocomplete="off"></textarea>
+          <div class="ai-routine-actions">
+            <button type="button" id="ai-routine-generate" class="primary" title="Generate a routine script from your prompt and play it">Generate</button>
+            <button type="button" id="ai-routine-copy" title="Copy the full routine spec + your prompt to paste into ChatGPT, Claude, or Gemini">Copy prompt</button>
+          </div>
+          <p id="ai-routine-status" class="ai-routine-status" role="status" hidden></p>
+        </details>
         <label for="routine-select" title="Your saved routines first, then the built-in ones grouped by object count. Built-in routines are read-only: Save keeps an edit under a name of your own.">Routines</label>
         <div class="routine-picker">
           <select id="routine-select" title="Your saved routines first, then the built-in ones grouped by object count. Built-in routines are read-only: Save keeps an edit under a name of your own.">
@@ -247,6 +262,14 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           </select>
           <span id="routine-edited" hidden title="Edited since it was saved - press Save to keep the change">*</span>
           <input type="file" id="import-routines" accept=".json,application/json" style="display:none" />
+        </div>
+        <div class="button-row">
+          <button type="button" id="play-routine" class="primary grow">Play Routine</button>
+          <button type="button" id="pause-routine" class="grow" hidden>Pause</button>
+        </div>
+        <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; align-items: center; display: none;" id="routine-timeline-container">
+          <input type="range" id="routine-timeline" min="0" max="100" value="0" step="0.1" style="flex: 1; cursor: pointer;" />
+          <span id="routine-length" class="routine-length" title="How long the routine runs: every line runs at its own tempo"></span>
         </div>
         <div class="button-row routine-steps">
           <button type="button" id="routine-prev" aria-label="Previous routine">Previous</button>
@@ -263,21 +286,6 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
               <button type="button" id="delete-routine" role="menuitem" class="danger" title="Delete the selected routine">Delete routine</button>
             </div>
           </details>
-        </div>
-        <div class="ai-routine">
-          <div class="ai-routine-head">
-            <label for="ai-routine-prompt">AI routine prompt</label>
-            <select id="ai-routine-provider" class="ai-routine-provider" aria-label="AI provider" hidden>
-              <option value="workers-ai">Workers AI</option>
-              <option value="deepseek">DeepSeek</option>
-            </select>
-          </div>
-          <textarea id="ai-routine-prompt" rows="3" placeholder="e.g. 5 clubs, backcrosses, 360 into gym, singles" autocomplete="off"></textarea>
-          <div class="ai-routine-actions">
-            <button type="button" id="ai-routine-generate" class="primary" title="Generate a routine script from your prompt and play it">Generate</button>
-            <button type="button" id="ai-routine-copy" title="Copy the full routine spec + your prompt to paste into ChatGPT, Claude, or Gemini">Copy prompt</button>
-          </div>
-          <p id="ai-routine-status" class="ai-routine-status" role="status" hidden></p>
         </div>
         <div id="script-home">
         <div id="script-panel">
@@ -299,18 +307,10 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         </div>
         </div>
         </div>
-        <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; align-items: center; display: none;" id="routine-timeline-container">
-          <input type="range" id="routine-timeline" min="0" max="100" value="0" step="0.1" style="flex: 1; cursor: pointer;" />
-          <span id="routine-length" class="routine-length" title="How long the routine runs: every line runs at its own tempo"></span>
-        </div>
         <label for="trick-list-toggle" class="check-row" title="List each routine line over the video as it lands">
           <input type="checkbox" id="trick-list-toggle" />
           <span>Show the trick list</span>
         </label>
-        <div class="button-row">
-          <button type="button" id="play-routine" class="primary grow">Play Routine</button>
-          <button type="button" id="pause-routine" class="grow" hidden>Pause</button>
-        </div>
       </details>
 
       <details class="panel-section" data-section="export">
@@ -4786,9 +4786,22 @@ function loadBuiltinRoutines(): void {
   }
   builtinRoutines = Object.fromEntries(shipped.map(routine => [routine.name, routine]));
   // Older versions copied the shipped routines into storage. Those copies, edited or
-  // not, give way to the built-in of the same name, so a name means one routine.
-  const copies = Object.keys(routineStore.routines).filter(name => builtinRoutines[name]);
-  if (copies.length > 0) routineStore.change(new Map(copies.map(name => [name, undefined])));
+  // not, give way to the built-in of the same name, so a name means one routine. Otherwise it
+  // is the user's own, saved before a built-in took its name: it is kept, under a new one.
+  let copiedByOlderVersion = false;
+  try {
+    copiedByOlderVersion = localStorage.getItem(ROUTINES_BUILTIN_KEY) !== null;
+  } catch (e) {
+    // Ignore storage errors
+  }
+  const changes = new Map<string, string | undefined>();
+  for (const { name, script } of Object.values(routineStore.routines).filter(routine => builtinRoutines[routine.name])) {
+    changes.set(name, undefined);
+    if (!copiedByOlderVersion && script !== builtinRoutines[name].script) {
+      changes.set(copyNameFor(name, [...allRoutineNames(), ...changes.keys()]), script);
+    }
+  }
+  if (changes.size > 0) routineStore.change(changes);
   try {
     localStorage.removeItem(ROUTINES_BUILTIN_KEY);
   } catch (e) {
@@ -4910,6 +4923,12 @@ secondViewSelect.addEventListener("change", () => {
 function pickRoutine(selected: string): void {
   addressRoutineHash = "";
   leaveRoutinePlayback();
+  // The built-in routines are demos, so each opens from the front whatever view the last one was
+  // left on. A view picked after that is kept, through a replay too.
+  if (builtinRoutines[selected]) {
+    releaseScriptCamera();
+    applyCameraView("front");
+  }
   // Picking a routine loads its saved copy, so the draft follows it.
   loadRoutineIntoEditor(selected);
   rememberRoutineDraft();
@@ -5346,7 +5365,20 @@ aiCopyBtn.addEventListener("click", () => {
  * second; it now runs in a worker, and saved routines are compiled ahead of time,
  * so pressing Play Routine is instant.
  */
-const routineCompiler = new RoutineCompiler();
+const routineCompiler = new RoutineCompiler((script, settings) => {
+  const made = readyRoutines[readyRoutineId(script, settings.propType!)];
+  if (made?.key !== textHash(routineBuildKey(script, settings))) return undefined;
+  return fetch(`${import.meta.env.BASE_URL}${made.file}`)
+    .then(response => response.ok ? response.text() : Promise.reject(new Error(`${made.file}: ${response.status}`)))
+    .then(unpackRoutine);
+});
+
+/** The catch width an act is juggled at: a built-in one's was worked out by the build. */
+function actCatchWidthCm({ script, prop }: Pick<RoutineActSpec, "script" | "prop">): number | undefined {
+  const made = readyRoutines[readyRoutineId(script, prop)];
+  return made ? made.catchWidthCm : routineCatchWidthCm(script, prop);
+}
+
 // The picker groups by object count, which only a build knows: every finished build
 // hands its count over, the background warm-ups included.
 routineCompiler.setCompiledListener(noteRoutineBallCount);
@@ -5363,15 +5395,22 @@ function forgetBuiltRoutine(): void {
  * Compiles the routine in the editor now, so pressing Play Routine is instant.
  */
 function warmSelectedRoutine(): void {
+  const [act] = splitRoutineActs(routineEditor.value, currentProp());
+  if (act && readyRoutines[readyRoutineId(act.script, act.prop)]) {
+    void routineCompiler.compile(act.script, actSettings(act)).catch(() => undefined);
+    return;
+  }
   routineCompiler.warmNext(routineEditor.value);
 }
 
 /**
- * Compiles the saved routines in the background, so playing one is instant. The
- * build happens in a worker, so this costs the page no time.
+ * Compiles the user's saved routines in the background, so playing one is instant and the
+ * picker learns its object count. The build happens in a worker, so this costs the page no
+ * time. The built-in ones carry their counts, and are only built when one is picked: all of
+ * them at every start was most of a minute's work.
  */
 function warmSavedRoutines(): void {
-  routineCompiler.warmAll([...Object.values(routineStore.routines), ...Object.values(builtinRoutines)].map(routine => routine.script));
+  routineCompiler.warmAll(Object.values(routineStore.routines).map(routine => routine.script));
 }
 
 /**
@@ -5420,10 +5459,7 @@ async function playRoutine(script: string, play = true): Promise<void> {
 
 /** The settings playRoutineAct puts on the stage for an act, for building it before then. */
 function actSettings(act: RoutineActSpec): RoutineActSettings {
-  const width = routineCatchWidthCm(act.script, act.prop);
-  return width === undefined
-    ? { propType: act.prop }
-    : { propType: act.prop, catchWidth: width / 100, releaseWidth: 0.22, crossingSpacing: 0.01, dwell: 0 };
+  return actCompileSettings(act.prop, actCatchWidthCm(act));
 }
 
 async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act.script): Promise<void> {
@@ -5449,7 +5485,7 @@ async function playRoutineAct(act: RoutineActSpec, play = true, fullScript = act
   // The prop change loads the pattern in the siteswap box, which sets the catch width for
   // that pattern; a routine is set up for its own lines instead, before the build, which is
   // checked at the width it will be juggled at.
-  const routineWidth = routineCatchWidthCm(script, currentProp());
+  const routineWidth = actCatchWidthCm({ script, prop: currentProp() });
   if (routineWidth !== undefined) {
     applySlider("catch-width", String(routineWidth));
     // Any preset that pattern needed is not the routine's: a line that needs one carries it
@@ -6185,7 +6221,7 @@ async function exportRoutineVideo(): Promise<void> {
         propSelect.value = act.spec.prop;
         renderer.setPropType(act.spec.prop);
       }
-      const actWidth = routineCatchWidthCm(act.spec.script, act.spec.prop);
+      const actWidth = actCatchWidthCm(act.spec);
       if (actWidth !== undefined) applySlider("catch-width", String(actWidth));
       setRoutineCompetence(routineCompetence(act.spec.script));
       activeRoutineLines = act.lines;

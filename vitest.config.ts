@@ -7,6 +7,8 @@ import { defineConfig } from "vitest/config";
  */
 const slow = [
   "tests/builtinRoutines.test.ts",
+  "tests/builtinRoutinesSixSeven.test.ts",
+  "tests/builtinRoutinesEightUp.test.ts",
   "tests/buildRoutineScript.test.ts",
   "tests/turnHandClearance.test.ts",
   "tests/presetPatterns.test.ts",

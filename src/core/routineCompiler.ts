@@ -11,7 +11,6 @@ import {
   catchWidth,
   crossingSpacing,
   currentPropType,
-  currentThrowStyle,
   dwellAdjustment,
   outsideColumnWidth,
   patternScale,
@@ -40,7 +39,8 @@ const BUILD_PATTERN_SCALE = 0.82;
 function compileSettings(): RoutineCompileSettings {
   return {
     propType: currentPropType,
-    throwStyle: currentThrowStyle,
+    // A routine line without a style is thrown the normal way, whatever the sidebar says.
+    throwStyle: "standard",
     dwell: dwellAdjustment,
     crossingSpacing,
     releaseWidth,
@@ -56,6 +56,18 @@ export type RoutineActSettings = Partial<Pick<
   RoutineCompileSettings,
   "propType" | "catchWidth" | "releaseWidth" | "crossingSpacing" | "dwell"
 >>;
+
+/** The settings an act is put on the stage with, caught at `catchWidthCm` (see routineCatchWidthCm). */
+export function actCompileSettings(propType: RoutineCompileSettings["propType"], catchWidthCm: number | undefined): RoutineActSettings {
+  return catchWidthCm === undefined
+    ? { propType }
+    : { propType, catchWidth: catchWidthCm / 100, releaseWidth: 0.22, crossingSpacing: 0.01, dwell: 0 };
+}
+
+/** What a build of this script depends on, with the live settings an act does not bring itself. */
+export function routineBuildKey(script: string, settings: RoutineActSettings): string {
+  return compileKey(script, { ...compileSettings(), ...settings });
+}
 
 /** A routine is only rebuilt when its script or one of those settings changes. */
 function compileKey(script: string, settings: RoutineCompileSettings): string {
@@ -74,6 +86,9 @@ export class RoutineCompiler {
   private readonly pending = new Map<number, Pending>();
   private readonly cache = new Map<string, RoutineScriptResult>();
   private readonly inFlight = new Map<string, Promise<RoutineScriptResult>>();
+  /** `ready` fetches a routine that was made ahead of time for these settings, if there is one. */
+  constructor(private readonly ready?: (script: string, settings: RoutineActSettings) => Promise<RoutineScriptResult> | undefined) {}
+
   /** Scripts waiting for a warm-up, in the order they were asked for. */
   private readonly waiting: string[] = [];
   private foreground = 0;
@@ -176,7 +191,9 @@ export class RoutineCompiler {
     settings: RoutineCompileSettings,
     key: string,
   ): Promise<RoutineScriptResult> {
-    return this.build(script, settings)
+    // One that cannot be fetched is built like any other.
+    const made = this.ready?.(script, settings)?.catch(() => this.build(script, settings));
+    return (made ?? this.build(script, settings))
       .then((result) => {
         this.inFlight.delete(key);
         this.cache.set(key, result);

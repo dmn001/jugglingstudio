@@ -86,6 +86,11 @@ export type ThrowEvent = {
    * is playing where it lands, so the throws in the air there fly as they do in playback.
    */
   lineSecondsPerBeat?: number;
+  /**
+   * Where the routine changes tempo while this throw is in the air. It is thrown to land in the
+   * time that really leaves it, so it goes on under gravity as the pattern beneath it speeds up.
+   */
+  tempoChanges?: { beat: number; secondsPerBeat: number }[];
   /** Zero-based physical throw count in the current run. */
   throwIndex?: number;
   /** Facing (yaw, radians) of the throw frame at release. */
