@@ -391,7 +391,7 @@ export function eventCatchPosition(
     }
     // Catch wide, on the receiving hand's side, so the arm can extend out to the
     // side instead of arriving cramped with the elbow driven up beside the ribs.
-    if (event.value >= 3 && event.style === "backcross" && event.sourceHand !== event.destinationHand) target.set(Math.sign(target.x) * 0.62, 1.24, 0.18);
+    if (event.value >= 3 && event.style === "backcross" && event.sourceHand !== event.destinationHand) target.set(Math.sign(target.x) * 0.62, 1.24, 0.28);
     if (isMillsMessCatch(event)) {
       const role = millsMessRole(event.catchBeat, event.destinationHand);
       const isClub = currentPropType === "club";
