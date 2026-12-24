@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseSiteswap } from "../src/core/parseSiteswap";
 import { buildSchedule } from "../src/core/buildSchedule";
-import type { ThrowStyle } from "../src/core/types";
+import type { ThrowEvent, ThrowStyle } from "../src/core/types";
 import { findFlightCollision, separateStyleSwitch } from "../src/simulation/collisions";
 import { defaultTempoForSiteswap } from "../src/simulation/defaultTempo";
 import { SimulationClock, TEMPO_EASE_BPM_PER_BEAT } from "../src/simulation/SimulationClock";
 import {
-  applyPatternScale, applyThrowStyle, defaultCatchWidthCm, isHoldEvent, refreshNextStyles, setCatchWidth, setPatternScale,
-  setPropType, setThrowStyle,
+  applyPatternScale, applyThrowStyle, defaultCatchWidthCm, isHoldEvent, landingBeat, planTempo, refreshNextStyles, setCatchWidth, setPatternScale,
+  setPropType, setThrowStyle, eventAtBeat, sampleThrow, throwContactBeat, throwReleaseBeat,
 } from "../src/simulation/trajectory";
 
 // The app's default pattern widths (main.ts): backcrosses are thrown wider.
@@ -15,9 +15,8 @@ const width = (style: ThrowStyle) => (style === "backcross" ? 1.15 : 0.82);
 
 /**
  * A pattern juggled in one style and switched part-way through, as the style menu does it:
- * the new style, its own width and its own default tempo all from the switch on. The tempo
- * goes through the app's clock, so each throw takes the tempo the clock had when it was
- * thrown, as the renderer records it.
+ * the new style and its own width from the switch on, and its own default tempo once the props
+ * already thrown have landed. The tempo goes through the app's clock.
  */
 function switchedLive(
   source: string, prop: "ball" | "club", from: ThrowStyle, to: ThrowStyle,
@@ -33,21 +32,6 @@ function switchedLive(
   const before = defaultTempoForSiteswap(pattern.values, from);
   const after = defaultTempoForSiteswap(pattern.values, to) * tempoScale;
 
-  // The tempo at every frame, played from the start at 60 frames a second.
-  const clock = new SimulationClock();
-  clock.tempo = before;
-  clock.toggle();
-  const tempoAt: { beat: number; tempo: number }[] = [{ beat: 0, tempo: before }];
-  let eased = false;
-  while (clock.beat < 80) {
-    if (!eased && clock.beat >= switchBeat) {
-      clock.easeTempoTo(after);
-      eased = true;
-    }
-    tempoAt.push({ beat: clock.stepFrame(), tempo: clock.tempo });
-  }
-
-  const tempoAtBeat = (beat: number) => (tempoAt.find(entry => entry.beat >= beat) ?? tempoAt[tempoAt.length - 1]).tempo;
   let throwIndex = 0;
   for (const event of schedule.events) {
     event.patternScale = width(from);
@@ -57,19 +41,23 @@ function switchedLive(
     if (!isHoldEvent(event) && event.beat >= 0) event.throwIndex = throwIndex++;
     // The renderer stamps a throw's tempo as it is thrown, so at the switch only the
     // throws already made have one.
-    if (event.beat < switchBeat) event.secondsPerBeat = 60 / tempoAtBeat(event.beat);
+    if (event.beat < switchBeat) event.secondsPerBeat = 60 / before;
   }
   refreshNextStyles(schedule.eventsByBall);
   // The switch, as the renderer makes it: a prop in the air keeps the catch it was thrown for.
   applyThrowStyle(schedule.events, switchBeat, to);
   refreshNextStyles(schedule.eventsByBall, switchBeat);
   setThrowStyle(to);
+  const clock = new SimulationClock();
+  clock.tempo = before;
+  clock.beat = switchBeat;
+  clock.easeTempoTo(after, landingBeat(schedule.events, switchBeat));
+  planTempo(schedule.events, switchBeat, 60 / before, clock.tempoChanges);
   applyPatternScale(schedule.events, switchBeat, width(to));
   setPatternScale(width(to));
-  // Planned at the new style's tempo, as the renderer plans it, then played at the eased one.
   if (separate) separateStyleSwitch(schedule, switchBeat, 60 / after);
-  for (const event of schedule.events) event.secondsPerBeat ??= 60 / tempoAtBeat(event.beat);
-  return { schedule, secondsPerBeat: 60 / after };
+  for (const event of schedule.events) event.secondsPerBeat ??= 60 / before;
+  return { schedule, secondsPerBeat: 60 / after, clock };
 }
 
 describe("SimulationClock tempo easing", () => {
@@ -94,7 +82,71 @@ describe("SimulationClock tempo easing", () => {
   });
 });
 
+describe("the clock's tempo changes", () => {
+  it("waits for the beat it is given, and then moves by a little at a time", () => {
+    const clock = new SimulationClock();
+    clock.tempo = 180;
+    clock.toggle();
+    clock.easeTempoTo(200, 6);
+    while (clock.beat < 5.9) clock.stepFrame();
+    expect(clock.tempo).toBe(180);
+    while (clock.beat < 7) clock.stepFrame();
+    expect(clock.tempo).toBeGreaterThan(185);
+    expect(clock.tempo).toBeLessThan(195);
+    while (clock.beat < 9) clock.stepFrame();
+    expect(clock.tempo).toBe(200);
+  });
+
+  it("keeps the changes throws were already made for when the slider moves again", () => {
+    const clock = new SimulationClock();
+    clock.tempo = 180;
+    clock.toggle();
+    clock.easeTempoTo(220, 4);
+    clock.easeTempoTo(150, 6);
+    const early = clock.tempoChanges.filter(change => change.beat < 6);
+    expect(early.length).toBeGreaterThan(3);
+    expect(early.every((change, index) => index === 0 || change.secondsPerBeat < early[index - 1].secondsPerBeat)).toBe(true);
+    expect(clock.targetTempo).toBe(150);
+  });
+
+  it("starts again at the tempo it was heading to", () => {
+    const clock = new SimulationClock();
+    clock.tempo = 180;
+    clock.easeTempoTo(150, 6);
+    clock.reset();
+    expect(clock.tempo).toBe(150);
+    expect(clock.tempoChanges).toEqual([]);
+  });
+});
+
 describe("changing style or tempo while juggling", () => {
+  // Clubs in the air sped up or slowed down with the slider, at up to 1.6 times gravity.
+  it.each([
+    ["the slider up", "standard", 1.3], ["the slider down", "standard", 0.7], ["to backcrosses", "backcross", 1],
+  ] as const)("lets every prop fall under gravity: %s", (_, to, scale) => {
+    for (const [prop, source] of [["club", "5"], ["ball", "7"], ["club", "744"]] as const) {
+      const { schedule, clock } = switchedLive(source, prop, "standard", to, 20.35, 1, scale, false);
+      clock.toggle();
+      const heights = new Map<ThrowEvent, number[]>();
+      const flights: ThrowEvent[] = [];
+      while (clock.beat < 60) {
+        clock.stepFrame();
+        for (const events of schedule.eventsByBall.values()) {
+          const event = eventAtBeat(events, clock.beat);
+          if (!event || isHoldEvent(event) || clock.beat < throwReleaseBeat(event) || clock.beat > throwContactBeat(event)) continue;
+          const seen = heights.get(event) ?? [];
+          if (seen.length === 0) flights.push(event);
+          heights.set(event, seen);
+          seen.push(sampleThrow(event, clock.beat, 60 / clock.tempo).y);
+          const [a, b, c] = seen.slice(-3);
+          if (c !== undefined) expect((2 * b - a - c) * 3600, `${source} at beat ${clock.beat}`).toBeCloseTo(9.81, 1);
+        }
+      }
+      expect(flights.length).toBeGreaterThan(20);
+      expect(clock.tempo).toBe(clock.targetTempo);
+    }
+  });
+
   afterEach(() => {
     setCatchWidth(0.65);
     setPropType("ball");

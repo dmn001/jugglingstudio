@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type { Schedule, ThrowEvent } from "../../src/core/types";
 import type { Camera, Object3D, Vector3 } from "three";
+import { playInMadeUpTime } from "./madeUpTime";
 import type * as Trajectory from "../../src/simulation/trajectory";
 
 /**
@@ -19,23 +20,7 @@ for (let share = 0; share < SHARES; share++) {
   test(`plays the built-in routines without a collision, a bent flight or a lost prop, part ${share + 1} of ${SHARES}`, async ({ page }) => {
     test.skip(Boolean(process.env.CI), "Too much work for GitHub's machines, so it runs on a PC only.");
     test.setTimeout(300_000);
-    await page.addInitScript(() => {
-      const real = requestAnimationFrame.bind(window);
-      let time = 0;
-      let waiting: FrameRequestCallback[] = [];
-      const channel = new MessageChannel();
-      channel.port1.onmessage = () => {
-        const callbacks = waiting;
-        waiting = [];
-        time += 1000 / 60;
-        for (const callback of callbacks) callback(time);
-      };
-      window.requestAnimationFrame = callback => {
-        if (!document.documentElement.dataset.fast) return real(now => callback(time = Math.max(time, now)));
-        if (waiting.push(callback) === 1) channel.port2.postMessage(0);
-        return 0;
-      };
-    });
+    await playInMadeUpTime(page);
     await page.goto("/");
     await page.waitForFunction(() => "__jugglingStudio" in window);
     for (const name of names.filter((_, index) => index % SHARES === share)) {

@@ -2056,6 +2056,21 @@ function applyStyleDefaultPatternWidth(style: ThrowStyle): void {
 }
 
 /**
+ * Changes the tempo while juggling, gradually and once every prop already thrown has landed: each
+ * was thrown for the tempo before, and sped up or slowed down with a change made under it. A
+ * routine's next line still brings its own tempo.
+ */
+function changeTempo(value: number): void {
+  const { beat } = clock;
+  clock.easeTempoTo(value, renderer.landingBeat(beat));
+  const line = activeRoutineLines?.find(({ startBeat, endBeat }) => beat >= startBeat && beat < endBeat);
+  const until = line?.endBeat ?? Infinity;
+  const laterLines = (line ? activeRoutineLines! : []).flatMap(({ startBeat, tempo: own }) =>
+    startBeat >= until && own !== undefined ? [{ beat: startBeat, secondsPerBeat: 60 / own }] : []);
+  renderer.setTempoPlan(beat, 60 / clock.tempo, [...clock.tempoChanges.filter(change => change.beat < until), ...laterLines]);
+}
+
+/**
  * Re-tunes the loaded pattern for a new throw style, so switching to backcrosses
  * takes effect immediately. A tempo the user set by hand, or saved for the
  * pattern, is never overwritten.
@@ -2066,8 +2081,7 @@ function applyStyleDefaultTempo(style: ThrowStyle): void {
   if (clock.targetTempo !== lastDefaultTempo) return;
   const next = defaultTempoForSiteswap(currentPattern.values, style);
   lastDefaultTempo = next;
-  // Eased: props already in the air keep the tempo they were thrown at.
-  clock.easeTempoTo(next);
+  changeTempo(next);
   tempo.value = String(next);
   tempoOutput.value = `${next} BPM`;
 }
@@ -2835,7 +2849,7 @@ patternWidth.addEventListener("input", () => {
 });
 
 tempo.addEventListener("input", () => {
-  clock.easeTempoTo(Number(tempo.value));
+  changeTempo(Number(tempo.value));
   tempoOutput.value = `${tempo.value} BPM`;
 });
 
@@ -3881,6 +3895,9 @@ function seekRoutine(target: number): void {
   // A reset also zeroes the beat, so the beat is set after it.
   if (!clock.playing) clock.reset();
   clock.beat = target;
+  // The line it lands on takes its own tempo again, and so do its throws.
+  lastHighlightedLine = -1;
+  renderer.dropTempoPlan();
   routineTimeline.value = target.toString();
   previousAudioBeat = target;
 }

@@ -8,6 +8,8 @@
  * of 30% either way.
  */
 export const TEMPO_EASE_BPM_PER_BEAT = 10;
+/** The size of each step of an eased change, small enough not to be heard or seen. */
+const TEMPO_STEP_BPM = 2.5;
 
 export class SimulationClock {
   beat = 0;
@@ -15,8 +17,8 @@ export class SimulationClock {
   speed = 1;
 
   private currentTempo = 130;
-  /** Where an eased change is heading, while one is under way. */
-  private easingTo: number | undefined;
+  /** The steps of an eased change still to come, in order. */
+  private steps: { beat: number; tempo: number }[] = [];
 
   private previousTime = performance.now();
 
@@ -27,21 +29,33 @@ export class SimulationClock {
 
   set tempo(value: number) {
     this.currentTempo = value;
-    this.easingTo = undefined;
+    this.steps = [];
   }
 
   /** The tempo the clock is at or heading to. */
   get targetTempo(): number {
-    return this.easingTo ?? this.currentTempo;
+    return this.steps.at(-1)?.tempo ?? this.currentTempo;
   }
 
   /**
    * Moves to a new tempo gradually as the beats play, for a change made while props are
    * in the air: the tempo slider, or a throw style's own tempo. A new pattern or a
-   * routine's line sets `tempo` directly.
+   * routine's line sets `tempo` directly. It starts at the beat `from`, by when the props
+   * already thrown have landed: they were thrown for the tempo before it. Steps due sooner,
+   * from a change just before this one, stay as those throws were made for them.
    */
-  easeTempoTo(value: number): void {
-    this.easingTo = value === this.currentTempo ? undefined : value;
+  easeTempoTo(value: number, from = this.beat): void {
+    this.steps = this.steps.filter(step => step.beat < from);
+    let tempo = this.targetTempo;
+    for (let beat = Math.max(from, this.beat); tempo !== value; beat += TEMPO_STEP_BPM / TEMPO_EASE_BPM_PER_BEAT) {
+      tempo += Math.sign(value - tempo) * Math.min(TEMPO_STEP_BPM, Math.abs(value - tempo));
+      this.steps.push({ beat, tempo });
+    }
+  }
+
+  /** The tempo changes still to come, for planning the throws they fall in. */
+  get tempoChanges(): { beat: number; secondsPerBeat: number }[] {
+    return this.steps.map(({ beat, tempo }) => ({ beat, secondsPerBeat: 60 / tempo }));
   }
 
   update(now = performance.now()): number {
@@ -49,13 +63,14 @@ export class SimulationClock {
     this.previousTime = now;
 
     if (this.playing) {
-      this.advance(elapsedSeconds * (this.currentTempo / 60) * this.speed);
+      this.advance(elapsedSeconds * this.speed);
     }
     return this.beat;
   }
 
   reset(): void {
     this.beat = 0;
+    this.tempo = this.targetTempo;
     this.previousTime = performance.now();
   }
 
@@ -66,7 +81,7 @@ export class SimulationClock {
     const frameRate = Number.isFinite(framesPerSecond)
       ? Math.max(framesPerSecond, 1)
       : 60;
-    this.advance((this.currentTempo / 60) * this.speed / frameRate);
+    this.advance(this.speed / frameRate);
     return this.beat;
   }
 
@@ -76,16 +91,17 @@ export class SimulationClock {
     return this.playing;
   }
 
-  private advance(beats: number): void {
-    this.beat += beats;
-    if (this.easingTo === undefined) return;
-    const gap = this.easingTo - this.currentTempo;
-    const step = TEMPO_EASE_BPM_PER_BEAT * beats;
-    if (Math.abs(gap) <= step) {
-      this.currentTempo = this.easingTo;
-      this.easingTo = undefined;
-    } else {
-      this.currentTempo += Math.sign(gap) * step;
+  /** Plays on by some seconds, each step of a tempo change taken at its own beat within them. */
+  private advance(seconds: number): void {
+    let left = seconds;
+    for (let step = this.steps[0]; step; step = this.steps[0]) {
+      const until = Math.max(0, step.beat - this.beat) * 60 / this.currentTempo;
+      if (until > left) break;
+      left -= until;
+      this.beat = Math.max(this.beat, step.beat);
+      this.currentTempo = step.tempo;
+      this.steps.shift();
     }
+    this.beat += left * (this.currentTempo / 60);
   }
 }

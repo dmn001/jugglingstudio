@@ -53,6 +53,8 @@ import {
   applyThrowStyle,
   flightBeatAt,
   flightProgress,
+  landingBeat,
+  planTempo,
   refreshNextStyles,
   styleNewThrows,
   isHoldEvent,
@@ -1674,10 +1676,12 @@ export class JugglingRenderer {
       this.incomingByReleaseBeat[hand].clear();
     }
     for (const event of schedule.events) this.incomingByReleaseBeat[event.destinationHand].set(event.catchBeat, event);
+    this.applyTempoPlan(this.previousBeat);
     this.stampSkill(this.previousBeat);
   }
 
   setSchedule(schedule: Schedule): void {
+    this.dropTempoPlan();
     this.mirror?.setSchedule(schedule);
     setMovementPauses(scheduledTurnStands(schedule));
     for (const event of schedule.events) {
@@ -2046,6 +2050,40 @@ export class JugglingRenderer {
     if (schedule) this.withoutStrays(beat, () => separateStyleSwitch(schedule, beat, secondsPerBeat, this.walking));
   }
 
+  /** The tempo changes the viewer has set going, and what the throws planned for them had before. */
+  private tempoPlan?: { secondsPerBeat: number; changes: { beat: number; secondsPerBeat: number }[] };
+  private plannedThrows = new Map<ThrowEvent, ThrowEvent["tempoChanges"]>();
+
+  /** The beat by which everything thrown so far has landed. */
+  landingBeat(beat: number): number {
+    return this.schedule ? landingBeat(this.schedule.events, beat) : beat;
+  }
+
+  /** Plans the throws still to come for a change of tempo. A second view shares them, so it needs no telling. */
+  setTempoPlan(beat: number, secondsPerBeat: number, changes: { beat: number; secondsPerBeat: number }[]): void {
+    this.tempoPlan = { secondsPerBeat, changes };
+    this.applyTempoPlan(beat);
+  }
+
+  private applyTempoPlan(beat: number): void {
+    if (!this.schedule || !this.tempoPlan) return;
+    const { secondsPerBeat, changes } = this.tempoPlan;
+    for (const event of this.schedule.events) {
+      if (!this.plannedThrows.has(event)) this.plannedThrows.set(event, event.tempoChanges);
+    }
+    planTempo(this.schedule.events, beat, changes.findLast(change => change.beat <= beat)?.secondsPerBeat ?? secondsPerBeat, changes);
+  }
+
+  /** Puts the throws back to the tempo they were built for: a jump starts them again. */
+  dropTempoPlan(): void {
+    this.tempoPlan = undefined;
+    for (const [event, tempoChanges] of this.plannedThrows) {
+      event.tempoChanges = tempoChanges;
+      event.secondsPerBeat = event.lineSecondsPerBeat;
+    }
+    this.plannedThrows.clear();
+  }
+
   setPatternScale(scale: number, beat: number): void {
     this.mirror?.setPatternScale(scale, beat);
     if (!this.schedule) return;
@@ -2182,6 +2220,7 @@ export class JugglingRenderer {
           0,
         );
       }
+      this.dropTempoPlan();
       if (this.schedule) {
         // A routine's throws keep the tempo of the line they belong to; the props in the air
         // where a jump lands were thrown at it, not at the tempo playing there.

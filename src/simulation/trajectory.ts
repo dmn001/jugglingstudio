@@ -2018,6 +2018,32 @@ export function styleNewThrows(events: ThrowEvent[], style: ThrowStyle): void {
   }
 }
 
+/** Whether a throw is made or its stroke has begun, so that nothing about it may change any more. */
+function isUnderWay(event: ThrowEvent, beat: number): boolean {
+  return beat >= throwReleaseBeat(event) - eventDwellBeats(event);
+}
+
+/** The beat by which every prop thrown so far, or on its way to being thrown, has been caught. */
+export function landingBeat(events: ThrowEvent[], beat: number): number {
+  return events.reduce((last, event) =>
+    isHoldEvent(event) || !Number.isFinite(event.catchBeat) || !isUnderWay(event, beat) ? last : Math.max(last, throwContactBeat(event)), beat);
+}
+
+/**
+ * Tells the throws still to come of the tempo they will be made at, `secondsPerBeat` now and the
+ * `changes` after it, so that each is thrown for the seconds it really has in the air.
+ */
+export function planTempo(
+  events: ThrowEvent[], beat: number, secondsPerBeat: number, changes: { beat: number; secondsPerBeat: number }[],
+): void {
+  for (const event of events) {
+    if (isHoldEvent(event) || !Number.isFinite(event.catchBeat) || isUnderWay(event, beat)) continue;
+    event.secondsPerBeat = changes.findLast(change => change.beat <= event.beat)?.secondsPerBeat ?? secondsPerBeat;
+    const during = changes.filter(change => change.beat > event.beat && change.beat < event.catchBeat);
+    event.tempoChanges = during.length > 0 ? during : undefined;
+  }
+}
+
 export function applyPatternScale(
   events: ThrowEvent[],
   beat: number,
