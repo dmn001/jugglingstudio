@@ -10,7 +10,7 @@ import { PATH_LINE_WIDTH_PIXELS } from "./renderSizing";
 /** Imported choreography uses the same human rig as the procedural simulator. */
 export class ImportedPerformance {
   readonly group = new THREE.Group();
-  // Large casts keep the first rig for POV; the rest share an instanced rig.
+  // Large casts keep the first rig for POV; the rest share an instanced rig. So do miniatures.
   readonly jugglers: ProceduralJuggler[];
   private readonly crowdRig?: ProceduralJuggler;
   private readonly crowdParts: { source: THREE.Mesh; instances: THREE.InstancedMesh }[] = [];
@@ -39,12 +39,13 @@ export class ImportedPerformance {
     this.groundClearance = groundContact
       ? Math.max(0, ...clip.props.map((prop, index) => importedPropSettings(prop, index).radius))
       : 0;
-    this.jugglers = clip.jugglers.slice(0, clip.jugglers.length > 8 ? 1 : undefined).map(() => {
+    const ownRigs = clip.miniatures?.first ?? (clip.jugglers.length > 8 ? 1 : clip.jugglers.length);
+    this.jugglers = clip.jugglers.slice(0, ownRigs).map(() => {
       const juggler = new ProceduralJuggler(); this.group.add(juggler.group); return juggler;
     });
-    if (clip.jugglers.length > 8) {
+    if (clip.jugglers.length > ownRigs) {
       this.crowdRig = new ProceduralJuggler();
-      const count = clip.jugglers.length - 1;
+      const count = clip.jugglers.length - ownRigs;
       this.crowdHistory = Array.from({ length: count }, () => ({ gazeYaw: 0, gazePitch: 0 }));
       this.crowdRig.group.traverse(source => {
         if (!(source instanceof THREE.Mesh)) return;
@@ -118,20 +119,26 @@ export class ImportedPerformance {
           for (const z of [box.min.z, box.max.z])
             this.framingPoints.push(new THREE.Vector3(x, y, z));
     }
-    for (const roots of clip.jugglers) for (let i = 0; i < roots.length; i += 4) {
-      const root = point.fromArray(roots, i);
-      this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(-0.8, 0, -0.5)));
-      this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(0.8, 1.9, 0.5)));
+    clip.jugglers.forEach((roots, index) => { for (let i = 0; i < roots.length; i += 4) {
+      const root = point.fromArray(roots, i), scale = this.scaleOf(index);
+      this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(-0.8, 0, -0.5).multiplyScalar(scale)));
+      this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(0.8, 1.9, 0.5).multiplyScalar(scale)));
       // The same box, but kept apart per performer, so the camera can fit a deep
       // cast at each performer's own depth (0.8/0.5 plus the bounds' 0.12 padding).
       for (const dx of [-0.92, 0.92]) for (const dz of [-0.62, 0.62]) for (const dy of [0, 2.02])
-        this.framingPoints.push(root.clone().add(new THREE.Vector3(dx, dy, dz)));
-    }
+        this.framingPoints.push(root.clone().add(new THREE.Vector3(dx, dy, dz).multiplyScalar(scale)));
+    } });
     this.group.position.y = importedGroundLift(clip, this.groundClearance);
     this.bounds.translate(this.group.position);
     this.bounds.expandByScalar(0.12);
     for (const framingPoint of this.framingPoints) framingPoint.add(this.group.position);
     this.update(0);
+  }
+
+  /** How big a performer is drawn: 1, or less for a miniature. */
+  private scaleOf(juggler: number): number {
+    const { miniatures } = this.clip;
+    return miniatures && juggler >= miniatures.first ? miniatures.scale : 1;
   }
 
   /** Where a point in the clip's own coordinates is drawn in the world. */
@@ -152,13 +159,16 @@ export class ImportedPerformance {
     const gazeByRoot = new Map<string, THREE.Vector3>();
     frame.roots.forEach((_, index) => {
       const juggler = this.jugglers[index] ?? this.crowdRig!;
-      const history = this.crowdHistory[index - 1];
+      const instance = index - this.jugglers.length;
+      const history = this.crowdHistory[instance];
+      const scale = this.scaleOf(index);
       if (history) juggler.restorePoseHistory(history);
       const root = frame.roots[index]; juggler.group.position.copy(root.position); juggler.group.rotation.set(0, root.yaw, 0);
+      juggler.group.scale.setScalar(scale);
       const inverse = juggler.group.quaternion.clone().invert();
-      const local = (p: THREE.Vector3) => p.clone().sub(root.position).applyQuaternion(inverse);
+      const local = (p: THREE.Vector3) => p.clone().sub(root.position).applyQuaternion(inverse).divideScalar(scale);
       const l = local(frame.hands[index * 2]), r = local(frame.hands[index * 2 + 1]);
-      const velocities = [0, 1].map(h => frame.hands[index * 2 + h].clone().sub(previous.hands[index * 2 + h]).multiplyScalar(240).applyQuaternion(inverse));
+      const velocities = [0, 1].map(h => frame.hands[index * 2 + h].clone().sub(previous.hands[index * 2 + h]).multiplyScalar(240 / scale).applyQuaternion(inverse));
       const grips = [0, 1].map(h => occupiedHands.has(index * 2 + h) ? 0.65 : 0.1);
       const lowReach = THREE.MathUtils.clamp((0.85 - Math.min(l.y, r.y)) / 0.65, 0, 1);
       // Ordinary throw scoops need only a small knee dip. Preserve the full
@@ -174,7 +184,7 @@ export class ImportedPerformance {
         gaze = new THREE.Vector3(); let weight = 0;
         for (const p of frame.props) {
           const distance = p.position.distanceTo(root.position);
-          if (distance > 5) continue;
+          if (distance > 5 * scale) continue;
           const w = Math.max(0.01, p.position.y - root.position.y) / (1 + distance);
           gaze.addScaledVector(p.position, w); weight += w;
         }
@@ -187,7 +197,7 @@ export class ImportedPerformance {
         // The template has no scene parent, so these matrices are in the
         // imported group's space, including each performer's root motion.
         juggler.group.updateMatrixWorld(true);
-        for (const part of this.crowdParts) part.instances.setMatrixAt(index - 1, part.source.matrixWorld);
+        for (const part of this.crowdParts) part.instances.setMatrixAt(instance, part.source.matrixWorld);
       }
     });
     for (const part of this.crowdParts) part.instances.instanceMatrix.needsUpdate = true;

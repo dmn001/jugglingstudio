@@ -138,6 +138,11 @@
       "script": ["lawn", "7 club", "867", "5 up 360 squash court", "backcrosses", "7 normal throws", "7 up 360 gym", "(8x,6)*", "normal", "5 up 180 conference room", "966", "5 up 360 beach", "body throws", "7 normal throws", "7 up 720 rooftop", "mills mess", "7 normal throws", "2 stage 720 studio", "db97531", "7"]
     },
     {
+      "name": "7 club world tour",
+      "objects": 7,
+      "script": ["lawn", "7 club", "5 up 360 conference room, camera wide", "(8x,6)*, camera front smooth @4", "(8x,6)*", "5 up 360 beach", "7 mills mess", "7 normal throws", "5 up 360 rooftop, camera three-quarter left", "966", "camera behind left smooth", "7 backcrosses", "7 normal throws", "2 stage 720 studio", "camera front smooth", "db97531", "5 up 360 lawn", "7"]
+    },
+    {
       "name": "7 club body throws and mills mess",
       "objects": 7,
       "script": ["park", "7 club", "body throws", "5 up 360", "867 body throws", "7 normal throws", "mills mess", "867 mills mess", "7 normal throws", "7 up 360 gym", "reverse body throws", "966 reverse body throws", "7 normal throws", "overheads", "2 stage 720", "7 normal throws"]

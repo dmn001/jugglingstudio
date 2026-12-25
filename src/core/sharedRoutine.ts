@@ -65,6 +65,11 @@ function settingsInLink({ script, prop, skill, movement, spins, view }: SharedRo
     + (view && VIEWS.includes(view) && !namesACamera(script) ? `&view=${view}` : "");
 }
 
+/** A built-in routine's name in a short link, `?routine=7-club-world-tour`. */
+export function routineLinkName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
 export function sharedRoutineHash(routine: SharedRoutine): string {
   const { script, prop, location } = routine;
   return `#r=${script.split("\n").map(encodeLine).join("~")}`

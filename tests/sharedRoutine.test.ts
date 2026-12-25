@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { readSharedRoutine, sharedRoutineHash } from "../src/core/sharedRoutine";
+import { routineLocation } from "../src/core/buildRoutineScript";
+import { readSharedRoutine, routineLinkName, sharedRoutineHash } from "../src/core/sharedRoutine";
+import { splitRoutineActs } from "../src/core/splitRoutineActs";
 import shipped from "../src/routines.json";
 
 /** A link in the format Share first made. */
@@ -49,6 +51,18 @@ describe("routines shared in a link", () => {
   it("open without a setting that makes no sense, or from before links had a version", () => {
     expect(readSharedRoutine("#r=5_clubs&skill=9&movement=fly&spins=x&v=1")).toEqual({ script: "5 clubs", location: "lawn" });
     expect(readSharedRoutine("#r=5_clubs")).toEqual(readSharedRoutine("#r=5_clubs&v=1"));
+  });
+
+  it("are named in a short link when built in", () => {
+    expect(routineLinkName("7 club world tour")).toBe("7-club-world-tour");
+    const names = shipped.routines.map(({ name }) => routineLinkName(name));
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of names) expect(name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    // The link carries no location, so the routine has to name the one it starts in.
+    for (const { name, script } of shipped.routines) {
+      const [opening] = splitRoutineActs(([] as string[]).concat(script).join("\n"), "club");
+      expect(routineLocation(opening.script), name).toBeDefined();
+    }
   });
 
   it("survive an editor that escapes underscores", () => {

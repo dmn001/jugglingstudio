@@ -27,7 +27,7 @@ for (let share = 0; share < SHARES; share++) {
       await page.locator("#routine-select").selectOption(name);
       const fault = await page.evaluate(async () => {
         const { renderer, clock } = (window as unknown as { __jugglingStudio: {
-          renderer: { onCollision?: (a: number, b: number) => void; drawFrame?: () => void; schedule: Schedule; balls: Object3D[]; camera: Camera; controls: { target: Vector3 } };
+          renderer: { onCollision?: (a: number, b: number) => void; drawFrame?: () => void; schedule: Schedule; balls: Object3D[]; camera: Camera; controls: { target: Vector3 }; getCameraView: () => string };
           clock: { beat: number; playing: boolean; tempo: number };
         } }).__jugglingStudio;
         // The page's own copy, from the dev server, with the settings the page is playing at.
@@ -42,13 +42,17 @@ for (let share = 0; share < SHARES; share++) {
         renderer.onCollision = (a, b) => { hit ??= `props ${a} and ${b} at beat ${clock.beat.toFixed(2)}`; };
         const thrown = new Map<ThrowEvent, { release: number; contact: number; path: number[]; heights: { y: number; tempo: number }[] }>();
         let distance: number | undefined;
+        let view = renderer.getCameraView();
         renderer.drawFrame = () => {
           if (!clock.playing) return;
           // The next act's own framing is set in one go, as its props change.
+          // Nor is a cut the script asks for, to another view, a jump.
+          const cut = renderer.getCameraView() !== view;
+          view = renderer.getCameraView();
           if (clock.beat < 0.5) distance = undefined;
           else {
             const { camera, controls, balls } = renderer;
-            const last = distance;
+            const last = cut ? undefined : distance;
             distance = camera.position.distanceTo(controls.target);
             if (last !== undefined && Math.abs(distance - last) > 0.5) hit ??= `the camera jumped at beat ${clock.beat.toFixed(2)}`;
             camera.updateMatrixWorld();

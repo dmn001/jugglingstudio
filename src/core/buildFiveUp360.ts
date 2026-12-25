@@ -428,6 +428,12 @@ export function sampleScheduledFacing(
   return wrapAngle(facing);
 }
 
+/** Which way the juggler faces at a beat, or, part way through a spin, the way they will face once it ends. */
+export function scheduledFacingAfterTurn(schedule: Pick<Schedule, "fiveUp360" | "turns">, beat: number): number {
+  const spinning = scheduledTurns(schedule).find(move => samplePirouette(move, beat).feet > 0);
+  return sampleScheduledFacing(schedule, spinning ? spinning.resumeBeat : beat);
+}
+
 /**
  * Records the facing each throw is released and caught in, so the props' world
  * paths meet the hands after the juggler turns. The hand's own targets stay in the

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { JUGGLING_JUGGLERS_ID, nestJugglers } from "./nestedJugglers";
 
 export interface ImportedEntry {
   id: string; name: string; collection: string; sourceFile: string; sourceRow: number;
@@ -11,6 +12,8 @@ export interface ImportedClip {
   version: number; duration: number; times: number[]; nextPaths: number[];
   jugglers: number[][]; hands: number[][];
   props: { type: string; mod: string | null; positions: number[]; owners: number[] }[];
+  /** Small jugglers who are juggled themselves (see nestJugglers): performers `first` on, drawn at `scale`. */
+  miniatures?: { first: number; scale: number };
 }
 export interface MotionFrame {
   roots: { position: THREE.Vector3; yaw: number }[];
@@ -59,7 +62,7 @@ export async function loadImportedClip(id: string): Promise<ImportedClip> {
     (value as any).id = id;
   }
   validateImportedClip(value);
-  return value as ImportedClip;
+  return id === JUGGLING_JUGGLERS_ID ? nestJugglers(value) : value;
 }
 
 export function sampleImportedMotion(clip: ImportedClip, seconds: number): MotionFrame {

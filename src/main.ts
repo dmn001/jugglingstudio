@@ -20,7 +20,7 @@ import { buildSchedule } from "./core/buildSchedule";
 import { buildChainedSchedule } from "./core/buildChainedSchedule";
 import { routineCompetence, routineErrorLineIndices, type RoutineCameraId, type RoutineCameraSwitch, type RoutineScriptResult } from "./core/buildRoutineScript";
 import { applyRoutineAutocomplete, routineAutocompleteSuggestions, routineClickSuggestions, type AutocompleteResult } from "./core/routineAutocomplete";
-import { readSharedRoutine, sharedRoutineHash, type SharedRoutine } from "./core/sharedRoutine";
+import { readSharedRoutine, routineLinkName, sharedRoutineHash, type SharedRoutine } from "./core/sharedRoutine";
 import { isRoutineLineWrong, isTrickLine, propCountAbove, routineWords } from "./core/routineWords";
 import { patternCatchWidthCm, routineCatchWidthCm } from "./core/patternCatchWidth";
 import { CHECKED_COMPETENCES, patternFit } from "./core/patternFit";
@@ -84,11 +84,14 @@ import {
 } from "./export/burnedInOverlay";
 
 import { loadImportedClip, type ImportedCatalogue, type ImportedEntry, type ImportedClip } from "./simulation/importedMotion";
+import { JUGGLING_JUGGLERS_ID, OLD_JUGGLING_JUGGLERS_ID } from "./simulation/nestedJugglers";
 
 /** The link the page was opened with, read before anything below rewrites the address. */
 const pageQuery = new URLSearchParams(window.location.search);
-const queryLibraryId = pageQuery.get("jlab");
+const linkedLibraryId = pageQuery.get("jlab");
+const queryLibraryId = linkedLibraryId === OLD_JUGGLING_JUGGLERS_ID ? JUGGLING_JUGGLERS_ID : linkedLibraryId;
 const queryPattern = pageQuery.get("pattern") ?? "5";
+const queryRoutine = pageQuery.get("routine");
 /** Show live turn/transition phase debug banners at the bottom left only with ?debug=1. */
 const debugPhaseOverlay = new URLSearchParams(window.location.search).get("debug") === "1";
 
@@ -1355,7 +1358,7 @@ let accumulatedBusyTime = 0;
  */
 function applyShotAngle(angle: ShotAngle): void {
   if (angle.back) {
-    const back = new Vector3(...angle.back).applyAxisAngle(new Vector3(0, 1, 0), renderer.getFacing());
+    const back = new Vector3(...angle.back).applyAxisAngle(new Vector3(0, 1, 0), renderer.getFacingAfterTurn());
     renderer.setViewAdjustment({ back, zoom: angle.zoom ?? 1, pan: new Vector3() });
   } else {
     renderer.setViewAdjustment(undefined);
@@ -1650,18 +1653,22 @@ function scheduleAddressSync(): void {
 
 /**
  * Makes the address say what is on the stage, so copying it or reloading brings the same thing
- * back: a pattern with its settings, a catalogue clip, or the link a routine came from. A
- * routine of one's own has no link until Share makes one, so then it names nothing.
+ * back: a pattern with its settings, a catalogue clip, a built-in routine by name, or the link
+ * a routine came from. A routine of one's own has no link until Share makes one, so then it
+ * names nothing.
  */
 function syncAddress(): void {
   if (exporting) return;
   const url = new URL(window.location.href);
-  for (const name of [...ADDRESS_SETTINGS, ...ADDRESS_SLIDERS, "jlab"]) url.searchParams.delete(name);
+  for (const name of [...ADDRESS_SETTINGS, ...ADDRESS_SLIDERS, "jlab", "routine"]) url.searchParams.delete(name);
   url.hash = "";
   if (activeLibraryEntry) {
     url.searchParams.set("jlab", activeLibraryEntry.id);
+    url.searchParams.set("location", settingValue("location"));
   } else if (activeRoutineLines) {
-    url.hash = addressRoutineHash;
+    const builtin = builtinRoutines[routineSelect.value];
+    if (addressRoutineHash !== "") url.hash = addressRoutineHash;
+    else if (builtin?.script === routineEditor.value) url.searchParams.set("routine", routineLinkName(builtin.name));
   } else {
     const set = (name: string, value: string, usual?: string) => {
       if (value !== usual) url.searchParams.set(name, value);
@@ -3497,7 +3504,7 @@ async function runLibraryPattern(id: string): Promise<void> {
     propCountLabel.textContent = types.length === 1 ? sourcePropLabel : "Props";
     interactiveState = "inactive";
     interactiveTransport.style.display = "none"; playPause.style.display = "inline-block"; restart.style.display = "inline-block";
-    routinePhase.hidden = false; routinePhase.textContent = `${entry.name} · ${entry.jugglers} performer${entry.jugglers === 1 ? "" : "s"}`;
+    routinePhase.hidden = false; routinePhase.textContent = `${entry.name} · ${clip.jugglers.length} performer${clip.jugglers.length === 1 ? "" : "s"}`;
     clearTrickOverlay();
     for (const selector of ["#tempo", "#skill-level", "#prop-type", "#prop-color", "#throw-style", "#movement", "#run-turn", "#turn-preset", "#routine-cycles", "#pattern-width", "#release-width", "#catch-width", "#pattern-scale", "#crossing-spacing", "#dwell-adjustment", "#save-tempo", "#reset-settings", "#export-tempos", "#import-tempos-btn", "#import-tempos"]) {
       const element = document.querySelector<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(selector)!;
@@ -3509,7 +3516,7 @@ async function runLibraryPattern(id: string): Promise<void> {
     document.querySelector("#time-label")!.textContent = "Seconds";
     showLabelsLegend();
     document.querySelector<HTMLElement>("#catch-count-overlay")!.hidden = true;
-    ballCount.textContent = String(entry.props); periodOutput.textContent = `${clip.duration.toFixed(2)} s`;
+    ballCount.textContent = String(clip.props.length); periodOutput.textContent = `${clip.duration.toFixed(2)} s`;
     const own = entry.collection === OWN_COLLECTION;
     message.textContent = `${entry.name} · ${own ? entry.collection : "Juggling Lab pattern"}`;
     document.querySelector("#catalogue-note")!.textContent =
@@ -4402,7 +4409,12 @@ async function shareRoutine(): Promise<void> {
   const page = window.location.hostname === "appassets.androidplatform.net"
     ? PUBLIC_ADDRESS
     : `${window.location.origin}${window.location.pathname}`;
-  const link = page + addressRoutineHash;
+  // A built-in routine is on the site already, so its name is enough, unless a setting was changed.
+  // Each one names its own location, so the one on the stage before it does not matter.
+  const builtin = Object.values(builtinRoutines).find(routine => routine.script === script);
+  const short = builtin !== undefined
+    && sharedRoutineHash({ script, location: "lawn" }) === addressRoutineHash.replace(/&location=[^&]*/, "");
+  const link = page + (short ? `?routine=${routineLinkName(builtin.name)}` : addressRoutineHash);
   scheduleAddressSync();
   try {
     await navigator.clipboard.writeText(link);
@@ -4457,6 +4469,20 @@ function openSharedRoutine(shared: SharedRoutine | "damaged"): void {
       showRoutineMessage(shared.name ? `Playing "${shared.name}" from the link.` : "Playing the routine from the link.", "success");
     }
   });
+}
+
+/** Plays a built-in routine from its short link, `?routine=7-club-world-tour`. */
+function openBuiltinRoutine(linkName: string): void {
+  const routine = Object.values(builtinRoutines).find(({ name }) => routineLinkName(name) === linkName);
+  if (!routine) {
+    showRoutineSection();
+    showRoutineMessage("This link's routine is not on the site. It may have been renamed or removed.", "error");
+    return;
+  }
+  openSharedRoutine({ script: routine.script, location: "lawn", name: routine.name });
+  // It is the built-in one, not a copy, so the picker and the address both name it.
+  loadRoutineIntoEditor(routine.name);
+  addressRoutineHash = "";
 }
 
 // Pasting another routine's link over this page only changes the hash, which loads nothing by itself.
@@ -6935,6 +6961,7 @@ if (pageQuery.has("prop")) {
   if (linkedView && linkedView.dataset.camera !== renderer.getCameraView()) linkedView.click();
 }
 if (openingRoutine !== undefined) openSharedRoutine(openingRoutine);
+else if (queryRoutine !== null) openBuiltinRoutine(queryRoutine);
 if (routineStore.damaged) {
   message.textContent = "Some of your saved routines could not be read. Nothing has been deleted: the unreadable data is still kept in this browser.";
   message.className = "message error";

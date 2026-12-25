@@ -423,3 +423,100 @@ test("zooms out an orbiting camera far enough to keep an 8-up 360 in frame", asy
   expect(result.maxOrbitDist).toBeGreaterThan(11);
   expect(result.orbitTurned).toBeGreaterThan(0.1);
 });
+
+test("films from the side a turn line's camera names, once the juggler has turned", async ({ page }) => {
+  await playInMadeUpTime(page);
+  await page.goto("/");
+  await page.waitForFunction(() => "__jugglingStudio" in window);
+  await page.locator("#routine-select").selectOption("");
+  await page.locator("#routine-editor").fill([
+    "3 clubs", "3", "360, camera three-quarter left", "3", "180, camera three-quarter right", "3", "360, camera front", "3", "3 up 180, camera behind left", "3",
+  ].join("\n"));
+  const angles = await page.evaluate(async () => {
+    const { renderer, clock } = (window as unknown as { __jugglingStudio: {
+      renderer: {
+        drawFrame?: () => void;
+        camera: import("three").Camera;
+        controls: { target: import("three").Vector3 };
+        juggler: { group: import("three").Object3D };
+      };
+      clock: { beat: number; playing: boolean };
+    } }).__jugglingStudio;
+    const wait = () => new Promise(done => setTimeout(done, 20));
+    const message = document.querySelector("#routine-message")!;
+    document.querySelector<HTMLButtonElement>("#play-routine")!.click();
+    while (!clock.playing || !/Playing/.test(message.textContent!)) await wait();
+    // The camera's side of the juggler, in degrees to the right of the way they face, on every frame they stand still.
+    const seen: number[] = [];
+    let facing = renderer.juggler.group.rotation.y;
+    renderer.drawFrame = () => {
+      if (!clock.playing) return;
+      const still = Math.abs(renderer.juggler.group.rotation.y - facing) < 1e-6;
+      facing = renderer.juggler.group.rotation.y;
+      const { x, z } = renderer.camera.position.clone().sub(renderer.controls.target);
+      const side = Math.round((Math.atan2(x, z) - facing) * 180 / Math.PI);
+      if (still) seen.push(((side + 180) % 360 + 360) % 360 - 180);
+    };
+    document.documentElement.dataset.fast = "yes";
+    while (clock.playing) await wait();
+    delete document.documentElement.dataset.fast;
+    delete renderer.drawFrame;
+    // Each side held for half a second or more, in order.
+    const held: number[] = [];
+    for (let i = 30; i < seen.length; i++) {
+      if (seen.slice(i - 30, i).every(side => side === seen[i]) && held.at(-1) !== seen[i]) held.push(seen[i]);
+    }
+    return held;
+  });
+  expect(angles).toEqual([0, -40, 40, 0, -145]);
+});
+
+test("opens and shares a built-in routine by a short link", async ({ page }) => {
+  // What the clipboard would be given.
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = async text => { document.documentElement.dataset.copied = text; };
+  });
+  const copied = () => page.evaluate(() => document.documentElement.dataset.copied);
+  await page.goto("/");
+  await expectFramesToAdvance(page);
+  await page.locator("#routine-select").selectOption("");
+  await page.locator("#routine-editor").fill("3 balls\n441");
+  await page.goto("/?routine=7-club-world-tour");
+  await expect(page.locator("#routine-message")).toHaveText('Playing "7 club world tour" from the link.');
+  await expect(page.locator("#routine-select")).toHaveValue("7 club world tour");
+  await expect(page.locator("#routine-editor")).toHaveValue(/^lawn\n7 club\n/);
+  await expectFramesToAdvance(page);
+  await expect(page).toHaveURL(/\/\?routine=7-club-world-tour$/);
+
+  await page.locator("#routine-share").dispatchEvent("click");
+  await expect.poll(copied).toMatch(/\/\?routine=7-club-world-tour$/);
+  // A setting that was changed, or a script that was, needs the whole link.
+  await page.locator("#movement").evaluate((select: HTMLSelectElement) => {
+    select.value = "stroll";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.locator("#routine-share").dispatchEvent("click");
+  await expect.poll(copied).toMatch(/#r=lawn~7_club~.*&movement=stroll/);
+
+  // Opening the link kept the visitor's own draft.
+  await page.goto("/");
+  await expect(page.locator("#routine-editor")).toHaveValue("3 balls\n441");
+
+  await page.goto("/?routine=no-such-routine");
+  await expect(page.locator("#routine-message")).toContainText("is not on the site");
+  await expectFramesToAdvance(page);
+});
+
+test("keeps the location in a Juggling Lab pattern's link", async ({ page }) => {
+  await page.goto("/?jlab=7dfa7a76a39d2629&location=beach");
+  await expect(page.locator("#location")).toHaveValue("beach");
+  await expect(page.locator("#jlab-pattern")).toHaveValue("7dfa7a76a39d2629");
+  // The address follows the stage a moment later, which is when it used to lose the location.
+  await page.locator("#location").evaluate((select: HTMLSelectElement) => {
+    select.value = "rooftop";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(page).toHaveURL(/\/\?jlab=7dfa7a76a39d2629&location=rooftop$/);
+  await page.reload();
+  await expect(page.locator("#location")).toHaveValue("rooftop");
+});

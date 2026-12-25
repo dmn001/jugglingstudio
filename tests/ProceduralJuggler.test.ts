@@ -83,6 +83,22 @@ describe("ProceduralJuggler body model", () => {
     expect(juggler.group.getObjectsByProperty("name", "shoe-sole")).toHaveLength(2);
   });
 
+  it("shows nothing inside the clothes from below", () => {
+    const juggler = new ProceduralJuggler();
+    juggler.group.updateMatrixWorld(true);
+    const firstAbove = (x: number, z: number) =>
+      new THREE.Raycaster(new THREE.Vector3(x, 0.3, z), new THREE.Vector3(0, 1, 0)).intersectObject(juggler.group)
+        .find(hit => hit.object.visible)!;
+    // Between the legs is the crotch of the shorts, not the inside of the shirt.
+    for (const z of [-0.1, -0.06, -0.02]) expect(firstAbove(0, z).object.name).toBe("shorts-pelvis");
+    // Just inside the loose hem, front and back, the shirt is closed above the waist.
+    for (const z of [0.062, -0.182]) {
+      const hit = firstAbove(0, z);
+      expect(hit.object.name).toBe("tshirt-body");
+      expect(hit.point.y).toBeLessThan(0.93);
+    }
+  });
+
   it("uses tapered meshes with the neck seated inside the collar", () => {
     const juggler = new ProceduralJuggler();
     juggler.group.updateMatrixWorld(true);

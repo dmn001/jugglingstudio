@@ -9,7 +9,7 @@ import { createNumberLabel, drawNumberLabel } from "./numberLabel";
 import { throwLabelColours } from "./throwLabelColours";
 import type { ImportedClip } from "../simulation/importedMotion";
 import type { ThrowStyle } from "../core/types";
-import { sampleScheduledFacing, sampleScheduledPirouette, scheduledTurnStands, scheduledTurns, type FiveUp360 } from "../core/buildFiveUp360";
+import { sampleScheduledFacing, sampleScheduledPirouette, scheduledFacingAfterTurn, scheduledTurnStands, scheduledTurns, type FiveUp360 } from "../core/buildFiveUp360";
 
 import { findFlightCollision, separateStyleSwitch } from "../simulation/collisions";
 import { findShapeCollision } from "../simulation/propShapes";
@@ -420,6 +420,8 @@ export class JugglingRenderer {
 
   /** The facing (world yaw) the juggler currently stands at, for the Front view. */
   private currentFacing = 0;
+  /** The way the juggler faces, or will once the spin under way ends: a camera is placed by this, not by a moment of a spin. */
+  private facingAfterTurn = 0;
 
   private competence = 0.95;
 
@@ -559,8 +561,8 @@ export class JugglingRenderer {
     if (view === "orbit-2") return target.set(0, 0.6, 1).normalize();
     // Front looks at the performer's face, turning with any facing a 180 left; back is the
     // same view from the other side of them, so a 180 still reads as a turn.
-    if (view === "front") return target.set(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.currentFacing);
-    if (view === "back") return target.set(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.currentFacing);
+    if (view === "front") return target.set(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.facingAfterTurn);
+    if (view === "back") return target.set(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.facingAfterTurn);
     // The wide shot looks down a little from further back, so the floor round the juggler
     // is in shot; orbit looks straight at the performer.
     if (view === "wide") return target.set(0, this.wideShot().rise, 1).normalize();
@@ -754,9 +756,9 @@ export class JugglingRenderer {
     return THREE.MathUtils.clamp(-cameraRight.normalize().z * 0.85, -0.85, 0.85);
   }
 
-  /** Which way the juggler faces now, in radians about the vertical (a 180 turn adds π). */
-  public getFacing(): number {
-    return this.currentFacing;
+  /** Which way the juggler faces, or will once the spin under way ends, in radians about the vertical (a 180 turn adds π). */
+  public getFacingAfterTurn(): number {
+    return this.facingAfterTurn;
   }
 
   /** The location's sounds from the last frame drawn, placed against its camera (see placeSound). */
@@ -2591,6 +2593,7 @@ export class JugglingRenderer {
       // The juggler keeps the facing left by every completed 180, so the hands and
       // the props they meet turn into the new frame together.
       this.currentFacing = this.schedule ? sampleScheduledFacing(this.schedule, beat) : 0;
+      this.facingAfterTurn = this.schedule ? scheduledFacingAfterTurn(this.schedule, beat) : 0;
 
       // Fetching dropped props, the body faces where it walks, whatever the routine's facing.
       this.juggler.group.rotation.y = fetchingProps ? this.pickup.yaw : baseRotation + this.currentFacing;

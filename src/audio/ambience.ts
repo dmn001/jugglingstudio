@@ -258,7 +258,7 @@ type Audience = {
 };
 
 const APPLAUSE: Partial<Record<LocationId, Audience>> = {
-  "conference-room": { clappers: 24, gain: 0.07, wash: 0.07, reverbSeconds: 1.8 },
+  "conference-room": { clappers: 24, gain: 0.021, wash: 0.021, reverbSeconds: 1.8 },
 };
 
 /** How long the room's clapping (see crowdClapping) lasts, in seconds: the longest round, and more. */

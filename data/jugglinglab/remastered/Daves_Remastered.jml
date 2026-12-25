@@ -4,7 +4,7 @@
 <patternlist>
 <title>Dave's Remastered Collection</title>
 
-<line display="Juggling Jugglers"
+<line display="Juggler Juggling Jugglers Juggling Jugglers"
       animprefs="camangle=(0,90);width=400;height=600;slowdown=0.9;view=simple;hands=seesaw"
       notation="siteswap">
 pattern=
@@ -32,7 +32,7 @@ colors=
 {200,0,0}{255,140,0}{0,0,139}
 {200,0,0}{255,140,0}{0,0,139}
 {200,0,0}{255,140,0}{0,0,139};
-title=Juggling Jugglers
+title=Juggler Juggling Jugglers Juggling Jugglers
 </line>
 
 <line display="36-Ball Shower" notation="siteswap">

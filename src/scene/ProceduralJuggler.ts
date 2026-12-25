@@ -522,13 +522,17 @@ export class ProceduralJuggler {
 
     this.pelvis = new THREE.Group();
     this.pelvis.position.set(0, 0.82, -0.06);
+    // Rounded off underneath and closed, so a view from below meets the shorts' crotch rather
+    // than looking up inside the shirt.
     const pelvis = new THREE.Mesh(bodyGeometry([
+      [-0.13, 0.13, 0.07],
+      [-0.125, 0.17, 0.092],
       [-0.11, 0.195, 0.105],
       [-0.05, 0.202, 0.116],
       [0.01, 0.192, 0.116],
       [0.07, 0.172, 0.108],
       [0.10, 0.155, 0.100],
-    ], true), shortsMaterial);
+    ]), shortsMaterial);
     makeWavy(pelvis.geometry, 0.004);
     pelvis.name = "shorts-pelvis";
     pelvis.castShadow = true;
@@ -1968,7 +1972,8 @@ function bodyGeometry(rings: [number, number, number][], openEnded = false): THR
  * centre depth], from the loose hem over the hips (whose centre sits 2 cm in front of the
  * chest's) up to the collar, open at the hem and closed at the neck, with the same soft
  * creases as the rest of the clothes. Each vertex is weighted to the chest bone (0) above the
- * waist and the hip bone (1) at the hem, blending smoothly in between.
+ * waist and the hip bone (1) at the hem, blending smoothly in between. A lining just above the
+ * shorts closes it off inside, so a view from below does not look up through the shirt.
  */
 function shirtBodyGeometry(): THREE.BufferGeometry {
   const rings: [number, number, number, number][] = [
@@ -2016,6 +2021,18 @@ function shirtBodyGeometry(): THREE.BufferGeometry {
   for (let i = 0; i < segments; i++) {
     const a = top * (segments + 1) + i;
     indices.push(centre, a + 1, a);
+  }
+  // The lining closes the second ring. It has vertices of its own, so it does not bend the
+  // shading of the cloth outside.
+  const [liningY, , , liningZ] = rings[1];
+  const lining = positions.length / 3;
+  positions.push(0, liningY, liningZ);
+  weigh(liningY);
+  for (let i = 0; i <= segments; i++) {
+    const edge = (segments + 1 + i) * 3;
+    positions.push(...positions.slice(edge, edge + 3));
+    weigh(liningY);
+    if (i < segments) indices.push(lining, lining + 1 + i, lining + 2 + i);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
