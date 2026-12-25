@@ -129,7 +129,7 @@ Performances are procedurally simulated rather than motion-captured, so unusual 
 
 - Built with [Three.js](https://github.com/mrdoob/three.js) (MIT) and [Mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0).
 - Bundled pattern catalogue derived from [Juggling Lab](https://github.com/jkboyce/jugglinglab) (GPL-2.0).
-- The code was written with the help of AI coding agents: Claude (Anthropic), Gemini (Google DeepMind), DeepSeek and Codex (OpenAI).
+- The code was written with the help of AI coding agents: Claude (Anthropic), Gemini (Google DeepMind), DeepSeek and Codex (OpenAI). The juggling itself isn't AI-generated: every throw is worked out with physics and drawn in 3D. The only AI in the app is the optional plain-English description, which generates a routine script for you.
 - Full notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
 
 ---
