@@ -10,9 +10,9 @@
 
 ![Juggling Studio](public/og-banner.jpg)
 
-**Create realistic 3D juggling videos in your browser — no filming needed.**
+**A 3D juggling simulator you can play with in your browser.**
 
-Turn siteswap notation, multi-trick routine scripts, or plain-English descriptions into 3D juggling performances with realistic physics, sound, music, and direct MP4 video export. It's a free, open-source hobby project, with no account needed.
+Type a siteswap or a list of tricks and watch a 3D juggler do it. Slow it down, show the flight paths and siteswap numbers, or watch from the juggler's point of view. When you like what you see, save it as a video. It's a free, open-source hobby project, with no account needed.
 
 **Website:** <https://jugglingstudio.com>
 
