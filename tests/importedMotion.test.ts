@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(935);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(935);
+  expect(catalogue.entries).toHaveLength(943);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(943);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -69,6 +69,14 @@ it.each([
   ["Everybody Panic", 8, 24],
   ["Group Project", 5, 14],
   ["Ball Pit", 25, 195],
+  ["Loch Mess Monster", 17, 79],
+  ["Reply All", 13, 12],
+  ["Spaghetti Junction", 8, 60],
+  ["Flock Around the Clock", 15, 45],
+  ["Queue Jumper", 9, 29],
+  ["Tentacle Difficulties", 13, 87],
+  ["New Balls, Please", 14, 45],
+  ["Auld Lang Synchronised", 12, 40],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -124,6 +132,14 @@ it.each([
   "Everybody Panic",
   "Group Project",
   "Ball Pit",
+  "Loch Mess Monster",
+  "Reply All",
+  "Spaghetti Junction",
+  "Flock Around the Clock",
+  "Queue Jumper",
+  "Tentacle Difficulties",
+  "New Balls, Please",
+  "Auld Lang Synchronised",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {
