@@ -36,14 +36,30 @@ const HIP = { height: 0.81, side: 0.13, back: -0.06 };
 const ANKLE = 0.12;
 const LEG = 0.715;
 const DEEPEST_DROP = 0.14;
+/** How high the feet are of someone standing on another's shoulders. */
+const SHOULDERS = 1.45;
 
 const GRID = 120;
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 /**
+ * Whether someone is carried throughout: there is always somebody under them, near enough and at
+ * the right height for them to be standing on that person's shoulders.
+ */
+function isCarried(clip: ImportedClip, juggler: number): boolean {
+  const own = clip.jugglers[juggler];
+  return clip.times.every((_, s) => clip.jugglers.some(other => {
+    const below = own[4 * s + 1] - other[4 * s + 1];
+    return below > SHOULDERS - 0.15 && below < SHOULDERS + 0.15 &&
+      Math.hypot(own[4 * s] - other[4 * s], own[4 * s + 2] - other[4 * s + 2]) < 0.75;
+  }));
+}
+
+/**
  * The steps of one of a clip's people, or undefined for someone who needs none: standing still,
- * off the ground, spinning on the spot, or jumping from place to place when the loop repeats.
+ * off the ground, carried on someone's shoulders, spinning on the spot, or jumping from place to
+ * place when the loop repeats.
  */
 export function planFootsteps(clip: ImportedClip, juggler: number): ((seconds: number) => Footing) | undefined {
   const track = clip.jugglers[juggler], { times, duration } = clip, last = times.length - 1;
@@ -52,7 +68,7 @@ export function planFootsteps(clip: ImportedClip, juggler: number): ((seconds: n
   const xs: number[] = [], zs: number[] = [], yaws: number[] = [];
   let low = Infinity, high = -Infinity;
   for (let i = 1; i < track.length; i += 4) { low = Math.min(low, track[i]); high = Math.max(high, track[i]); }
-  if (high - low > 0.02) return undefined;
+  if (high - low > 0.02 || isCarried(clip, juggler)) return undefined;
   for (let i = 0, s = 0; i <= count; i++) {
     const time = i * step;
     while (s < last - 1 && times[s + 1] <= time) s++;

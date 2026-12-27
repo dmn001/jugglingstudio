@@ -47,6 +47,16 @@ describe("footsteps of people a catalogue pattern moves about", () => {
     expect(lighthouse.jugglers.map((_, index) => planFootsteps(lighthouse, index) !== undefined)).toEqual([true, ...Array(8).fill(false)]);
   });
 
+  it("has the people at the bottom do the walking, not the ones on their shoulders", () => {
+    for (const name of ["Pole Position", "Gene Pool", "Claw and Order"]) {
+      const clip = load(name);
+      clip.jugglers.forEach((track, index) => {
+        if (name === "Pole Position" && index === 12) return; // turns on the spot in the middle
+        expect(planFootsteps(clip, index) !== undefined, `${name} ${index}`).toBe(track[1] < 0.01);
+      });
+    }
+  });
+
   it("puts the drawn shoes where the steps are, and the balls as close to the palms as with still feet", () => {
     const clip = load("Carousel"), plan = planFootsteps(clip, 2)!;
     const walking = new ImportedPerformance(clip), still = new ImportedPerformance(clip);

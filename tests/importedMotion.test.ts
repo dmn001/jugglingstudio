@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(897);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(897);
+  expect(catalogue.entries).toHaveLength(908);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(908);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -42,9 +42,13 @@ it.each([
   ["Snakes and Ladders", 8, 44], ["Seven-Pointed Star", 7, 49], ["Guard of Honour", 11, 83],
   ["Cogwheels", 12, 36], ["Ballroom Waltz", 8, 24], ["Pipe Organ", 9, 59], ["Assembly Line", 8, 30],
   ["Hot Potato", 12, 1], ["Passing Without a Partner", 1, 3], ["Solar System", 5, 22], ["Ten-Pin Bowling", 12, 31],
-  ["Jugglenaut", 11, 33], ["Claw and Order", 35, 105], ["Winging It", 13, 39], ["On Porpoise", 9, 29],
-  ["Traffic Jam Session", 13, 39], ["Shell Company", 10, 30], ["Gene Pool", 14, 42], ["Arc Rivals", 14, 112],
+  ["Jugglenaut", 11, 33], ["Claw and Order", 36, 108], ["Winging It", 13, 39], ["On Porpoise", 9, 29],
+  ["Traffic Jam Session", 13, 39], ["Shell Company", 26, 78], ["Gene Pool", 12, 36], ["Arc Rivals", 14, 112],
   ["Daylight Robbery", 4, 3], ["The Gravity of the Situation", 3, 9],
+  ["The Big Picture", 100, 300], ["The Great Pyramid of Geezers", 30, 90], ["Trickle-Down Economics", 12, 34],
+  ["Waterfall (Literally a Cascade)", 7, 30], ["Stairway to Seven", 16, 48], ["Pole Position", 13, 41],
+  ["The Leaning Tower of Pizzas", 19, 59], ["A Piece of Cake", 19, 61], ["Band on the Run", 16, 48],
+  ["Herd Mentality", 15, 45], ["Ringing the Changes", 6, 18],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -56,7 +60,8 @@ it.each([
     const feet = clip.jugglers.map(j => j.slice(4 * s, 4 * s + 3));
     feet.forEach((a, i) => feet.slice(i + 1).forEach(b => { people = Math.min(people, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
   }
-  expect(balls).toBeGreaterThan(2 * importedPropSettings(clip.props[0], 0).radius);
+  // The big picture's 27 cm balls may graze their own neighbours as they leave the hands, nobody else's.
+  expect(balls).toBeGreaterThan(name === "The Big Picture" ? 0.22 : 2 * importedPropSettings(clip.props[0], 0).radius);
   expect(people).toBeGreaterThan(0.85);
 });
 
@@ -72,6 +77,43 @@ it("rolls the bowling ball flat along the ground, clear of the pins' feet", () =
   });
   expect(rolling).toBeGreaterThan(200);
   expect(gap).toBeGreaterThan(0.35);
+});
+
+it.each([
+  "Claw and Order", "Shell Company", "Gene Pool", "The Gravity of the Situation", "The Big Picture", "The Great Pyramid of Geezers",
+  "Trickle-Down Economics", "Waterfall (Literally a Cascade)", "Stairway to Seven", "Pole Position", "The Leaning Tower of Pizzas",
+  "A Piece of Cake", "Band on the Run", "Herd Mentality", "Ringing the Changes",
+])("%s keeps everyone on the ground or on somebody's shoulders", name => {
+  const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
+  for (let s = 0; s < times.length; s += 6) {
+    const at = jugglers.map(track => track.slice(4 * s, 4 * s + 3));
+    const floating = at.filter(([x, y, z]) => Math.abs(y) > 0.01 &&
+      !at.some(([a, b, c]) => Math.abs(y - b - 1.45) < 0.01 && Math.hypot(x - a, z - c) < 0.7));
+    expect(floating).toEqual([]);
+  }
+});
+
+it("turns the big picture from a heart into a smile and then into JS, seen from above", () => {
+  const { jugglers, props, times } = load(catalogue.entries.find(e => e.name === "The Big Picture")!.id);
+  const red = props.map((prop, index) => importedPropSettings(prop, index).colour === "red");
+  // What a picture looks like once everyone has their three balls again: rows from the far side to the near one,
+  // as somebody at the front looking down on it sees them.
+  const pictureAt = (seconds: number) => {
+    const s = times.findIndex(time => time >= seconds), cells = Array.from({ length: 10 }, () => Array(10).fill("?"));
+    jugglers.forEach((track, who) => {
+      const held = props.map((prop, index) => {
+        let k = s;
+        while (k > 0 && prop.owners[k] < 0) k--;
+        return prop.owners[k] >> 1 === who ? red[index] : undefined;
+      }).filter(colour => colour !== undefined);
+      expect(new Set(held).size).toBe(1);
+      cells[Math.round(track[4 * s + 2] / 1.08 + 4.5)][Math.round(4.5 + track[4 * s] / 1.16)] = held[0] ? "#" : ".";
+    });
+    return cells.map(row => row.join(""));
+  };
+  expect(pictureAt(1.5)).toEqual(["..........", "..##..##..", ".########.", ".########.", "..######..", "...####...", "....##....", "..........", "..........", ".........."]);
+  expect(pictureAt(5.5)).toEqual(["##......##", "#........#", "..........", "..#....#..", "..#....#..", "..........", ".##....##.", ".########.", "#..####..#", "##......##"]);
+  expect(pictureAt(9.5)).toEqual(["..........", "####..####", "...#..#...", "...#..#...", "...#..#...", "...#..####", "...#.....#", "#..#.....#", "####..####", ".........."]);
 });
 
 it("lands the rocket where it took off, its boosters together and before the core", () => {

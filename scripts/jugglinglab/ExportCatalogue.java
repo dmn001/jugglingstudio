@@ -31,7 +31,10 @@ public class ExportCatalogue {
   var layout=p.getLayout();double start=p.getLoopStartTime(),end=p.getLoopEndTime(),duration=end-start;
   if(!(duration>0&&duration<3600))throw new IllegalArgumentException("Invalid loop duration: "+duration);
   var times=new TreeSet<Double>();times.add(start);times.add(end);
-  for(int i=1;i<Math.ceil(duration*120);i++)times.add(start+i/120.0);
+  // Samples a second, 120 unless a line's animprefs ask for fewer with rate=40, to keep the
+  // download small for a hundred people. The app draws straight lines between samples.
+  var asked=java.util.regex.Pattern.compile("rate=(\\d+)").matcher(prefs);int rate=asked.find()?Integer.parseInt(asked.group(1)):120;
+  for(int i=1;i<Math.ceil(duration*rate);i++)times.add(start+i/(double)rate);
   for(var links:layout.getPathLinks())for(var l:links)for(double t:new double[]{l.getStartEvent().getT(),l.getEndEvent().getT()})if(t>start&&t<end)times.add(t);
   var ts=new ArrayList<Double>();for(double t:times)if(ts.isEmpty()||t-ts.getLast()>1e-8)ts.add(t);else if(t==end)ts.set(ts.size()-1,t);
   var b=new StringBuilder("{\"version\":1,\"duration\":").append(num(duration)).append(",\"times\":[");
