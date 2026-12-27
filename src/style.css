@@ -1265,7 +1265,7 @@ summary {
   box-shadow: inset 0 0 0 1px rgb(85 210 255 / 28%);
 }
 .control-panel select { padding: 7px; font-size: 12px; }
-.control-panel select option.separator:disabled { color: #b4c8e2; }
+.control-panel select option.separator:disabled { color: #b4c8e2; font-weight: 700; }
 .app-shell.sidebar-light .control-panel select option.separator:disabled { color: #4a5d75; }
 
 /* The panel's checkboxes are small and square, not pill-shaped like the text inputs. */

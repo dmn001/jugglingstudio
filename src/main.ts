@@ -83,6 +83,7 @@ import {
   type OverlayTerm,
 } from "./export/burnedInOverlay";
 
+import { OWN_PATTERN_HEADINGS, ownPatternGroup } from "./core/ownPatternGroups";
 import { loadImportedClip, type ImportedCatalogue, type ImportedEntry, type ImportedClip } from "./simulation/importedMotion";
 import { JUGGLING_JUGGLERS_ID, OLD_JUGGLING_JUGGLERS_ID, addNestedPatterns } from "./simulation/nestedJugglers";
 
@@ -3402,9 +3403,16 @@ const disabledBeforeImport = new Map<HTMLInputElement | HTMLSelectElement | HTML
 
 function updateLibraryButtons(): void {
   libraryRun.disabled = !librarySelect.value;
-  const index = librarySelect.selectedIndex;
-  libraryPrev.disabled = index <= 0;
-  libraryNext.disabled = index === -1 || index >= librarySelect.options.length - 1;
+  libraryPrev.disabled = neighbouringPattern(-1) === -1;
+  libraryNext.disabled = neighbouringPattern(1) === -1;
+}
+
+/** The place in the list of the next pattern up or down, stepping over the headings; -1 if there is none. */
+function neighbouringPattern(step: 1 | -1): number {
+  if (librarySelect.selectedIndex === -1) return -1;
+  let index = librarySelect.selectedIndex + step;
+  while (librarySelect.options[index]?.disabled) index += step;
+  return librarySelect.options[index] ? index : -1;
 }
 
 function updateImportedControlVisibility(imported: boolean): void {
@@ -3455,14 +3463,23 @@ function filterLibrary(): void {
 
   matches.sort((a, b) => {
     const c = compareCollections(a.collection, b.collection);
-    return c !== 0 ? c : a.name.localeCompare(b.name);
+    if (c !== 0) return c;
+    const group = a.collection === OWN_COLLECTION ? ownPatternGroup(a.name) - ownPatternGroup(b.name) : 0;
+    return group || a.name.localeCompare(b.name);
   });
 
   const previous = librarySelect.value;
-  librarySelect.replaceChildren(...matches.map(entry => {
+  let heading = -1;
+  librarySelect.replaceChildren(...matches.flatMap(entry => {
     const option = new Option(`${entry.name} · ${entry.collection}`, entry.id);
     option.disabled = entry.status !== "ready";
-    return option;
+    const group = entry.collection === OWN_COLLECTION ? ownPatternGroup(entry.name) : -1;
+    if (group === heading) return [option];
+    heading = group;
+    const divider = new Option(`- - - ${OWN_PATTERN_HEADINGS[group]} - - -`, "");
+    divider.className = "separator";
+    divider.disabled = true;
+    return [divider, option];
   }));
   if (matches.some(e => e.id === previous)) librarySelect.value = previous;
   else if (matches.length) librarySelect.value = matches.find(e => e.status === "ready")?.id ?? "";
@@ -3550,16 +3567,18 @@ librarySelect.addEventListener("change", () => {
 });
 librarySelect.addEventListener("dblclick", () => { void runLibraryPattern(librarySelect.value); });
 libraryPrev.addEventListener("click", () => {
-  if (librarySelect.selectedIndex > 0) {
-    librarySelect.selectedIndex -= 1;
+  const index = neighbouringPattern(-1);
+  if (index !== -1) {
+    librarySelect.selectedIndex = index;
     updateLibraryButtons();
     librarySelect.dispatchEvent(new Event("change"));
     void runLibraryPattern(librarySelect.value);
   }
 });
 libraryNext.addEventListener("click", () => {
-  if (librarySelect.selectedIndex < librarySelect.options.length - 1) {
-    librarySelect.selectedIndex += 1;
+  const index = neighbouringPattern(1);
+  if (index !== -1) {
+    librarySelect.selectedIndex = index;
     updateLibraryButtons();
     librarySelect.dispatchEvent(new Event("change"));
     void runLibraryPattern(librarySelect.value);

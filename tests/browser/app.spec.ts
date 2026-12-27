@@ -524,6 +524,26 @@ test("opens The Big Picture from overhead, and other patterns from the front", a
   await expect.poll(steepness).toBeLessThan(0.5);
 });
 
+test("groups the app's own patterns under headings that Next and Previous step over", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#jlab-library > summary").click();
+  const list = page.locator("#jlab-pattern");
+  await page.locator("#jlab-collection").selectOption("Dave's Remastered Collection");
+  await expect(list.locator("option").first()).toHaveText("- - - Landmarks - - -");
+  const headings = list.locator("option.separator");
+  await expect(headings).toHaveCount(8);
+  expect(await headings.evaluateAll(all => all.every(option => (option as HTMLOptionElement).disabled))).toBe(true);
+  const chosen = () => list.evaluate((select: HTMLSelectElement) => select.selectedOptions[0].text.split(" · ")[0]);
+  await list.selectOption({ label: "The Leaning Tower of Pizzas · Dave's Remastered Collection" });
+  await page.locator("#jlab-next").click();
+  await expect.poll(chosen).toBe("A Piece of Cake");
+  await page.locator("#jlab-prev").click();
+  await expect.poll(chosen).toBe("The Leaning Tower of Pizzas");
+  // A search keeps only the headings that still have something under them.
+  await page.locator("#jlab-search").fill("waterfall");
+  await expect(headings).toHaveText(["- - - Towers and stacks - - -"]);
+});
+
 test("keeps the location in a Juggling Lab pattern's link", async ({ page }) => {
   await page.goto("/?jlab=7dfa7a76a39d2629&location=beach");
   await expect(page.locator("#location")).toHaveValue("beach");
