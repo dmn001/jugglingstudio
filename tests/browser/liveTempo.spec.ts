@@ -19,7 +19,6 @@ const cases: { name: string; query: string; routine?: string; changes: Change[];
 
 for (const { name, query, routine, changes, tempo } of cases) {
   test(`keeps gravity steady when ${name}`, async ({ page }) => {
-    test.skip(Boolean(process.env.CI), "Too much work for GitHub's machines, so it runs on a PC only.");
     await playInMadeUpTime(page);
     await page.goto(`/${query}`);
     await page.waitForFunction(() => "__jugglingStudio" in window);

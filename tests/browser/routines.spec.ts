@@ -18,7 +18,6 @@ const SHARES = 12;
 
 for (let share = 0; share < SHARES; share++) {
   test(`plays the built-in routines without a collision, a bent flight or a lost prop, part ${share + 1} of ${SHARES}`, async ({ page }) => {
-    test.skip(Boolean(process.env.CI), "Too much work for GitHub's machines, so it runs on a PC only.");
     test.setTimeout(300_000);
     await playInMadeUpTime(page);
     await page.goto("/");

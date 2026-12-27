@@ -6,6 +6,9 @@ import { defineConfig } from "@playwright/test";
  */
 export default defineConfig({
   testDir: "tests/browser",
+  // Too much work for GitHub's machines, so these run on a PC only. Left out here rather than skipped,
+  // since the tests are shared out over several machines there and a skipped one would count as a share.
+  testIgnore: process.env.CI ? ["liveTempo.spec.ts", "routines.spec.ts"] : [],
   outputDir: "test-results/browser",
   timeout: 120_000,
   expect: { timeout: 30_000 },
