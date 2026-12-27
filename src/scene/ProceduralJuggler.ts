@@ -358,6 +358,10 @@ SHADOW_ONLY.allowOverride = false;
 export class ProceduralJuggler {
   /** Closest this performer's wrists come to their shoulders. Lower it for arms held folded right up. */
   comfortReach = WRIST_COMFORT_REACH;
+  /** How far each shoe is turned from the way the body faces, in radians, for a planted foot. */
+  readonly footYaw = { left: 0, right: 0 };
+  /** How far the hips and everything above them sink, in metres, for the legs to reach a stride. */
+  hipDrop = 0;
   public propType: "ball" | "club" | "ring" = "ball";
   readonly group = new THREE.Group();
   public leftArm: Arm;
@@ -712,7 +716,7 @@ export class ProceduralJuggler {
     this.hingeHeadPitch = hingePitch * THREE.MathUtils.lerp(0.55, 1.0, this.bodyThrowStance);
     // Keep the catch absorption visible without letting the whole body snap into
     // an exaggerated squat on a strong downward beat.
-    const postureBob = bodyBob * 0.65;
+    const postureBob = bodyBob * 0.65 + this.hipDrop;
     const shoulderShift = new THREE.Vector3(0, -bendLowering, zShift * 0.4).add(hingeOffset);
 
     this.torso.position.y = CHEST_PIVOT.y + breathing - postureBob + shoulderShift.y;
@@ -763,6 +767,7 @@ export class ProceduralJuggler {
         const footSpread = THREE.MathUtils.lerp(1.25, 3.35, THREE.MathUtils.clamp(stanceWidthBlend, 0, 1));
         leg.foot.position.set(leg.x * footSpread, 0, -0.025);
       }
+      leg.foot.rotation.y = leg.x > 0 ? this.footYaw.left : this.footYaw.right;
       const ankle = leg.foot.position.clone().add(new THREE.Vector3(0, 0.12, 0));
       const direction = ankle.clone().sub(hip);
       const distance = direction.length();

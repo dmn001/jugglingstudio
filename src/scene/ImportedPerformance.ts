@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ProceduralJuggler, type JugglerPoseHistory } from "./ProceduralJuggler";
 import { importedGroundLift, importedPropSettings, sampleImportedMotion, type ImportedClip } from "../simulation/importedMotion";
+import { planFootsteps } from "../simulation/footsteps";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -30,12 +31,15 @@ export class ImportedPerformance {
   private readonly ballSlots = new Map<number, number>();
   private readonly ballMatrix = new THREE.Matrix4();
   private lastTime = 0;
+  /** The steps of each performer who is moved about; none for one who stands still or flies. */
+  private readonly footsteps: ReturnType<typeof planFootsteps>[];
   private readonly groundClearance: number;
 
   constructor(readonly clip: ImportedClip, groundContact = false) {
     // JML bounce paths contact the ground at the tracked point. Our meshes
     // are centred there, so lift props and hand contacts by their radius.
     // A constant offset preserves velocities and the shape of each bounce.
+    this.footsteps = clip.jugglers.map((_, index) => planFootsteps(clip, index));
     this.groundClearance = groundContact
       ? Math.max(0, ...clip.props.map((prop, index) => importedPropSettings(prop, index).radius))
       : 0;
@@ -176,8 +180,15 @@ export class ImportedPerformance {
       // Ordinary throw scoops need only a small knee dip. Preserve the full
       // bend for deep reaches so low catches remain reachable.
       const bend = lowReach * (0.6 + 0.4 * lowReach);
+      const steps = this.footsteps[index]?.(seconds);
+      const shoe = (foot: { x: number; y: number; z: number }) => new THREE.Vector3(foot.x, foot.y, foot.z);
+      // The crowd's rig is shared, so everyone's toes are set, even those who stand still.
+      juggler.footYaw.left = steps ? steps.left.yaw - root.yaw : 0;
+      juggler.footYaw.right = steps ? steps.right.yaw - root.yaw : 0;
+      juggler.hipDrop = steps?.drop ?? 0;
       juggler.update(l, r, velocities[0], velocities[1], grips[0], grips[1], 0, 0,
-        seconds * 2, this.clip.props.length, 0, 0, undefined, undefined, false, undefined, undefined, bend);
+        seconds * 2, this.clip.props.length, 0, 0, undefined, undefined, false,
+        steps && shoe(steps.left), steps && shoe(steps.right), bend);
       // Artwork often places hundreds of performers at the same root.
       // Their gaze target is identical, so calculate it once per position.
       const key = `${root.position.x},${root.position.y},${root.position.z}`;

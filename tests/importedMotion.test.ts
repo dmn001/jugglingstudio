@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(876);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(876);
+  expect(catalogue.entries).toHaveLength(887);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(887);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -39,6 +39,9 @@ describe("full imported catalogue", () => {
 it.each([
   ["Pyramid Scheme", 12, 60], ["Grand Chain", 12, 36], ["Carousel", 8, 40],
   ["Lighthouse", 9, 27], ["Mexican Wave", 12, 36], ["Crossroads", 7, 21],
+  ["Snakes and Ladders", 8, 44], ["Seven-Pointed Star", 7, 49], ["Guard of Honour", 11, 83],
+  ["Cogwheels", 12, 36], ["Ballroom Waltz", 8, 24], ["Pipe Organ", 9, 59], ["Assembly Line", 8, 30],
+  ["Hot Potato", 12, 1], ["Passing Without a Partner", 1, 3], ["Solar System", 5, 22], ["Ten-Pin Bowling", 12, 31],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -52,6 +55,20 @@ it.each([
   }
   expect(balls).toBeGreaterThan(2 * importedPropSettings(clip.props[0], 0).radius);
   expect(people).toBeGreaterThan(0.85);
+});
+
+it("rolls the bowling ball flat along the ground, clear of the pins' feet", () => {
+  const clip = load(catalogue.entries.find(e => e.name === "Ten-Pin Bowling")!.id);
+  const ball = clip.props.find(p => importedPropSettings(p, 0).radius > 0.1)!;
+  let rolling = 0, gap = Infinity;
+  clip.times.forEach((time, s) => {
+    const [x, y, z] = ball.positions.slice(3 * s, 3 * s + 3);
+    // It is bowled at the start of the loop and picked up at 1.925 s.
+    if (time < 1.92) { rolling++; expect(y).toBeCloseTo(0.11, 3); }
+    if (y < 1.9) for (const pin of clip.jugglers.slice(0, 10)) gap = Math.min(gap, Math.hypot(x - pin[4 * s], z - pin[4 * s + 2]));
+  });
+  expect(rolling).toBeGreaterThan(200);
+  expect(gap).toBeGreaterThan(0.35);
 });
 
 it("preserves 423's distinct outside self throw and inside crossing throw", () => {
