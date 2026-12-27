@@ -540,7 +540,7 @@ test("groups the app's own patterns under headings that Next and Previous step o
   await page.locator("#jlab-prev").click();
   await expect.poll(chosen).toBe("The Leaning Tower of Pizzas");
   // A search keeps only the headings that still have something under them.
-  await page.locator("#jlab-search").fill("waterfall");
+  await page.locator("#jlab-search").fill("stairway");
   await expect(headings).toHaveText(["- - - Towers and stacks - - -"]);
 });
 

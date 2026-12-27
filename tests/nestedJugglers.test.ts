@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { importedPropSettings, loadImportedClip, sampleImportedMotion, validateImportedClip, type ImportedCatalogue, type ImportedClip } from "../src/simulation/importedMotion";
 import {
   DEEPER_V1_ID, DEEPER_V2_ID, JUGGLING_JUGGLERS_ID, JUGGLING_JUGGLERS_V2_ID, OLD_JUGGLING_JUGGLERS_ID, ORIGINAL_JUGGLERS_ID, ORIGINAL_NESTED_ID,
-  addNestedJugglers, addNestedPatterns, clipFor,
+  THROWN_PEOPLE, addNestedJugglers, addNestedPatterns, clipFor,
 } from "../src/simulation/nestedJugglers";
 import { ImportedPerformance } from "../src/scene/ImportedPerformance";
 
@@ -33,6 +33,7 @@ it("lists the patterns made in the app as their own, and only renames the one th
     [DEEPER_V1_ID, `[3³ V1] ${name} Juggling Jugglers V1`],
     [DEEPER_V2_ID, `[3³ V2] ${name} Juggling Jugglers V2`],
     [ORIGINAL_NESTED_ID, "[5×4] Juggling Jugglers Juggling Jugglers"],
+    ...THROWN_PEOPLE.map(({ id, name }) => [id, name]),
   ]);
   expect(new Set(after.entries.map(entry => entry.id)).size).toBe(after.entries.length);
   for (const entry of added) expect(entry.collection).toBe("Dave's Remastered Collection");
@@ -263,5 +264,44 @@ it("puts small jugglers on the very paths of the original's balls, on the palms 
       const palm = at(clip.jugglers[8 + index], i, 4).add(new THREE.Vector3(0, 0.05, 0));
       expect(palm.distanceTo(at(ball.positions, i))).toBeLessThan(1e-9);
     }
+  });
+});
+
+describe.each(THROWN_PEOPLE)("$name", ({ id, from, scale }) => {
+  const baked = bakedClip(from), clip = addNestedJugglers({ ...baked, id });
+  const first = baked.jugglers.length, last = clip.times.length - 1;
+
+  it("has a small juggler for every ball, each with three balls of their own", () => {
+    validateImportedClip(clip);
+    expect(clip.nested).toEqual({ first, scales: [...Array(first).fill(1), ...Array(baked.props.length).fill(scale)] });
+    expect(clip.props).toHaveLength(baked.props.length * 3);
+    clip.props.forEach((prop, i) => {
+      const own = first + Math.floor(i / 3);
+      expect(prop.owners.every(owner => owner === -1 || owner >> 1 === own)).toBe(true);
+    });
+    // The people doing the throwing are left as they were.
+    expect(clip.jugglers.slice(0, first)).toEqual(baked.jugglers);
+    expect(clip.hands.slice(0, first * 2)).toEqual(baked.hands);
+  });
+
+  it("keeps them on the path of the ball they replace", () => {
+    baked.props.forEach((prop, i) => {
+      const down = importedPropSettings(prop, i).radius;
+      for (let s = 0; s <= last; s += 7) {
+        const feet = at(clip.jugglers[first + i], s, 4);
+        expect(feet.add(new THREE.Vector3(0, down, 0)).distanceTo(at(prop.positions, s))).toBeLessThan(1e-9);
+      }
+    });
+  });
+
+  it("hands over from one to the next without a jump when the loop repeats", () => {
+    clip.props.forEach((prop, i) => {
+      const next = clip.nextPaths[i];
+      expect(at(prop.positions, last).distanceTo(at(clip.props[next].positions, 0))).toBeLessThan(0.003);
+      const [me, them] = [first + Math.floor(i / 3), first + Math.floor(next / 3)];
+      expect(at(clip.jugglers[me], last, 4).distanceTo(at(clip.jugglers[them], 0, 4))).toBeLessThan(0.003);
+      for (const side of [0, 1])
+        expect(at(clip.hands[me * 2 + side], last).distanceTo(at(clip.hands[them * 2 + side], 0))).toBeLessThan(0.003);
+    });
   });
 });

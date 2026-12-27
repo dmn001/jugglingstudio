@@ -1,4 +1,4 @@
-import type { ImportedCatalogue, ImportedClip } from "./importedMotion";
+import { importedPropSettings, type ImportedCatalogue, type ImportedClip } from "./importedMotion";
 
 /** "Juggler Juggling Jugglers Juggling Jugglers" in Dave's Remastered Collection, listed as V1. */
 export const JUGGLING_JUGGLERS_ID = "c81874ed213e5dcd";
@@ -27,18 +27,30 @@ const ADDED_PATTERNS = [
   { id: DEEPER_V2_ID, from: JUGGLING_JUGGLERS_ID, name: `[3³ V2] ${NAME} Juggling Jugglers V2` },
   { id: ORIGINAL_NESTED_ID, from: ORIGINAL_JUGGLERS_ID, name: "[5×4] Juggling Jugglers Juggling Jugglers" },
 ];
+/**
+ * Patterns whose balls are each a small juggler with three balls of their own, `scale` times the size of
+ * the people throwing them. They come from Assembly Line, Waterfall, Standard Mills Mess, Hot Potato and
+ * Pyramid Scheme, and unlike those above, whoever is thrown may go from one person to another.
+ */
+export const THROWN_PEOPLE = [
+  { id: "b8fa823c8459140e", from: "1095397d8b08f5f3", name: "Human Resources", scale: 0.17 },
+  { id: "a0eb4fedefc04915", from: "782c0daa968d8036", name: "It's Raining Men", scale: 0.17 },
+  { id: "0cc8e0b995472afa", from: "1d963b628b1238da", name: "Mills Mess of People", scale: 0.26 },
+  { id: "6e5ea32f20e29b87", from: "3a977c0afc673552", name: "Passing the Buck", scale: 0.34 },
+  { id: "adc1a755df3452cb", from: "69555934d32c71b7", name: "Pyramid Scheme: Phase Two", scale: 0.18 },
+] as const;
 /** Adds them to the catalogue, in Dave's Remastered Collection, and lists the first one as V1. */
 export function addNestedPatterns(catalogue: ImportedCatalogue): void {
   const own = catalogue.entries.find(entry => entry.id === JUGGLING_JUGGLERS_ID);
   if (!own) return;
-  for (const { id, from, name } of ADDED_PATTERNS) {
+  for (const { id, from, name } of [...ADDED_PATTERNS, ...THROWN_PEOPLE]) {
     const source = catalogue.entries.find(entry => entry.id === from);
     if (source) catalogue.entries.push({ ...source, id, name, collection: own.collection });
   }
   own.name = `[3² V1] ${NAME} V1`;
 }
 /** Whose clip a pattern plays: its own, unless it is one of those. */
-export const clipFor = (id: string): string => ADDED_PATTERNS.find(pattern => pattern.id === id)?.from ?? id;
+export const clipFor = (id: string): string => [...ADDED_PATTERNS, ...THROWN_PEOPLE].find(pattern => pattern.id === id)?.from ?? id;
 
 /** Gives a clip the smaller jugglers its pattern has, if any. Juggling Lab cannot resize a juggler. */
 export function addNestedJugglers(clip: ImportedClip): ImportedClip {
@@ -52,7 +64,10 @@ export function addNestedJugglers(clip: ImportedClip): ImportedClip {
     case DEEPER_V2_ID: return holdFeet(cascadeOfCascades(clip, [...THROWN, TINY], DEEPER_BALLS));
     // Its paths cross too closely for small jugglers to clear, so a few brush for a moment.
     case ORIGINAL_NESTED_ID: return replaceBalls(clip, [{ scale: 0.1, stagger: 0 }]);
-    default: return clip;
+    default: {
+      const people = THROWN_PEOPLE.find(pattern => pattern.id === clip.id);
+      return people ? throwPeople(clip, people.scale) : clip;
+    }
   }
 }
 
@@ -309,4 +324,62 @@ function cascadeOfCascades(clip: ImportedClip, layers: Layer[], balls: Cascade):
     throwers = added;
   }
   return { ...clip, duration: LOOP_SECONDS, times, jugglers, hands, props, nextPaths: props.map((_, i) => i), nested: { first: 5, scales } };
+}
+
+/** How someone small who is being thrown about juggles; the cycle is a little shorter or longer to fit the loop. */
+const CARRIED_BALLS = { cycle: 0.9, inTheAir: 0.46, throwAt: 0.12, catchAt: 0.32, dip: 0.08, bulge: [0.1, -0.1] as [number, number] };
+
+/**
+ * Puts a small juggler in place of every ball, standing where the bottom of the ball was, with three
+ * balls of their own. A ball of a passing pattern ends the loop where another one starts it, so each
+ * small juggler takes over from another there, in the same pose and with the same balls.
+ */
+function throwPeople(clip: ImportedClip, scale: number): ImportedClip {
+  const { times, duration, nextPaths } = clip, last = times.length - 1;
+  const previous: number[] = [];
+  nextPaths.forEach((next, path) => { previous[next] = path; });
+  const feet = clip.props.map((prop, index) => {
+    const down = importedPropSettings(prop, index).radius;
+    return (time: number): [number, number, number] => {
+      // Before the loop starts they were on the path that leads into this one, and after it on the next.
+      let path = index, within = time;
+      while (within < 0) { path = previous[path]; within += duration; }
+      while (within > duration) { path = nextPaths[path]; within -= duration; }
+      let low = 0, high = last;
+      while (high - low > 1) { const middle = (low + high) >>> 1; if (times[middle] <= within) low = middle; else high = middle; }
+      const part = (within - times[low]) / (times[high] - times[low]), { positions } = clip.props[path];
+      const between = (axis: number) => positions[low * 3 + axis] + (positions[high * 3 + axis] - positions[low * 3 + axis]) * part;
+      return [between(0), between(1) - down, between(2)];
+    };
+  });
+
+  /** When each starts, and how fast they juggle, so that their hands match whoever they take over from. */
+  const starts: number[] = [], cycles: number[] = [];
+  for (let first = 0; first < clip.props.length; first++) {
+    if (starts[first] !== undefined) continue;
+    const chain = [first];
+    while (nextPaths[chain[chain.length - 1]] !== first) chain.push(nextPaths[chain[chain.length - 1]]);
+    // The hands and all three balls are back where they were after two cycles.
+    const round = chain.length * duration, cycle = round / Math.max(1, Math.round(round / (2 * CARRIED_BALLS.cycle))) / 2;
+    chain.forEach((path, turn) => { starts[path] = first * 0.37 + turn * duration; cycles[path] = cycle; });
+  }
+
+  const jugglers = [...clip.jugglers], hands = [...clip.hands], scales = clip.jugglers.map(() => 1), props: ImportedClip["props"] = [];
+  clip.props.forEach((prop, path) => {
+    const index = jugglers.length, cycle = cycles[path];
+    const cascade: Cascade = { ...CARRIED_BALLS, cycle, flight: cycle * CARRIED_BALLS.inTheAir, start: () => 0 };
+    const { hands: [left, right], objects } = juggle(cascade, feet[path], scale, starts[path]);
+    jugglers.push(times.flatMap(time => [...feet[path](time), 0]));
+    hands.push(times.flatMap(left), times.flatMap(right));
+    scales.push(scale);
+    const mod = `diam=${10 * scale * BALL_OVERSIZE};color=${prop.mod?.match(/color=([^;]+)/)?.[1] ?? "red"}`;
+    for (const object of objects) props.push({
+      type: "ball", mod, positions: times.flatMap(object.path),
+      owners: times.map(time => { const side = object.heldBy(time); return side ? index * 2 + (side > 0 ? 0 : 1) : -1; }),
+    });
+  });
+  return {
+    ...clip, jugglers, hands, props, nested: { first: clip.jugglers.length, scales },
+    nextPaths: props.map((_, i) => nextPaths[Math.floor(i / 3)] * 3 + i % 3),
+  };
 }

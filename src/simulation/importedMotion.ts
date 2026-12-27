@@ -25,8 +25,8 @@ export interface MotionFrame {
 }
 
 /** Patterns made to be looked at from above, whose front view is therefore the overhead one:
- * The Big Picture, and London at Eye Level, a wheel lying flat. */
-export const SEEN_FROM_ABOVE: ReadonlySet<string> = new Set(["36e764be81b37ce7", "3db7456e6689def6"]);
+ * The Big Picture, London at Eye Level (a wheel lying flat), Bee-hive Yourself and Saturn Day Night Fever. */
+export const SEEN_FROM_ABOVE: ReadonlySet<string> = new Set(["36e764be81b37ce7", "3db7456e6689def6", "eabb6642acaf1cac", "6b284f7e63b899ac"]);
 
 /** Reject malformed files before they can allocate geometry or produce NaN poses. */
 export function validateImportedClip(value: unknown): asserts value is ImportedClip {

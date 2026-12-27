@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(918);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(918);
+  expect(catalogue.entries).toHaveLength(935);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(935);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -52,19 +52,38 @@ it.each([
   ["London Bridge Is Throwing Down", 21, 90], ["London at Eye Level", 18, 120], ["Ben There, Juggled That", 33, 171],
   ["Henge Your Bets", 33, 142], ["Giant's Cause We Can", 39, 175], ["Mind the Gap", 14, 42], ["Off the Wall", 38, 176],
   ["The Eyeful Tower", 21, 111], ["Taj Ma-Ball", 39, 152], ["Give Me Liberty or Give Me Five", 20, 83],
+  ["Ants in Your Pants", 16, 48],
+  ["Bee-hive Yourself", 29, 151],
+  ["The Centipede Hustle", 14, 64],
+  ["The Emperor's New Throws", 12, 60],
+  ["Snake, Rattle and Roll", 18, 75],
+  ["Oar-some", 14, 46],
+  ["Scrum Together", 17, 81],
+  ["It's Just Not Cricket", 11, 48],
+  ["Invade My Space", 16, 80],
+  ["Saturn Day Night Fever", 28, 136],
+  ["Volley Good Show", 6, 13],
+  ["Jenga Unchained", 13, 75],
+  ["Tall Order", 24, 72],
+  ["Cat's Cradle", 14, 120],
+  ["Everybody Panic", 8, 24],
+  ["Group Project", 5, 14],
+  ["Ball Pit", 25, 195],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
   const clip = load(entry.id);
+  const radii = clip.props.map((prop, index) => importedPropSettings(prop, index).radius);
+  /** The smallest gap between the surfaces of two balls in the air. */
   let balls = Infinity, people = Infinity;
   for (let s = 0; s < clip.times.length; s += 2) {
-    const flying = clip.props.filter(p => p.owners[s] < 0).map(p => p.positions.slice(3 * s, 3 * s + 3));
-    flying.forEach((a, i) => flying.slice(i + 1).forEach(b => { balls = Math.min(balls, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
+    const flying = clip.props.flatMap((p, i) => p.owners[s] < 0 ? [[...p.positions.slice(3 * s, 3 * s + 3), radii[i]]] : []);
+    flying.forEach((a, i) => flying.slice(i + 1).forEach(b => { balls = Math.min(balls, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) - a[3] - b[3]); }));
     const feet = clip.jugglers.map(j => j.slice(4 * s, 4 * s + 3));
     feet.forEach((a, i) => feet.slice(i + 1).forEach(b => { people = Math.min(people, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
   }
   // The big picture's 27 cm balls may graze their own neighbours as they leave the hands, nobody else's.
-  expect(balls).toBeGreaterThan(name === "The Big Picture" ? 0.22 : 2 * importedPropSettings(clip.props[0], 0).radius);
+  expect(balls).toBeGreaterThan(name === "The Big Picture" ? -0.05 : 0);
   expect(people).toBeGreaterThan(0.85);
 });
 
@@ -88,6 +107,23 @@ it.each([
   "A Piece of Cake", "Band on the Run", "Herd Mentality", "Ringing the Changes",
   "London Bridge Is Throwing Down", "London at Eye Level", "Ben There, Juggled That", "Henge Your Bets", "Giant's Cause We Can",
   "Mind the Gap", "Off the Wall", "The Eyeful Tower", "Taj Ma-Ball", "Give Me Liberty or Give Me Five",
+  // Volley Good Show is left out: its spikers jump.
+  "Ants in Your Pants",
+  "Bee-hive Yourself",
+  "The Centipede Hustle",
+  "The Emperor's New Throws",
+  "Snake, Rattle and Roll",
+  "Oar-some",
+  "Scrum Together",
+  "It's Just Not Cricket",
+  "Invade My Space",
+  "Saturn Day Night Fever",
+  "Jenga Unchained",
+  "Tall Order",
+  "Cat's Cradle",
+  "Everybody Panic",
+  "Group Project",
+  "Ball Pit",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {
