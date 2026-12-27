@@ -84,6 +84,7 @@ import {
 } from "./export/burnedInOverlay";
 
 import { OWN_PATTERN_HEADINGS, ownPatternGroup } from "./core/ownPatternGroups";
+import { OWN_COLLECTION, patternFromLink, patternLinkName } from "./core/patternLink";
 import { loadImportedClip, type ImportedCatalogue, type ImportedEntry, type ImportedClip } from "./simulation/importedMotion";
 import { JUGGLING_JUGGLERS_ID, OLD_JUGGLING_JUGGLERS_ID, addNestedPatterns } from "./simulation/nestedJugglers";
 
@@ -1646,6 +1647,9 @@ function sliderValues(): Record<string, string> {
   return Object.fromEntries(ADDRESS_SLIDERS.map(id => [id, settingValue(id)]));
 }
 
+/** The title the page comes with, for when nothing with a name is on the stage. */
+const USUAL_TITLE = document.title;
+
 /** Brings the address up to date once the settings have been still for a moment. */
 function scheduleAddressSync(): void {
   window.clearTimeout(addressSyncTimer);
@@ -1656,15 +1660,17 @@ function scheduleAddressSync(): void {
  * Makes the address say what is on the stage, so copying it or reloading brings the same thing
  * back: a pattern with its settings, a catalogue clip, a built-in routine by name, or the link
  * a routine came from. A routine of one's own has no link until Share makes one, so then it
- * names nothing.
+ * names nothing. The page's title names it too.
  */
 function syncAddress(): void {
   if (exporting) return;
+  const onStage = activeLibraryEntry?.name ?? (activeRoutineLines ? routineName.trim() : "");
+  document.title = onStage ? `${onStage} | Juggling Studio` : USUAL_TITLE;
   const url = new URL(window.location.href);
   for (const name of [...ADDRESS_SETTINGS, ...ADDRESS_SLIDERS, "jlab", "routine"]) url.searchParams.delete(name);
   url.hash = "";
   if (activeLibraryEntry) {
-    url.searchParams.set("jlab", activeLibraryEntry.id);
+    url.searchParams.set("jlab", patternLinkName(activeLibraryEntry));
     url.searchParams.set("location", settingValue("location"));
   } else if (activeRoutineLines) {
     const builtin = builtinRoutines[routineSelect.value];
@@ -3446,7 +3452,6 @@ function leaveImportedPlayback(): void {
 }
 
 /** Patterns made for this app rather than taken from Juggling Lab: listed last, under a separator. */
-const OWN_COLLECTION = "Dave's Remastered Collection";
 
 /** Collections in alphabetical order, with the app's own one after all of Juggling Lab's. */
 function compareCollections(a: string, b: string): number {
@@ -3617,19 +3622,21 @@ void fetch(`${import.meta.env.BASE_URL}jugglinglab/catalogue.json`).then(async r
   filterLibrary();
   // The pattern the picker was left on, remembered across reloads. A ?jlab= link wins over it,
   // because that is the pattern the app is about to run.
+  // One that is not in the catalogue is still looked for, to say so.
+  const linkedId = queryLibraryId && (patternFromLink(queryLibraryId, catalogue.entries)?.id ?? queryLibraryId);
   try {
     const available = [...librarySelect.options].map(option => option.value);
-    const remembered = queryLibraryId && available.includes(queryLibraryId)
-      ? queryLibraryId
+    const remembered = linkedId && available.includes(linkedId)
+      ? linkedId
       : localStorage.getItem(jlabPatternStorageKey);
     if (remembered && available.includes(remembered)) librarySelect.value = remembered;
   } catch {
     // Selection still works when storage is blocked.
   }
   updateLibraryButtons();
-  if (queryLibraryId && libraryRequest === 1) {
+  if (linkedId && libraryRequest === 1) {
     document.querySelector<HTMLDetailsElement>("#jlab-library")!.open = true;
-    await runLibraryPattern(queryLibraryId);
+    await runLibraryPattern(linkedId);
     // Loading the clip framed it from the front; the saved camera goes back on top.
     restoreSavedCamera();
   }

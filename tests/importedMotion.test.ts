@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(955);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(955);
+  expect(catalogue.entries).toHaveLength(967);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(967);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -82,13 +82,25 @@ it.each([
   ["Unexpected Item in the Bagging Area", 9, 18],
   ["Herding Cats", 7, 21],
   ["Musical Chairs", 8, 14],
-  ["Some Assembly Required", 11, 41],
-  ["Baggage Reclaim", 15, 30],
+  ["Baggage Reclaim", 16, 40],
   ["Are We There Yet?", 4, 14],
-  ["Pull Yourselves Together", 8, 42],
+  ["Pull Yourselves Together", 9, 29],
   ["Couch to 5-Ball", 6, 22],
   ["A Walk in the Park", 10, 32],
   ["Dodge This", 9, 15],
+  ["Venn Will I See You Again", 27, 111],
+  ["Hip to Be Squared", 50, 75],
+  ["Easy as Pi", 6, 23],
+  ["Prime Suspects", 9, 45],
+  ["There Are 10 Kinds of People", 4, 8],
+  ["Mean Average", 5, 15],
+  ["Magic Square", 45, 135],
+  ["Telling Fibs", 6, 20],
+  ["Sum Mistake", 44, 132],
+  ["Pascal's Try-Angle", 31, 93],
+  ["Infinite Loop", 16, 64],
+  ["Gasket Case", 81, 243],
+  ["Black Hole", 25, 24],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -157,13 +169,25 @@ it.each([
   "Unexpected Item in the Bagging Area",
   "Herding Cats",
   "Musical Chairs",
-  "Some Assembly Required",
   "Baggage Reclaim",
   "Are We There Yet?",
   "Pull Yourselves Together",
   "Couch to 5-Ball",
   "A Walk in the Park",
   "Dodge This",
+  "Venn Will I See You Again",
+  "Hip to Be Squared",
+  "Easy as Pi",
+  "Prime Suspects",
+  "There Are 10 Kinds of People",
+  "Mean Average",
+  "Magic Square",
+  "Telling Fibs",
+  "Sum Mistake",
+  "Pascal's Try-Angle",
+  "Infinite Loop",
+  "Gasket Case",
+  "Black Hole",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {

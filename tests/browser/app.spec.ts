@@ -531,7 +531,7 @@ test("groups the app's own patterns under headings that Next and Previous step o
   await page.locator("#jlab-collection").selectOption("Dave's Remastered Collection");
   await expect(list.locator("option").first()).toHaveText("- - - Landmarks - - -");
   const headings = list.locator("option.separator");
-  await expect(headings).toHaveCount(9);
+  await expect(headings).toHaveCount(10);
   expect(await headings.evaluateAll(all => all.every(option => (option as HTMLOptionElement).disabled))).toBe(true);
   const chosen = () => list.evaluate((select: HTMLSelectElement) => select.selectedOptions[0].text.split(" · ")[0]);
   await list.selectOption({ label: "The Leaning Tower of Pizzas · Dave's Remastered Collection" });
@@ -542,6 +542,30 @@ test("groups the app's own patterns under headings that Next and Previous step o
   // A search keeps only the headings that still have something under them.
   await page.locator("#jlab-search").fill("stairway");
   await expect(headings).toHaveText(["- - - Towers and stacks - - -"]);
+});
+
+test("names a pattern or a routine in its link and in the page's title", async ({ page }) => {
+  const usual = /^Juggling Studio - /;
+  await page.goto("/");
+  await expectFramesToAdvance(page);
+  await expect(page).toHaveTitle(usual);
+  await page.goto("/?jlab=herding-cats");
+  await expect(page.locator("#routine-phase")).toHaveText("Herding Cats · 7 performers");
+  await expect(page).toHaveTitle("Herding Cats | Juggling Studio");
+  await expect(page).toHaveURL(/\/\?jlab=herding-cats&location=\w+$/);
+  // A link from before patterns went by name opens the same one, and turns into the new kind.
+  await page.goto("/?jlab=69555934d32c71b7");
+  await expect(page).toHaveTitle("Pyramid Scheme | Juggling Studio");
+  await expect(page).toHaveURL(/\/\?jlab=pyramid-scheme&/);
+  // Playing an ordinary pattern leaves both names behind.
+  await page.locator("#pattern-form button[type=submit]").evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page).toHaveTitle(usual);
+  await expect(page).toHaveURL(/\?pattern=/);
+  await page.goto("/?routine=7-club-world-tour");
+  await expect(page).toHaveTitle("7 club world tour | Juggling Studio");
+  await page.goto("/?jlab=no-such-pattern");
+  await expect(page.locator("#jlab-info")).toHaveText("Pattern not found in the catalogue.");
+  await expect(page).toHaveTitle(usual);
 });
 
 test("keeps the location in a Juggling Lab pattern's link", async ({ page }) => {

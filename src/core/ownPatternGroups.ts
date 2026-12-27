@@ -25,12 +25,16 @@ const GROUPS: readonly { heading: string; patterns: readonly string[] | RegExp }
     "Snake, Rattle and Roll", "Tentacle Difficulties", "The Centipede Hustle", "The Emperor's New Throws", "Winging It",
   ] },
   { heading: "Space and sport", patterns: [
-    "Invade My Space", "It's Just Not Cricket", "Jugglenaut", "New Balls, Please", "Oar-some", "Saturn Day Night Fever", "Scrum Together",
+    "Black Hole", "Invade My Space", "It's Just Not Cricket", "Jugglenaut", "New Balls, Please", "Oar-some", "Saturn Day Night Fever", "Scrum Together",
     "Solar System", "Ten-Pin Bowling", "The Gravity of the Situation", "Volley Good Show",
   ] },
   { heading: "Everyday life", patterns: [
     "A Walk in the Park", "Are We There Yet?", "Baggage Reclaim", "Buffering", "Couch to 5-Ball", "Herding Cats", "Musical Chairs",
-    "Net Worth", "Pull Yourselves Together", "Some Assembly Required", "Unexpected Item in the Bagging Area",
+    "Net Worth", "Pull Yourselves Together", "Unexpected Item in the Bagging Area",
+  ] },
+  { heading: "Maths", patterns: [
+    "Easy as Pi", "Gasket Case", "Hip to Be Squared", "Infinite Loop", "Magic Square", "Mean Average", "Pascal's Try-Angle", "Prime Suspects",
+    "Sum Mistake", "Telling Fibs", "There Are 10 Kinds of People", "Venn Will I See You Again",
   ] },
   { heading: "Juggling jugglers", patterns: /Juggling Jugglers|^(Human Resources|It's Raining Men|Mills Mess of People|Passing the Buck|Pyramid Scheme: Phase Two)$/ },
   { heading: "Big numbers and jokes", patterns: [

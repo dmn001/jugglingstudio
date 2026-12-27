@@ -40,10 +40,14 @@ public class ExportCatalogue {
   for(String line:Files.readAllLines(CACHE)){var f=line.split("\t",4);if(f.length==4)cache.put(f[0],new Baked(f[1],f[2],f[3]));}
   return cache;
  }
- static void writeCache(Map<String,Baked> cache)throws Exception {
+ /** Never fails a bake: at worst some patterns are baked again next time. Each bake running at once writes a file of its own first. */
+ static void writeCache(Map<String,Baked> cache) {
+  try {
   var b=new StringBuilder();cache.forEach((id,c)->b.append(id).append('\t').append(c.input()).append('\t').append(c.clip()).append('\t').append(c.entry()).append('\n'));
-  Files.createDirectories(CACHE.getParent());Path part=CACHE.resolveSibling(CACHE.getFileName()+".part");
-  Files.writeString(part,b);Files.move(part,CACHE,StandardCopyOption.REPLACE_EXISTING);
+  Files.createDirectories(CACHE.getParent());Path part=CACHE.resolveSibling(CACHE.getFileName()+"."+ProcessHandle.current().pid()+".part");
+  Files.writeString(part,b);
+  try{Files.move(part,CACHE,StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(part);}
+  }catch(java.io.IOException e){System.err.println("The bake cache was not saved: "+e);}
  }
  /** This program and Juggling Lab, since a change to either can change every clip. */
  static String engine()throws Exception {
