@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(943);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(943);
+  expect(catalogue.entries).toHaveLength(955);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(955);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -77,6 +77,18 @@ it.each([
   ["Tentacle Difficulties", 13, 87],
   ["New Balls, Please", 14, 45],
   ["Auld Lang Synchronised", 12, 40],
+  ["Net Worth", 8, 25],
+  ["Buffering", 20, 27],
+  ["Unexpected Item in the Bagging Area", 9, 18],
+  ["Herding Cats", 7, 21],
+  ["Musical Chairs", 8, 14],
+  ["Some Assembly Required", 11, 41],
+  ["Baggage Reclaim", 15, 30],
+  ["Are We There Yet?", 4, 14],
+  ["Pull Yourselves Together", 8, 42],
+  ["Couch to 5-Ball", 6, 22],
+  ["A Walk in the Park", 10, 32],
+  ["Dodge This", 9, 15],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -140,6 +152,18 @@ it.each([
   "Tentacle Difficulties",
   "New Balls, Please",
   "Auld Lang Synchronised",
+  "Net Worth",
+  "Buffering",
+  "Unexpected Item in the Bagging Area",
+  "Herding Cats",
+  "Musical Chairs",
+  "Some Assembly Required",
+  "Baggage Reclaim",
+  "Are We There Yet?",
+  "Pull Yourselves Together",
+  "Couch to 5-Ball",
+  "A Walk in the Park",
+  "Dodge This",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {

@@ -531,7 +531,7 @@ test("groups the app's own patterns under headings that Next and Previous step o
   await page.locator("#jlab-collection").selectOption("Dave's Remastered Collection");
   await expect(list.locator("option").first()).toHaveText("- - - Landmarks - - -");
   const headings = list.locator("option.separator");
-  await expect(headings).toHaveCount(8);
+  await expect(headings).toHaveCount(9);
   expect(await headings.evaluateAll(all => all.every(option => (option as HTMLOptionElement).disabled))).toBe(true);
   const chosen = () => list.evaluate((select: HTMLSelectElement) => select.selectedOptions[0].text.split(" · ")[0]);
   await list.selectOption({ label: "The Leaning Tower of Pizzas · Dave's Remastered Collection" });
