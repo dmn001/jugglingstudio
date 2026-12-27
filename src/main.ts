@@ -84,7 +84,7 @@ import {
 } from "./export/burnedInOverlay";
 
 import { loadImportedClip, type ImportedCatalogue, type ImportedEntry, type ImportedClip } from "./simulation/importedMotion";
-import { JUGGLING_JUGGLERS_ID, OLD_JUGGLING_JUGGLERS_ID } from "./simulation/nestedJugglers";
+import { JUGGLING_JUGGLERS_ID, OLD_JUGGLING_JUGGLERS_ID, addNestedPatterns } from "./simulation/nestedJugglers";
 
 /** The link the page was opened with, read before anything below rewrites the address. */
 const pageQuery = new URLSearchParams(window.location.search);
@@ -3572,6 +3572,7 @@ libraryRun.addEventListener("click", () => {
 void fetch(`${import.meta.env.BASE_URL}jugglinglab/catalogue.json`).then(async response => {
   if (!response.ok) throw new Error(`Catalogue download failed (${response.status}).`);
   catalogue = await response.json() as ImportedCatalogue;
+  addNestedPatterns(catalogue);
 
   const collections = [...new Set(catalogue.entries.map(e => e.collection))].sort(compareCollections);
   for (const collection of collections) {

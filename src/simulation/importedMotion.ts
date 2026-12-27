@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { JUGGLING_JUGGLERS_ID, nestJugglers } from "./nestedJugglers";
+import { addNestedJugglers, clipFor } from "./nestedJugglers";
 
 export interface ImportedEntry {
   id: string; name: string; collection: string; sourceFile: string; sourceRow: number;
@@ -12,8 +12,11 @@ export interface ImportedClip {
   version: number; duration: number; times: number[]; nextPaths: number[];
   jugglers: number[][]; hands: number[][];
   props: { type: string; mod: string | null; positions: number[]; owners: number[] }[];
-  /** Small jugglers who are juggled themselves (see nestJugglers): performers `first` on, drawn at `scale`. */
-  miniatures?: { first: number; scale: number };
+  /**
+   * Jugglers who juggle smaller ones (see nestJugglers): how big each performer is, the `first` one
+   * added, and any `supporter` who holds the feet of someone standing on his shoulders.
+   */
+  nested?: { first: number; scales: number[]; supporter?: number };
 }
 export interface MotionFrame {
   roots: { position: THREE.Vector3; yaw: number }[];
@@ -48,7 +51,7 @@ export function validateImportedClip(value: unknown): asserts value is ImportedC
 
 export async function loadImportedClip(id: string): Promise<ImportedClip> {
   if (!/^[a-f0-9]{16}$/.test(id)) throw new Error("Invalid library pattern ID.");
-  const response = await fetch(`${import.meta.env.BASE_URL}jugglinglab/clips/${id}.json.gz`);
+  const response = await fetch(`${import.meta.env.BASE_URL}jugglinglab/clips/${clipFor(id)}.json.gz`);
   if (!response.ok || !response.body) throw new Error(`Pattern download failed (${response.status}).`);
   // Browsers decode Content-Encoding: gzip responses automatically. Other
   // static hosts serve the compressed file unchanged, so inspect its bytes.
@@ -62,7 +65,7 @@ export async function loadImportedClip(id: string): Promise<ImportedClip> {
     (value as any).id = id;
   }
   validateImportedClip(value);
-  return id === JUGGLING_JUGGLERS_ID ? nestJugglers(value) : value;
+  return addNestedJugglers(value);
 }
 
 export function sampleImportedMotion(clip: ImportedClip, seconds: number): MotionFrame {

@@ -10,7 +10,7 @@ import { PATH_LINE_WIDTH_PIXELS } from "./renderSizing";
 /** Imported choreography uses the same human rig as the procedural simulator. */
 export class ImportedPerformance {
   readonly group = new THREE.Group();
-  // Large casts keep the first rig for POV; the rest share an instanced rig. So do miniatures.
+  // Large casts keep the first rig for POV; the rest share an instanced rig. So do nested jugglers.
   readonly jugglers: ProceduralJuggler[];
   private readonly crowdRig?: ProceduralJuggler;
   private readonly crowdParts: { source: THREE.Mesh; instances: THREE.InstancedMesh }[] = [];
@@ -39,10 +39,13 @@ export class ImportedPerformance {
     this.groundClearance = groundContact
       ? Math.max(0, ...clip.props.map((prop, index) => importedPropSettings(prop, index).radius))
       : 0;
-    const ownRigs = clip.miniatures?.first ?? (clip.jugglers.length > 8 ? 1 : clip.jugglers.length);
+    const ownRigs = clip.nested?.first ?? (clip.jugglers.length > 8 ? 1 : clip.jugglers.length);
     this.jugglers = clip.jugglers.slice(0, ownRigs).map(() => {
       const juggler = new ProceduralJuggler(); this.group.add(juggler.group); return juggler;
     });
+    // Holding feet on his own shoulders takes arms folded tighter than any juggling does.
+    const supporter = clip.nested?.supporter;
+    if (supporter !== undefined) this.jugglers[supporter].comfortReach = 0.2;
     if (clip.jugglers.length > ownRigs) {
       this.crowdRig = new ProceduralJuggler();
       const count = clip.jugglers.length - ownRigs;
@@ -135,10 +138,9 @@ export class ImportedPerformance {
     this.update(0);
   }
 
-  /** How big a performer is drawn: 1, or less for a miniature. */
+  /** How big a performer is drawn: 1, or less for a nested juggler. */
   private scaleOf(juggler: number): number {
-    const { miniatures } = this.clip;
-    return miniatures && juggler >= miniatures.first ? miniatures.scale : 1;
+    return this.clip.nested?.scales[juggler] ?? 1;
   }
 
   /** Where a point in the clip's own coordinates is drawn in the world. */

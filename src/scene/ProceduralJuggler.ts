@@ -356,6 +356,8 @@ const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite:
 SHADOW_ONLY.allowOverride = false;
 
 export class ProceduralJuggler {
+  /** Closest this performer's wrists come to their shoulders. Lower it for arms held folded right up. */
+  comfortReach = WRIST_COMFORT_REACH;
   public propType: "ball" | "club" | "ring" = "ball";
   readonly group = new THREE.Group();
   public leftArm: Arm;
@@ -1299,7 +1301,7 @@ export class ProceduralJuggler {
     const wristTarget = requestedWrist.clone().sub(worldOffset).sub(contactOffset);
     // Wound back for an overhead throw, the elbow folds right up with the hand beside the
     // head, as an arm drawn back to throw an axe does.
-    const baseComfortReach = THREE.MathUtils.lerp(WRIST_COMFORT_REACH, WINDUP_COMFORT_REACH, windup * THREE.MathUtils.clamp(overheadBlend, 0, 1));
+    const baseComfortReach = THREE.MathUtils.lerp(this.comfortReach, WINDUP_COMFORT_REACH, windup * THREE.MathUtils.clamp(overheadBlend, 0, 1));
     // Between-the-legs body throws (Albert / Trebla) use a straighter arm when swinging
     // through the midline tunnel, while relaxing comfortReach when reaching behind the outer
     // hip/leg (Trebla) so the elbow bends cleanly outside the thigh instead of cutting through it.
