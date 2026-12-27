@@ -24,8 +24,9 @@ export interface MotionFrame {
   props: { position: THREE.Vector3; owner: number }[];
 }
 
-/** Patterns made to be looked at from above, whose front view is therefore the overhead one: The Big Picture. */
-export const SEEN_FROM_ABOVE: ReadonlySet<string> = new Set(["36e764be81b37ce7"]);
+/** Patterns made to be looked at from above, whose front view is therefore the overhead one:
+ * The Big Picture, and London at Eye Level, a wheel lying flat. */
+export const SEEN_FROM_ABOVE: ReadonlySet<string> = new Set(["36e764be81b37ce7", "3db7456e6689def6"]);
 
 /** Reject malformed files before they can allocate geometry or produce NaN poses. */
 export function validateImportedClip(value: unknown): asserts value is ImportedClip {

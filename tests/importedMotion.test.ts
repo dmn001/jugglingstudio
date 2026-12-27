@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(908);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(908);
+  expect(catalogue.entries).toHaveLength(918);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(918);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -44,11 +44,14 @@ it.each([
   ["Hot Potato", 12, 1], ["Passing Without a Partner", 1, 3], ["Solar System", 5, 22], ["Ten-Pin Bowling", 12, 31],
   ["Jugglenaut", 11, 33], ["Claw and Order", 36, 108], ["Winging It", 13, 39], ["On Porpoise", 9, 29],
   ["Traffic Jam Session", 13, 39], ["Shell Company", 26, 78], ["Gene Pool", 12, 36], ["Arc Rivals", 14, 112],
-  ["Daylight Robbery", 4, 3], ["The Gravity of the Situation", 3, 9],
+  ["Daylight Robbery", 4, 3], ["The Gravity of the Situation", 3, 15],
   ["The Big Picture", 100, 300], ["The Great Pyramid of Geezers", 30, 90], ["Trickle-Down Economics", 12, 34],
-  ["Waterfall (Literally a Cascade)", 7, 30], ["Stairway to Seven", 16, 48], ["Pole Position", 13, 41],
+  ["Waterfall", 7, 30], ["Stairway to Seven", 16, 48], ["Pole Position", 13, 41],
   ["The Leaning Tower of Pizzas", 19, 59], ["A Piece of Cake", 19, 61], ["Band on the Run", 16, 48],
   ["Herd Mentality", 15, 45], ["Ringing the Changes", 6, 18],
+  ["London Bridge Is Throwing Down", 21, 90], ["London at Eye Level", 18, 120], ["Ben There, Juggled That", 33, 171],
+  ["Henge Your Bets", 33, 142], ["Giant's Cause We Can", 39, 175], ["Mind the Gap", 14, 42], ["Off the Wall", 38, 176],
+  ["The Eyeful Tower", 21, 111], ["Taj Ma-Ball", 39, 152], ["Give Me Liberty or Give Me Five", 20, 83],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -81,8 +84,10 @@ it("rolls the bowling ball flat along the ground, clear of the pins' feet", () =
 
 it.each([
   "Claw and Order", "Shell Company", "Gene Pool", "The Gravity of the Situation", "The Big Picture", "The Great Pyramid of Geezers",
-  "Trickle-Down Economics", "Waterfall (Literally a Cascade)", "Stairway to Seven", "Pole Position", "The Leaning Tower of Pizzas",
+  "Trickle-Down Economics", "Waterfall", "Stairway to Seven", "Pole Position", "The Leaning Tower of Pizzas",
   "A Piece of Cake", "Band on the Run", "Herd Mentality", "Ringing the Changes",
+  "London Bridge Is Throwing Down", "London at Eye Level", "Ben There, Juggled That", "Henge Your Bets", "Giant's Cause We Can",
+  "Mind the Gap", "Off the Wall", "The Eyeful Tower", "Taj Ma-Ball", "Give Me Liberty or Give Me Five",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {
@@ -135,7 +140,7 @@ it("juggles under the gravity of the Moon, Earth and Jupiter at once", () => {
   const { props, times } = load(catalogue.entries.find(e => e.name === "The Gravity of the Situation")!.id);
   [1.62, 9.81, 24.79].forEach((gravity, world) => {
     // The free fall between three even samples of one of its balls, wherever it is in the air.
-    const falls = props.slice(3 * world, 3 * world + 3).flatMap(({ positions, owners }) => times.flatMap((time, s) => {
+    const falls = props.slice(5 * world, 5 * world + 5).flatMap(({ positions, owners }) => times.flatMap((time, s) => {
       const before = time - times[s - 1], after = times[s + 1] - time;
       if (!(Math.abs(before - after) < 1e-6) || before < 0.004 || [s - 1, s, s + 1].some(i => owners[i] >= 0)) return [];
       return [(2 * positions[3 * s + 1] - positions[3 * s - 2] - positions[3 * s + 4]) / before ** 2];
