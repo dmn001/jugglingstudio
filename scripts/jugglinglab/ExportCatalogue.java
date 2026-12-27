@@ -3,6 +3,7 @@
 import org.jugglinglab.jml.*;
 import org.jugglinglab.layout.*;
 import org.jugglinglab.util.Coordinate;
+import java.io.ByteArrayOutputStream;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -26,7 +27,35 @@ public class ExportCatalogue {
  // animatable line of the same name in a file. Keyed on the name rather than the row so that
  // upstream reflowing description lines cannot shift ids (or move one onto another pattern).
  // The "|" separator keeps these keys disjoint from the old "<file>:<row>" ids.
- static String id(String file,String name,int occurrence)throws Exception {String key=file+"|"+name+(occurrence>1?"#"+occurrence:"");return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8))).substring(0,16);}
+ static String id(String file,String name,int occurrence)throws Exception {return sha((file+"|"+name+(occurrence>1?"#"+occurrence:"")).getBytes(StandardCharsets.UTF_8)).substring(0,16);}
+ static String sha(byte[] bytes)throws Exception {return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+
+ // What the last bakes made, so that a pattern which has not changed is not baked again: a line each of
+ // clip id, fingerprint of all that went in, fingerprint of the clip file, and the end of its catalogue entry.
+ // Losing this file costs nothing but one full bake.
+ static final Path CACHE=Path.of("node_modules/.cache/jugglinglab-bake.tsv");
+ record Baked(String input,String clip,String entry){}
+ static Map<String,Baked> readCache()throws Exception {
+  var cache=new TreeMap<String,Baked>();if(!Files.exists(CACHE))return cache;
+  for(String line:Files.readAllLines(CACHE)){var f=line.split("\t",4);if(f.length==4)cache.put(f[0],new Baked(f[1],f[2],f[3]));}
+  return cache;
+ }
+ static void writeCache(Map<String,Baked> cache)throws Exception {
+  var b=new StringBuilder();cache.forEach((id,c)->b.append(id).append('\t').append(c.input()).append('\t').append(c.clip()).append('\t').append(c.entry()).append('\n'));
+  Files.createDirectories(CACHE.getParent());Path part=CACHE.resolveSibling(CACHE.getFileName()+".part");
+  Files.writeString(part,b);Files.move(part,CACHE,StandardCopyOption.REPLACE_EXISTING);
+ }
+ /** This program and Juggling Lab, since a change to either can change every clip. */
+ static String engine()throws Exception {
+  Path jar=Path.of(JmlPattern.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+  try(var self=ExportCatalogue.class.getResourceAsStream("ExportCatalogue.class")){return sha(self.readAllBytes())+sha(Files.readAllBytes(jar));}
+ }
+ static String fingerprint(String engine,JmlPatternList list,JmlPatternList.PatternRecord rec)throws Exception {
+  var b=new StringBuilder(engine);
+  for(String part:new String[]{list.getLoadingJmlVersion(),rec.getDisplay(),rec.getNotation(),rec.getAnimprefs(),rec.getAnim(),rec.getInfo(),String.valueOf(rec.getTags())})b.append('\u0000').append(part);
+  b.append('\u0000');if(rec.getPatnode()!=null)rec.getPatnode().writeNode(b,0);
+  return sha(b.toString().getBytes(StandardCharsets.UTF_8));
+ }
  static String export(JmlPattern p, String prefs) throws Exception {
   var layout=p.getLayout();double start=p.getLoopStartTime(),end=p.getLoopEndTime(),duration=end-start;
   if(!(duration>0&&duration<3600))throw new IllegalArgumentException("Invalid loop duration: "+duration);
@@ -99,7 +128,10 @@ b.append("],\"props\":[");
   return b.append("]}").toString();
  }
  public static void main(String[] args) throws Exception {
-  if(args.length<2)throw new IllegalArgumentException("Usage: ExportCatalogue <patternDir>... <outputDir>");
+  // Bakes only what has changed since the last bake; --all bakes everything again.
+  boolean all=args.length>0&&args[0].equals("--all");if(all)args=Arrays.copyOfRange(args,1,args.length);
+  if(args.length<2)throw new IllegalArgumentException("Usage: ExportCatalogue [--all] <patternDir>... <outputDir>");
+  var cache=readCache();String engine=engine();int unchanged=0;long saved=System.nanoTime();
   var inputs=new ArrayList<Path>();for(int i=0;i<args.length-1;i++)inputs.add(Path.of(args[i]));
   Path out=Path.of(args[args.length-1]);Files.createDirectories(out.resolve("clips"));var rows=new ArrayList<String>();int failed=0;
   for(Path input:inputs){
@@ -110,15 +142,26 @@ b.append("],\"props\":[");
     String key=id(file.getFileName().toString(),name,seen.merge(name,1,Integer::sum));
     String metadata="{\"id\":"+quote(key)+",\"name\":"+quote(rec.getDisplay())+",\"collection\":"+quote(list.getTitle())+",\"sourceFile\":"+quote(file.getFileName().toString())+",\"sourceRow\":"+row+",\"notation\":"+quote(rec.getNotation())+",\"animationPrefs\":"+quote(rec.getAnimprefs());
     try {
-     var p=list.getPatternForLine(row);String clip=export(p,rec.getAnimprefs()==null?"":rec.getAnimprefs());
-     try(var gz=new GZIPOutputStream(Files.newOutputStream(out.resolve("clips/"+key+".json.gz")))){gz.write(clip.getBytes(StandardCharsets.UTF_8));}
-     rows.add(metadata+",\"status\":\"ready\",\"jugglers\":"+p.getNumberOfJugglers()+",\"props\":"+p.getNumberOfPaths()+",\"basePattern\":"+quote(p.getBasePatternConfig())+",\"bounce\":"+p.isBouncePattern()+"}");
+     Path clipFile=out.resolve("clips/"+key+".json.gz");String madeFrom=fingerprint(engine,list,rec),there=Files.exists(clipFile)?sha(Files.readAllBytes(clipFile)):"";
+     var baked=cache.get(key);
+     if(!all&&baked!=null&&baked.input().equals(madeFrom)&&baked.clip().equals(there))unchanged++;
+     else{
+      var p=list.getPatternForLine(row);String clip=export(p,rec.getAnimprefs()==null?"":rec.getAnimprefs());
+      var bytes=new ByteArrayOutputStream();try(var gz=new GZIPOutputStream(bytes)){gz.write(clip.getBytes(StandardCharsets.UTF_8));}
+      String made=sha(bytes.toByteArray());if(!made.equals(there))Files.write(clipFile,bytes.toByteArray());
+      baked=new Baked(madeFrom,made,",\"status\":\"ready\",\"jugglers\":"+p.getNumberOfJugglers()+",\"props\":"+p.getNumberOfPaths()+",\"basePattern\":"+quote(p.getBasePatternConfig())+",\"bounce\":"+p.isBouncePattern()+"}");
+      cache.put(key,baked);
+      // Kept as it goes, so that a bake that is stopped can carry on from there.
+      if(System.nanoTime()-saved>5e9){writeCache(cache);saved=System.nanoTime();}
+     }
+     rows.add(metadata+baked.entry());
     }catch(Exception e){failed++;rows.add(metadata+",\"status\":\"error\",\"error\":"+quote(e.toString())+"}");System.err.println(file.getFileName()+":"+row+" "+rec.getDisplay()+" : "+e);}
     count++;
    }System.out.println(file.getFileName()+" : "+count);
   }}
   }
   Files.writeString(out.resolve("catalogue.json"),"{\"version\":1,\"engine\":\"Juggling Lab 1.7.8\",\"sampleRate\":120,\"entries\":["+String.join(",",rows)+"]}\n");
-  System.out.println("Exported "+rows.size()+" entries; failures: "+failed);
+  writeCache(cache);
+  System.out.println("Exported "+rows.size()+" entries; failures: "+failed+"; unchanged: "+unchanged);
  }
 }

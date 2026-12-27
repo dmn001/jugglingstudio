@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Schedule, ThrowEvent } from "../core/types";
 import { BALL_DIAMETER_METRES, EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "./physicalModel";
-import { beginThrowBeatCache, endThrowBeatCache, cachedLaunchVelocity, eventAtBeat, flightSeconds, isHoldEvent, throwContactBeat, throwReleaseBeat } from "./trajectory";
+import { beginThrowBeatCache, endThrowBeatCache, cachedLaunchVelocity, eventAtBeat, flightSeconds, freeFlight, isHoldEvent, throwContactBeat, throwReleaseBeat } from "./trajectory";
 import { sampleWorldThrow, walkingRoot } from "./bodyMotion";
 
 export type FlightCollision = {
@@ -42,6 +42,66 @@ export function flightVelocity(event: ThrowEvent, beat: number, spb: number, wal
   return velocity;
 }
 
+/** A sweep of fewer steps than this, such as the one for each frame drawn, just takes them all. */
+const FEW_STEPS = 16;
+/** Added to a prop's width when looking for near passes, far more than rounding can come to. */
+const NEAR_PASS_MARGIN_METRES = 1e-4;
+
+/**
+ * Which steps of a sweep could have a collision in them. Props in free fall all drop alike, so one moves
+ * past another in a straight line, and when the two are within touching distance, if they ever are, can be
+ * worked out at once. A pair that is not both in free fall at one tempo is stepped through all the while.
+ */
+function stepsToCheck(balls: [number, ThrowEvent[]][], startBeat: number, endBeat: number, steps: number,
+  secondsPerBeat: number): Uint8Array {
+  const wanted = new Uint8Array(steps);
+  const stepSize = (endBeat - startBeat) / steps;
+  const flights: { id: number; release: number; contact: number; free: ReturnType<typeof freeFlight> }[] = [];
+  for (const [id, events] of balls) for (const event of events) {
+    // A throw leaves and lands well within a beat of the ones it is written for; most are nowhere near.
+    if (event.beat + (event.staggerBeats ?? 0) - 1 > endBeat || event.catchBeat + 1 < startBeat || isHoldEvent(event)) continue;
+    const release = throwReleaseBeat(event), contact = throwContactBeat(event);
+    if (release < endBeat && contact > startBeat) flights.push({ id, release, contact, free: freeFlight(event, secondsPerBeat) });
+  }
+  flights.sort((a, b) => a.release - b.release);
+  const want = (from: number, to: number) => {
+    const first = Math.max(0, Math.floor((from - startBeat) / stepSize) - 1);
+    wanted.fill(1, first, Math.max(first, Math.min(steps, Math.ceil((to - startBeat) / stepSize) + 1)));
+  };
+  for (let i = 0; i < flights.length; i++) for (let j = i + 1; j < flights.length; j++) {
+    const a = flights[i], b = flights[j];
+    if (b.release >= a.contact) break;
+    if (a.id === b.id) continue;
+    const from = Math.max(b.release, startBeat), to = Math.min(a.contact, b.contact, endBeat);
+    if (to <= from) continue;
+    if (!a.free || !b.free || a.free.secondsPerBeat !== b.free.secondsPerBeat) {
+      want(from, to);
+      continue;
+    }
+    // Where b is from a, and how fast that changes, in seconds from the beat they are first both in the air.
+    const spb = a.free.secondsPerBeat, ta = (from - a.release) * spb, tb = (from - b.release) * spb;
+    const gravity = EARTH_GRAVITY_METRES_PER_SECOND_SQUARED;
+    const vx = b.free.velocity.x - a.free.velocity.x, vz = b.free.velocity.z - a.free.velocity.z;
+    const vy = b.free.velocity.y - a.free.velocity.y - gravity * (tb - ta);
+    const x = b.free.start.x - a.free.start.x + b.free.velocity.x * tb - a.free.velocity.x * ta;
+    const z = b.free.start.z - a.free.start.z + b.free.velocity.z * tb - a.free.velocity.z * ta;
+    const y = b.free.start.y - a.free.start.y + b.free.velocity.y * tb - a.free.velocity.y * ta - gravity / 2 * (tb * tb - ta * ta);
+    const reach = BALL_DIAMETER_METRES + NEAR_PASS_MARGIN_METRES;
+    const speedSquared = vx * vx + vy * vy + vz * vz, closing = x * vx + y * vy + z * vz;
+    const apart = x * x + y * y + z * z - reach * reach;
+    if (speedSquared < 1e-9) {
+      if (apart <= 0.01) want(from, to);
+      continue;
+    }
+    const discriminant = closing * closing - speedSquared * apart;
+    if (discriminant < 0) continue;
+    const root = Math.sqrt(discriminant);
+    const near = from + (-closing - root) / speedSquared / spb, far = from + (-closing + root) / speedSquared / spb;
+    if (far >= from && near <= to) want(Math.max(near, from), Math.min(far, to));
+  }
+  return wanted;
+}
+
 export function findFlightCollision(schedule: Schedule, startBeat: number, endBeat: number,
   secondsPerBeat: number, walking: boolean, excluded = new Set<number>()): FlightCollision | undefined {
   if (endBeat <= startBeat) return;
@@ -55,7 +115,9 @@ export function findFlightCollision(schedule: Schedule, startBeat: number, endBe
   const stepEnd: (THREE.Vector3 | undefined)[] = [];
   beginThrowBeatCache();
   try {
+    const wanted = walking || steps < FEW_STEPS ? undefined : stepsToCheck(balls, startBeat, endBeat, steps, secondsPerBeat);
     for (let step = 0; step < steps; step++) {
+      if (wanted && !wanted[step]) continue;
       const begin = startBeat + step * stepSize;
       const end = begin + stepSize;
       // Filled in place each step: a sweep takes thousands of steps, and building a fresh

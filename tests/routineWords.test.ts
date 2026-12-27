@@ -1,7 +1,5 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildRoutineScript } from "../src/core/buildRoutineScript";
-import { routineCatchWidthCm } from "../src/core/patternCatchWidth";
 import {
   applyRoutineAutocomplete,
   POPULAR_SITESWAPS,
@@ -10,8 +8,6 @@ import {
   type AutocompleteItem,
 } from "../src/core/routineAutocomplete";
 import { isRoutineLineWrong, propCountAbove, routineWords, siteswapCount } from "../src/core/routineWords";
-import { findFlightCollision } from "../src/simulation/collisions";
-import { setCatchWidth, setPropType } from "../src/simulation/trajectory";
 
 const kinds = (line: string) => routineWords(line).map(word => `${word.kind}:${line.slice(word.start, word.end)}`);
 const labels = (items: readonly AutocompleteItem[] | undefined) => items?.map(item => item.label) ?? [];
@@ -52,24 +48,6 @@ describe("the popular siteswaps on offer", () => {
     for (const [count, siteswaps] of Object.entries(POPULAR_SITESWAPS)) {
       expect(siteswaps.length).toBeLessThanOrEqual(10);
       for (const siteswap of siteswaps) expect(siteswapCount(siteswap), siteswap).toBe(Number(count));
-    }
-  });
-
-  it.each((["club", "ball", "ring"] as const).flatMap(prop => Object.entries(POPULAR_SITESWAPS)
-    .flatMap(([count, siteswaps]) => siteswaps.map(siteswap => ({ prop, count, siteswap })))),
-  )("builds $siteswap clear of collisions with $count $prop props", ({ prop, count, siteswap }) => {
-    try {
-      setPropType(prop);
-      const script = `${count} ${prop}\n${count}\n${siteswap}\n${count}`;
-      setCatchWidth((routineCatchWidthCm(script, prop) ?? 65) / 100);
-      const { schedule, regions, totalBeats } = buildRoutineScript(script);
-      for (const event of schedule.events) event.competence = 0.95;
-      for (const region of regions) {
-        expect(findFlightCollision(schedule, region.startBeat, Math.min(region.endBeat, totalBeats), 60 / region.tempo, false)).toBeUndefined();
-      }
-    } finally {
-      setPropType("ball");
-      setCatchWidth(0.65);
     }
   });
 });

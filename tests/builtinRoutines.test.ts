@@ -28,5 +28,5 @@ describe("the routines the app ships with", () => {
     expect(new Set(used)).toEqual(new Set(every));
   }, 60000);
 
-  checkShippedRoutines(objects => objects !== undefined && objects < 6);
+  checkShippedRoutines(objects => objects !== undefined && objects < 5);
 });

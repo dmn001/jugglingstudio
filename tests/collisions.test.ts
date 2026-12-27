@@ -39,4 +39,26 @@ describe("physical ball collisions", () => {
     expect(findFlightCollision(schedule, 0, 100, 60 / defaultTempoForSiteswap(pattern.values), false)?.beat).toBe(first?.beat);
     setPatternScale(oldScale);
   });
+  // A long sweep skips to where two props come close; a short one, like a frame's, takes every step.
+  it.each([
+    ["7", 0], ["7", 0.6], ["5", 0], ["9", 0.8], ["744", 0.3], ["(6x,4)*", 0], ["b97531", 0.5], ["645", 0.2],
+  ])("finds the collision in a sloppy %s at skill %d that going through it step by step finds", (source, competence) => {
+    const pattern = parseSiteswap(source);
+    const schedule = buildSchedule(pattern, { durationBeats: 70 });
+    const spb = 60 / defaultTempoForSiteswap(pattern.values);
+    const oldScale = patternScale;
+    for (const scale of [0.4, 0.6, 0.8]) {
+      setPatternScale(scale);
+      for (const event of schedule.events) { event.competence = competence; event.patternBallCount = schedule.ballCount; }
+      const steps = Math.ceil(60 * spb * 120), beats = 60 / steps;
+      let stepped: ReturnType<typeof findFlightCollision>;
+      for (let step = 0; step < steps && !stepped; step += 8) {
+        stepped = findFlightCollision(schedule, step * beats, Math.min(step + 8, steps) * beats, spb, false);
+      }
+      const found = findFlightCollision(schedule, 0, 60, spb, false);
+      expect([found?.ballA, found?.ballB], `at scale ${scale}`).toEqual([stepped?.ballA, stepped?.ballB]);
+      if (stepped) expect(found!.beat).toBeCloseTo(stepped.beat, 6);
+    }
+    setPatternScale(oldScale);
+  });
 });

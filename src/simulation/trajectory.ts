@@ -666,6 +666,17 @@ export function cachedLaunchVelocity(event: ThrowEvent, secondsPerBeat: number, 
   return target.copy(throwLaunch(event, secondsPerBeat).velocity);
 }
 
+/**
+ * The launch of a throw that is in free fall from the hand to the catch, at one tempo all the way. A body
+ * throw that eases out of the hand, or a throw whose tempo changes on its way, gives undefined. The vectors
+ * are shared: read, never change.
+ */
+export function freeFlight(event: ThrowEvent, secondsPerBeat: number): { start: THREE.Vector3; velocity: THREE.Vector3; secondsPerBeat: number } | undefined {
+  if (event.tempoChanges || launchLead(event)) return undefined;
+  const spb = event.secondsPerBeat ?? secondsPerBeat;
+  return { ...throwLaunch(event, spb), secondsPerBeat: spb };
+}
+
 function computeThrowReleaseBeat(event: ThrowEvent): number {
   const timing = throwTimingVariation(event);
   let offset = timing.dwellDeviationBeats + timing.throwDelayBeats;

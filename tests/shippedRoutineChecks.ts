@@ -42,12 +42,14 @@ const BACKCROSS_PATTERN_SCALE = 1.15;
 
 /**
  * A test for each shipped routine of these object counts, split over files that run side by side.
- * A routine that changes its number of props has no count, and comes with `undefined`.
+ * A routine that changes its number of props has no count, and comes with `undefined`. Where that is still
+ * too many for one file, `part` of `parts` takes every so many of them.
  */
-export function checkShippedRoutines(wanted: (objects: number | undefined) => boolean): void {
+export function checkShippedRoutines(wanted: (objects: number | undefined) => boolean, part = 1, parts = 1): void {
   const chosen = shipped.routines
     .map(routine => ({ ...routine, objects: stored.find(entry => entry.name === routine.name)?.objects }))
-    .filter(routine => wanted(routine.objects));
+    .filter(routine => wanted(routine.objects))
+    .filter((_, index) => index % parts === part - 1);
 
   // Built and checked act by act, with each act's own prop and catch width, as the app plays it.
   // The app juggles at 95% by default, which nudges every release and catch a little off perfect,

@@ -107,6 +107,7 @@ Open `http://localhost:5173/`.
 
 ```bash
 npm test               # Run tests
+npm run test:changed   # Only the tests that your changes can affect
 npm run test:coverage  # Scoped coverage report
 npm run build          # Production build
 ```
