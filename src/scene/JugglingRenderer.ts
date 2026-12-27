@@ -7,7 +7,7 @@ import {
 import { ImportedPerformance } from "./ImportedPerformance";
 import { createNumberLabel, drawNumberLabel } from "./numberLabel";
 import { throwLabelColours } from "./throwLabelColours";
-import type { ImportedClip } from "../simulation/importedMotion";
+import { SEEN_FROM_ABOVE, type ImportedClip } from "../simulation/importedMotion";
 import type { ThrowStyle } from "../core/types";
 import { sampleScheduledFacing, sampleScheduledPirouette, scheduledFacingAfterTurn, scheduledTurnStands, scheduledTurns, type FiveUp360 } from "../core/buildFiveUp360";
 
@@ -102,6 +102,7 @@ import {
   dampingAlpha,
   defaultPovForward,
   fitPerspectiveFrame,
+  fitOverheadDistance,
   fitPerspectiveFramePoints,
   queuedTurnZoomAmount,
   stepOrbitFrameEase,
@@ -561,6 +562,9 @@ export class JugglingRenderer {
     if (view === "orbit-2") return target.set(0, 0.6, 1).normalize();
     // Front looks at the performer's face, turning with any facing a 180 left; back is the
     // same view from the other side of them, so a 180 still reads as a turn.
+    // A pattern that makes a picture on the ground is looked at from overhead, near enough upright
+    // for the camera still to know which way is up.
+    if (view === "front" && this.imported && SEEN_FROM_ABOVE.has(this.imported.clip.id)) return target.set(0, 1, 0.001).normalize();
     if (view === "front") return target.set(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.facingAfterTurn);
     if (view === "back") return target.set(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.facingAfterTurn);
     // The wide shot looks down a little from further back, so the floor round the juggler
@@ -1146,6 +1150,12 @@ export class JugglingRenderer {
         if (back.z > 0) distance = Math.min(distance, (room.maxZ - margin - target.z) / back.z);
         if (back.y > 0) distance = Math.min(distance, (room.maxY - margin - target.y) / back.y);
       }
+    }
+
+    // Looking straight down, the crowd is fitted across the ground rather than up the screen.
+    if (this.imported && back.y > 0.99) {
+      target.y = 1;
+      distance = fitOverheadDistance(framing.points, target, this.camera.fov, this.camera.aspect);
     }
 
     if (adjustment) {

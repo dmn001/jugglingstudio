@@ -5,6 +5,7 @@ import {
   cameraNearForDistance,
   dampingAlpha,
   defaultPovForward,
+  fitOverheadDistance,
   fitPerspectiveFrame,
   fitPerspectiveFramePoints,
   queuedTurnZoomAmount,
@@ -68,6 +69,22 @@ describe("fitPerspectiveFrame", () => {
 
     expect(2.5 / halfWidth).toBeLessThanOrEqual(0.92);
     expect((0 - frame.targetY) / halfHeight).toBeCloseTo(-0.975, 8);
+  });
+});
+
+describe("fitOverheadDistance", () => {
+  it.each([[16 / 9], [1], [9 / 16]])("fits a crowd from overhead at an aspect of %f, whatever they throw", aspect => {
+    const crowd = [-5, 5].flatMap(x => [-6, 6].flatMap(z => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, 1.8, z)]));
+    const centre = new THREE.Vector3(0, 1, 0), distance = fitOverheadDistance(crowd, centre, 42, aspect);
+    const camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 500);
+    camera.position.set(0, 1 + distance, distance * 0.001);
+    camera.lookAt(centre);
+    camera.updateMatrixWorld();
+    const reach = Math.max(...crowd.map(p => p.clone().project(camera)).flatMap(p => [Math.abs(p.x), Math.abs(p.y)]));
+    expect(reach).toBeGreaterThan(0.8);
+    expect(reach).toBeLessThan(0.9);
+    // A throw high over their heads does not send the camera further up.
+    expect(fitOverheadDistance([...crowd, new THREE.Vector3(5, 8, 6)], centre, 42, aspect)).toBe(distance);
   });
 });
 

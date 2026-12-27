@@ -166,6 +166,27 @@ export function fitPerspectiveFramePoints(
   return { distance, targetY, minY, nearOffset };
 }
 
+/**
+ * How far up a camera looking straight down has to be for a crowd to fill the frame. Only what is
+ * near the ground is fitted: throws that rise towards the camera may leave the shot for a moment.
+ */
+export function fitOverheadDistance(
+  points: THREE.Vector3[],
+  centre: THREE.Vector3,
+  verticalFovDegrees: number,
+  aspect: number,
+): number {
+  const tangent = Math.tan(THREE.MathUtils.degToRad(verticalFovDegrees) / 2);
+  const crowdHeight = 2.15, usableFraction = 0.84;
+  let distance = 0.1;
+  for (const point of points) {
+    if (point.y > crowdHeight) continue;
+    const across = Math.max(Math.abs(point.x - centre.x) / aspect, Math.abs(point.z - centre.z));
+    distance = Math.max(distance, across / (tangent * usableFraction) + point.y - centre.y);
+  }
+  return distance;
+}
+
 function minimumJerk(progress: number): number {
   const t = THREE.MathUtils.clamp(progress, 0, 1);
   return 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5;

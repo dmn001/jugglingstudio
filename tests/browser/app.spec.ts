@@ -507,6 +507,23 @@ test("opens and shares a built-in routine by a short link", async ({ page }) => 
   await expectFramesToAdvance(page);
 });
 
+test("opens The Big Picture from overhead, and other patterns from the front", async ({ page }) => {
+  // How steeply the camera looks down: 1 is straight down, 0 is level.
+  const steepness = () => page.evaluate(() => {
+    const { camera, controls } = (window as unknown as { __jugglingStudio: { renderer: {
+      camera: import("three").PerspectiveCamera; controls: { target: import("three").Vector3 } } } }).__jugglingStudio.renderer;
+    return camera.position.clone().sub(controls.target).normalize().y;
+  });
+  await page.goto("/?jlab=36e764be81b37ce7");
+  await expect(page.locator("#routine-phase")).toHaveText("The Big Picture · 100 performers");
+  await expect.poll(steepness).toBeGreaterThan(0.99);
+  await page.keyboard.press("3");
+  await expect.poll(steepness).toBeLessThan(0.5);
+  await page.goto("/?jlab=69555934d32c71b7");
+  await expect(page.locator("#routine-phase")).toHaveText("Pyramid Scheme · 12 performers");
+  await expect.poll(steepness).toBeLessThan(0.5);
+});
+
 test("keeps the location in a Juggling Lab pattern's link", async ({ page }) => {
   await page.goto("/?jlab=7dfa7a76a39d2629&location=beach");
   await expect(page.locator("#location")).toHaveValue("beach");
