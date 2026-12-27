@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(870);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(870);
+  expect(catalogue.entries).toHaveLength(876);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(876);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -34,6 +34,24 @@ describe("full imported catalogue", () => {
         expect(frame.props.every(p => p.position.toArray().every(Number.isFinite))).toBe(true);
       }
     });
+});
+
+it.each([
+  ["Pyramid Scheme", 12, 60], ["Grand Chain", 12, 36], ["Carousel", 8, 40],
+  ["Lighthouse", 9, 27], ["Mexican Wave", 12, 36], ["Crossroads", 7, 21],
+] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
+  const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
+  expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
+  const clip = load(entry.id);
+  let balls = Infinity, people = Infinity;
+  for (let s = 0; s < clip.times.length; s += 2) {
+    const flying = clip.props.filter(p => p.owners[s] < 0).map(p => p.positions.slice(3 * s, 3 * s + 3));
+    flying.forEach((a, i) => flying.slice(i + 1).forEach(b => { balls = Math.min(balls, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
+    const feet = clip.jugglers.map(j => j.slice(4 * s, 4 * s + 3));
+    feet.forEach((a, i) => feet.slice(i + 1).forEach(b => { people = Math.min(people, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
+  }
+  expect(balls).toBeGreaterThan(2 * importedPropSettings(clip.props[0], 0).radius);
+  expect(people).toBeGreaterThan(0.85);
 });
 
 it("preserves 423's distinct outside self throw and inside crossing throw", () => {
