@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { presetGroups } from "../src/core/presets";
 import { parseSiteswap } from "../src/core/parseSiteswap";
 import { validateSiteswap } from "../src/core/validateSiteswap";
-import { sampleWorldThrow, setMovementPath, setMovementPauses, walkingFoot, walkingRoot, type MovementPath } from "../src/simulation/bodyMotion";
+import { sampleWorldThrow, setMovementPath, setMovementPauses, walkingFoot, walkingHipDrop, walkingRoot, type MovementPath } from "../src/simulation/bodyMotion";
 import { insertTurn } from "../src/core/insertTurn";
 import { scheduledTurnStands } from "../src/core/buildFiveUp360";
 import { buildSchedule } from "../src/core/buildSchedule";
@@ -64,9 +64,24 @@ describe("movement paths", () => {
         // Planted for the stance, then one step of a natural length.
         expect(walkingFoot(start + 0.1, side).distanceTo(walkingFoot(start + 2.3, side))).toBeLessThan(1e-6);
         const from = walkingFoot(start + 0.1, side), to = walkingFoot(start + 3.99, side);
-        expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeLessThan(0.4);
+        expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeLessThan(0.85);
       }
     }
+  });
+
+  it("strolls a good way round the floor without one shoe going through the other", () => {
+    setMovementPath("stroll");
+    let walked = 0;
+    for (let beat = 0.1; beat <= 1300; beat += 0.1) {
+      walked += walkingRoot(beat).distanceTo(walkingRoot(beat - 0.1));
+      const left = walkingFoot(beat, 1), right = walkingFoot(beat, -1);
+      // A shoe is 14 cm wide and 27 cm long.
+      expect(Math.hypot((left.x - right.x) / 0.142, (left.z - right.z) / 0.27)).toBeGreaterThan(1);
+      // Legs that reach a longer stride by the hips sinking a little, not by a crouch.
+      expect(walkingHipDrop(beat)).toBeLessThan(0.05);
+    }
+    // Ten minutes at 130 beats a minute: it used to be about 40 m, a creep.
+    expect(walked).toBeGreaterThan(80);
   });
 
   it("stands still between small adjustment steps, without marching on the spot", () => {
@@ -162,11 +177,11 @@ describe("turning while walking", () => {
     // No two alike: the stands range from a breath to many seconds, the legs from a few
     // steps to most of the floor, and never a march from one end to the other.
     expect(Math.min(...stands)).toBeLessThan(4);
-    expect(Math.max(...stands)).toBeGreaterThan(18);
+    expect(Math.max(...stands)).toBeGreaterThan(12);
     expect(Math.min(...legs)).toBeLessThan(2);
     expect(Math.max(...legs)).toBeGreaterThan(2.8);
-    // 3.5 m is what a leg aims to stay under; one that found no nearer spot may run a little over.
-    expect(Math.max(...legs)).toBeLessThan(4.5);
+    // 5 m is what a leg aims to stay under; one that found no nearer spot may run a little over.
+    expect(Math.max(...legs)).toBeLessThan(6);
     // And the same stroll every time it is played.
     const again = walkingRoot(777.25).clone();
     expect(walkingRoot(777.25).distanceTo(again)).toBe(0);

@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(887);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(887);
+  expect(catalogue.entries).toHaveLength(897);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(897);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -42,6 +42,9 @@ it.each([
   ["Snakes and Ladders", 8, 44], ["Seven-Pointed Star", 7, 49], ["Guard of Honour", 11, 83],
   ["Cogwheels", 12, 36], ["Ballroom Waltz", 8, 24], ["Pipe Organ", 9, 59], ["Assembly Line", 8, 30],
   ["Hot Potato", 12, 1], ["Passing Without a Partner", 1, 3], ["Solar System", 5, 22], ["Ten-Pin Bowling", 12, 31],
+  ["Jugglenaut", 11, 33], ["Claw and Order", 35, 105], ["Winging It", 13, 39], ["On Porpoise", 9, 29],
+  ["Traffic Jam Session", 13, 39], ["Shell Company", 10, 30], ["Gene Pool", 14, 42], ["Arc Rivals", 14, 112],
+  ["Daylight Robbery", 4, 3], ["The Gravity of the Situation", 3, 9],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -69,6 +72,35 @@ it("rolls the bowling ball flat along the ground, clear of the pins' feet", () =
   });
   expect(rolling).toBeGreaterThan(200);
   expect(gap).toBeGreaterThan(0.35);
+});
+
+it("lands the rocket where it took off, its boosters together and before the core", () => {
+  const { jugglers, times } = load(catalogue.entries.find(e => e.name === "Jugglenaut")!.id);
+  const height = (who: number) => times.map((_, s) => jugglers[who][4 * s + 1]);
+  const landed = (who: number) => times[height(who).findLastIndex(y => y > 0.05)];
+  // The core's lowest juggler, then each booster's.
+  const [core, left, right] = [0, 4, 6];
+  for (const who of [core, left, right]) {
+    expect(height(who)[0]).toBeCloseTo(0, 2);
+    expect(height(who).at(-1)).toBeCloseTo(0, 2);
+  }
+  expect(Math.max(...height(core))).toBeGreaterThan(8);
+  expect(landed(left)).toBeCloseTo(landed(right), 5);
+  expect(landed(left)).toBeLessThan(landed(core) - 1);
+});
+
+it("juggles under the gravity of the Moon, Earth and Jupiter at once", () => {
+  const { props, times } = load(catalogue.entries.find(e => e.name === "The Gravity of the Situation")!.id);
+  [1.62, 9.81, 24.79].forEach((gravity, world) => {
+    // The free fall between three even samples of one of its balls, wherever it is in the air.
+    const falls = props.slice(3 * world, 3 * world + 3).flatMap(({ positions, owners }) => times.flatMap((time, s) => {
+      const before = time - times[s - 1], after = times[s + 1] - time;
+      if (!(Math.abs(before - after) < 1e-6) || before < 0.004 || [s - 1, s, s + 1].some(i => owners[i] >= 0)) return [];
+      return [(2 * positions[3 * s + 1] - positions[3 * s - 2] - positions[3 * s + 4]) / before ** 2];
+    })).sort((a, b) => a - b);
+    expect(falls.length).toBeGreaterThan(100);
+    expect(Math.abs(falls[falls.length >> 1] - gravity)).toBeLessThan(0.3);
+  });
 });
 
 it("preserves 423's distinct outside self throw and inside crossing throw", () => {

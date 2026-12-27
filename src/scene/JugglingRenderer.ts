@@ -24,7 +24,7 @@ import { flightInProgress, scatterKnocked, stepSpill } from "../simulation/spill
 import { clearWobble, planWobble, wobbleLean } from "../simulation/skill";
 import { isPropAtRest, stepDroppedProp, type DroppedProp } from "../simulation/dropPhysics";
 import { PICKUP_BEND_SECONDS, PICKUP_WALK_SPEED, pickupFootStep, planPickupRoute } from "../simulation/pickupWalk";
-import { getMovementPath, sampleWorldThrow, setMovementPath, setMovementPauses, setRoamBounds, walkingFoot, walkingRoot, type MovementPath } from "../simulation/bodyMotion";
+import { getMovementPath, sampleWorldThrow, setMovementPath, setMovementPauses, setRoamBounds, walkingFoot, walkingHipDrop, walkingRoot, type MovementPath } from "../simulation/bodyMotion";
 
 import * as THREE from "three";
 
@@ -2618,6 +2618,7 @@ export class JugglingRenderer {
         }
       }
 
+      this.juggler.hipDrop = this.walking && this.pickupState === "playing" ? walkingHipDrop(beat) : 0;
       this.juggler.update(
         leftWrist,
         rightWrist,

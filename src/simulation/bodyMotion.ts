@@ -60,7 +60,7 @@ export function getMovementPath(): MovementPath {
 export type MovementPause = { startBeat: number; endBeat: number };
 
 /** How long the walk takes to slow to a stop before a pause, and to pick up after. */
-const PAUSE_RAMP_BEATS = 2;
+const PAUSE_RAMP_BEATS = 3;
 let movementPauses: MovementPause[] = [];
 
 export function setMovementPauses(pauses: MovementPause[]): void {
@@ -130,20 +130,26 @@ function easeInOut(progress: number): number {
 
 /**
  * The stroll: legs across the floor with a stand between them. Each leg goes to a spot
- * picked at random inside the location's floor, a metre to three and a half away, at its own
- * pace, easing up from a standstill and back down to one; each stand is four to thirteen seconds, or
- * now and then barely a pause, so the juggler sometimes walks on almost at once. The
- * sequence is fixed for a given floor, so a routine plays and exports the same every time.
+ * picked at random inside the location's floor, a metre and a half to five metres away where there is room,
+ * at its own pace, picking up from a standstill, walking steadily and slowing to a stop; each
+ * stand is two to seven seconds, or as often barely a pause, so the juggler is on the move most
+ * of the time. The sequence is fixed for a given floor, so a routine plays and exports the same
+ * every time.
  */
 type StrollLeg = { startBeat: number; endBeat: number; from: THREE.Vector3; to: THREE.Vector3 };
 
 const STROLL_SEED = 0x51f3a9c7;
 /**
- * The fastest a leg is walked at its middle, in metres a beat, from this to half as fast
- * again: 0.13 to 0.2 m/s at 130 beats a minute. A foot swings once in four beats, so this
- * keeps every step under 40 cm, a stroll rather than a stride.
+ * The steady pace of a leg in metres a beat, or up to a seventh slower: about 0.4 m/s towards or away
+ * from the audience at 130 beats a minute. The juggler faces the audience throughout, so going
+ * across is side steps, which are kept shorter for the feet not to cross.
  */
-const STROLL_SPEED = 0.06;
+const STROLL_SPEED = 0.2;
+const STROLL_SIDE_SPEED = 0.09;
+/** Beats taken to get up to that pace, and to stop from it. */
+const STROLL_RAMP_BEATS = 5;
+const STROLL_SHORTEST = 1.5;
+const STROLL_LONGEST = 5;
 const strollLegs: StrollLeg[] = [];
 let strollRandom = seededRandom(STROLL_SEED);
 
@@ -153,9 +159,9 @@ function planStrollUntil(beat: number): void {
   while (strollLegs.length === 0 || strollLegs[strollLegs.length - 1].startBeat <= beat) {
     const last = strollLegs[strollLegs.length - 1];
     const from = last ? last.to : new THREE.Vector3();
-    // Standing to juggle before setting off: a short settle at the very start, then mostly
-    // several seconds, and about one time in four hardly a pause at all.
-    const stand = !last ? 3 + random() * 5 : random() < 0.28 ? 1 + random() * 2 : 8 + random() * 20;
+    // Standing to juggle before setting off: a short settle at the very start, then as often
+    // hardly a pause as a stop of a few seconds.
+    const stand = !last ? 3 + random() * 3 : random() < 0.5 ? 1 + random() * 2 : 4 + random() * 11;
     const startBeat = (last ? last.endBeat : 0) + stand;
     // Somewhere else on the floor, neither a shuffle nor a march across the whole of it: the
     // nearest to that of a few spots tried.
@@ -169,15 +175,17 @@ function planStrollUntil(beat: number): void {
         THREE.MathUtils.lerp(roamBounds.minZ, roamBounds.maxZ, random()),
       );
       const distance = candidate.distanceTo(from);
-      const miss = distance < 1 ? 1 - distance : distance > 3.5 ? distance - 3.5 : 0;
+      const miss = Math.max(STROLL_SHORTEST - distance, distance - STROLL_LONGEST, 0);
       if (miss < bestMiss) {
         bestMiss = miss;
         to.copy(candidate);
       }
     }
-    const speed = STROLL_SPEED * (1 + random() * 0.5);
-    // The ease's middle is 1.875 times its average speed.
-    const duration = Math.max(4, 1.875 * to.distanceTo(from) / speed);
+    const pace = (0.85 + random() * 0.15)
+      / Math.hypot((to.x - from.x) / STROLL_SIDE_SPEED, (to.z - from.z) / STROLL_SPEED);
+    // Legs walked at the steady pace throughout, and a ramp's worth more for starting and stopping.
+    // One too short to reach that pace is all ramp, and slower.
+    const duration = Math.max(1 / pace, STROLL_RAMP_BEATS) + STROLL_RAMP_BEATS;
     strollLegs.push({ startBeat, endBeat: startBeat + duration, from, to });
   }
 }
@@ -195,8 +203,16 @@ function strollRoot(beat: number, target: THREE.Vector3): THREE.Vector3 {
   }
   const leg = strollLegs[low];
   if (leg.startBeat > beat) return target.copy(leg.from);
-  const progress = THREE.MathUtils.clamp((beat - leg.startBeat) / (leg.endBeat - leg.startBeat), 0, 1);
-  return target.copy(leg.from).lerp(leg.to, easeInOut(progress));
+  // Metres gone as if the steady pace were one a beat: the speed rises and falls as a smoothstep.
+  const duration = leg.endBeat - leg.startBeat;
+  const time = THREE.MathUtils.clamp(beat - leg.startBeat, 0, duration);
+  const ramped = (t: number) => {
+    const u = Math.min(t / STROLL_RAMP_BEATS, 1);
+    return STROLL_RAMP_BEATS * (u ** 3 - u ** 4 / 2) + Math.max(t - STROLL_RAMP_BEATS, 0);
+  };
+  const whole = duration - STROLL_RAMP_BEATS;
+  const gone = time < duration / 2 ? ramped(time) : whole - ramped(duration - time);
+  return target.copy(leg.from).lerp(leg.to, gone / whole);
 }
 
 /**
@@ -273,6 +289,19 @@ export function walkingFoot(beat: number, side: -1 | 1, target = new THREE.Vecto
   target.y = Math.sin(Math.PI * swing) ** 2 * 0.045 * lift;
   target.z -= 0.025;
   return target;
+}
+
+/** How far the hips sink, in metres, for the legs to reach both feet in a longer stride. */
+export function walkingHipDrop(beat: number): number {
+  const root = walkingRoot(beat);
+  let drop = 0;
+  for (const side of [-1, 1] as const) {
+    const foot = walkingFoot(beat, side).sub(root);
+    // The rig's hip is 0.81 up, 0.13 out and 0.06 back, its ankle 0.12 up and its leg 0.72 long.
+    const across = Math.min(Math.hypot(foot.x - side * 0.13, foot.z + 0.06), 0.715);
+    drop = Math.max(drop, 0.81 - (foot.y + 0.12 + Math.sqrt(0.715 ** 2 - across ** 2)));
+  }
+  return Math.min(drop, 0.14);
 }
 
 export function sampleWorldThrow(event: ThrowEvent, beat: number, secondsPerBeat: number,
