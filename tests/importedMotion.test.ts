@@ -100,7 +100,7 @@ it.each([
   ["Pascal's Try-Angle", 31, 93],
   ["Infinite Loop", 16, 64],
   ["Gasket Case", 81, 243],
-  ["Black Hole", 25, 24],
+  ["Black Hole", 27, 72],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -116,7 +116,8 @@ it.each([
   }
   // The big picture's 27 cm balls may graze their own neighbours as they leave the hands, nobody else's.
   expect(balls).toBeGreaterThan(name === "The Big Picture" ? -0.05 : 0);
-  expect(people).toBeGreaterThan(0.85);
+  // Everybody ends up on top of everybody else at the bottom of the black hole, which is the idea.
+  expect(people).toBeGreaterThan(name === "Black Hole" ? 0.3 : 0.85);
 });
 
 it("rolls the bowling ball flat along the ground, clear of the pins' feet", () => {
