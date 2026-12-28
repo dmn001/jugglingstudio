@@ -34,6 +34,9 @@ export const SEEN_FROM_ABOVE: ReadonlySet<string> = new Set([
   "48cca5a940250281",
 ]);
 
+/** Patterns whose people go under the ground on purpose, out of sight, and so are not raised to stand on it: Whack-a-Mole. */
+const BELOW_GROUND: ReadonlySet<string> = new Set(["ab586582f05e948f"]);
+
 /** Reject malformed files before they can allocate geometry or produce NaN poses. */
 export function validateImportedClip(value: unknown): asserts value is ImportedClip {
   const c = value as ImportedClip;
@@ -115,6 +118,7 @@ export function importedPropSettings(prop: ImportedClip["props"][number], index:
 
 /** Align the entire authored scene once; never clamp or reshape moving tracks. */
 export function importedGroundLift(clip: ImportedClip, groundClearance = 0): number {
+  if (BELOW_GROUND.has(clip.id)) return 0;
   let lowest = 0;
   for (const track of clip.jugglers) {
     for (let i = 1; i < track.length; i += 4) lowest = Math.min(lowest, track[i]);

@@ -14,6 +14,13 @@ it.each(["9c1ae5e48280bedd", "f1e4c691ea25a530", "5762c895e0943f51"])("places %s
   });
   expect(JSON.stringify(clip)).toBe(source);
 });
+it("lets Whack-a-Mole's people go under the ground, out of sight", () => {
+  const clip = load("ab586582f05e948f");
+  const heights = clip.jugglers.flatMap(root => root.filter((_, i) => i % 4 === 1));
+  // A person is 1.8 m tall, and their own balls go up a little above that.
+  expect(Math.min(...heights)).toBeLessThan(-2.5);
+  expect(importedGroundLift({ ...clip, id: "ab586582f05e948f" })).toBe(0);
+});
 it("leaves normal passing and floor-corrected bouncing at their original heights", () => {
   expect(importedGroundLift(load("53ec6b58e2a74ede"))).toBeCloseTo(0);
   expect(importedGroundLift(load("ea8d85dec4c1c752"), 0.05)).toBeCloseTo(0);

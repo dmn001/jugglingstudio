@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(967);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(967);
+  expect(catalogue.entries).toHaveLength(970);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(970);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -101,6 +101,9 @@ it.each([
   ["Infinite Loop", 16, 64],
   ["Gasket Case", 81, 243],
   ["Black Hole", 27, 72],
+  ["Whack-a-Mole", 10, 31],
+  ["Beam Me Up", 10, 32],
+  ["The Floor Is Lava", 10, 30],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -115,7 +118,8 @@ it.each([
     feet.forEach((a, i) => feet.slice(i + 1).forEach(b => { people = Math.min(people, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
   }
   // The big picture's 27 cm balls may graze their own neighbours as they leave the hands, nobody else's.
-  expect(balls).toBeGreaterThan(name === "The Big Picture" ? -0.05 : 0);
+  // So may the black hole's, 24 to a cascade, which are big enough to be seen from above.
+  expect(balls).toBeGreaterThan(name === "The Big Picture" || name === "Black Hole" ? -0.05 : 0);
   // Everybody ends up on top of everybody else at the bottom of the black hole, which is the idea.
   expect(people).toBeGreaterThan(name === "Black Hole" ? 0.3 : 0.85);
 });
