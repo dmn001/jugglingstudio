@@ -8,11 +8,17 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { createNumberLabel, drawNumberLabel } from "./numberLabel";
 import { PATH_LINE_WIDTH_PIXELS } from "./renderSizing";
 
+const NOT_DRAWN = new THREE.Matrix4().makeScale(0, 0, 0);
+
 /** Imported choreography uses the same human rig as the procedural simulator. */
 export class ImportedPerformance {
   readonly group = new THREE.Group();
-  // Large casts keep the first rig for POV; the rest share an instanced rig. So do nested jugglers.
+  // Large casts keep a rig for the first juggler; the rest share an instanced rig. So do nested jugglers.
   readonly jugglers: ProceduralJuggler[];
+  /** The juggler POV looks through. */
+  private viewed = 0;
+  /** A rig for the viewed juggler when they are one of the crowd, whose shared rig has no head to hide. */
+  private viewedCrowdRig?: ProceduralJuggler;
   private readonly crowdRig?: ProceduralJuggler;
   private readonly crowdParts: { source: THREE.Mesh; instances: THREE.InstancedMesh }[] = [];
   private readonly crowdHistory: JugglerPoseHistory[] = [];
@@ -160,6 +166,71 @@ export class ImportedPerformance {
     return this.group.localToWorld(target.set(point.x, point.y + this.groundClearance, point.z));
   }
 
+  /** The rig of the juggler POV looks through. */
+  get viewer(): ProceduralJuggler {
+    return this.jugglers[this.viewed] ?? this.viewedCrowdRig!;
+  }
+
+  /** Chooses whose eyes POV looks through. */
+  setViewed(index: number): void {
+    this.viewed = index;
+    if (index >= this.jugglers.length && !this.viewedCrowdRig) {
+      this.viewedCrowdRig = new ProceduralJuggler();
+      this.group.add(this.viewedCrowdRig.group);
+    }
+    if (this.viewedCrowdRig) this.viewedCrowdRig.group.visible = index >= this.jugglers.length;
+    this.update(this.lastTime);
+  }
+
+  /**
+   * The top of the viewed juggler's own throws over the whole pattern, in their own space.
+   * Undefined when they never throw.
+   */
+  viewedApex(): THREE.Vector3 | undefined {
+    const track = this.clip.jugglers[this.viewed], scale = this.scaleOf(this.viewed);
+    const offset = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), walked = new Set<number>();
+    let apex: THREE.Vector3 | undefined;
+    this.clip.props.forEach((_, first) => {
+      if (walked.has(first)) return;
+      const cycle: number[] = [];
+      for (let slot = first; !walked.has(slot); slot = this.clip.nextPaths[slot]) { walked.add(slot); cycle.push(slot); }
+      // Twice round, as a throw can be in the air when the pattern repeats.
+      let thrower = -1;
+      for (const slot of [...cycle, ...cycle]) {
+        const { positions, owners } = this.clip.props[slot];
+        for (let i = 0; i < track.length / 4; i++) {
+          if (owners[i] >= 0) { thrower = owners[i] >> 1; continue; }
+          if (thrower !== this.viewed) continue;
+          offset.fromArray(positions, i * 3);
+          offset.set(offset.x - track[i * 4], offset.y + this.groundClearance - track[i * 4 + 1], offset.z - track[i * 4 + 2]).divideScalar(scale);
+          if (offset.y > (apex?.y ?? 0)) apex = offset.clone().applyAxisAngle(up, -track[i * 4 + 3]);
+        }
+      }
+    });
+    return apex;
+  }
+
+  /** The juggler a ray in world space meets, or passes closest to within `slack` of its length; the nearest if it meets several. */
+  jugglerAt(ray: THREE.Ray, slack: number, ignoreViewed = false): number | undefined {
+    this.group.updateWorldMatrix(true, false);
+    const feet = new THREE.Vector3(), head = new THREE.Vector3(), onRay = new THREE.Vector3();
+    let found: number | undefined, best = Infinity;
+    sampleImportedMotion(this.clip, this.lastTime).roots.forEach(({ position }, index) => {
+      if (ignoreViewed && index === this.viewed) return;
+      const scale = this.scaleOf(index);
+      this.group.localToWorld(feet.copy(position));
+      this.group.localToWorld(head.copy(position).setY(position.y + 1.7 * scale));
+      // Dead on, rounding can take the square a hair below zero.
+      const miss = Math.sqrt(Math.max(0, ray.distanceSqToSegment(feet, head, onRay))) - 0.25 * scale;
+      const depth = onRay.distanceTo(ray.origin);
+      if (miss > depth * slack) return;
+      // Anyone met comes before anyone only passed close to.
+      const score = miss <= 0 ? depth : 1e6 + miss / depth;
+      if (score < best) { best = score; found = index; }
+    });
+    return found;
+  }
+
   update(seconds: number): void {
     const frame = sampleImportedMotion(this.clip, seconds);
     const previous = sampleImportedMotion(this.clip, seconds - 1 / 240);
@@ -171,9 +242,10 @@ export class ImportedPerformance {
     const occupiedHands = new Set(frame.props.map(prop => prop.owner));
     const gazeByRoot = new Map<string, THREE.Vector3>();
     frame.roots.forEach((_, index) => {
-      const juggler = this.jugglers[index] ?? this.crowdRig!;
       const instance = index - this.jugglers.length;
-      const history = this.crowdHistory[instance];
+      const ownRig = index === this.viewed ? this.viewer : this.jugglers[index];
+      const juggler = ownRig ?? this.crowdRig!;
+      const history = ownRig ? undefined : this.crowdHistory[instance];
       const scale = this.scaleOf(index);
       if (history) juggler.restorePoseHistory(history);
       const root = frame.roots[index]; juggler.group.position.copy(root.position); juggler.group.rotation.set(0, root.yaw, 0);
@@ -218,6 +290,9 @@ export class ImportedPerformance {
         // imported group's space, including each performer's root motion.
         juggler.group.updateMatrixWorld(true);
         for (const part of this.crowdParts) part.instances.setMatrixAt(instance, part.source.matrixWorld);
+      } else if (instance >= 0) {
+        // Drawn by their own rig, so not among the crowd as well.
+        for (const part of this.crowdParts) part.instances.setMatrixAt(instance, NOT_DRAWN);
       }
     });
     for (const part of this.crowdParts) part.instances.instanceMatrix.needsUpdate = true;

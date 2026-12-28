@@ -670,6 +670,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
             <li><kbd>H</kbd> hide the on-screen text</li>
             <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move camera; <kbd>E</kbd>/<kbd>Q</kbd> up / down</li>
             <li>Click a prop to highlight it, and again to clear it</li>
+            <li>In a group pattern, click a juggler to see through their eyes in POV, and again to clear it</li>
             <li>Drag to orbit, or to pan in POV</li>
             <li>Right-drag or <kbd>Shift</kbd>+drag to move the shot; <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> too</li>
             <li>Scroll to zoom (in POV, scroll to widen the view)</li>

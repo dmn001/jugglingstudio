@@ -420,6 +420,15 @@ export class ProceduralJuggler {
     }
   }
 
+  /** Lights the juggler up, or puts them back. Not while their head is hidden: it would stay as it was. */
+  setHighlighted(lit: boolean): void {
+    this.group.traverse(node => {
+      if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial)) return;
+      node.material.emissive.set(lit ? 0xffc400 : 0x000000);
+      node.material.emissiveIntensity = lit ? 0.35 : 1;
+    });
+  }
+
   /** What each part of the head is drawn in, while a POV has it hidden. */
   private readonly headMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
 

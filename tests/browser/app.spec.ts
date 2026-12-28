@@ -527,6 +527,35 @@ test("opens The Big Picture from overhead, and other patterns from the front", a
   await expect.poll(steepness).toBeLessThan(0.5);
 });
 
+test("looks straight ahead in a group pattern's POV, through the eyes of the juggler clicked on", async ({ page }) => {
+  await page.goto("/?jlab=group-project");
+  await expect(page.locator("#routine-phase")).toHaveText("Group Project · 5 performers");
+  /** Whose rig POV has, how many degrees it looks to the side of their body, and where their chest is on the page. */
+  const look = (who: number) => page.evaluate(who => {
+    const { renderer } = (window as unknown as { __jugglingStudio: { renderer: {
+      camera: import("three").PerspectiveCamera; renderer: import("three").WebGLRenderer;
+      imported: import("../../src/scene/ImportedPerformance").ImportedPerformance } } }).__jugglingStudio;
+    const { camera, imported } = renderer, body = imported.viewer.group;
+    const ahead = camera.position.clone().set(0, 0, 1).applyQuaternion(body.quaternion);
+    const facing = camera.getWorldDirection(camera.position.clone()).setY(0);
+    const chest = imported.jugglers[who].group.getWorldPosition(camera.position.clone());
+    chest.y += 1.2;
+    chest.project(camera);
+    const canvas = renderer.renderer.domElement.getBoundingClientRect();
+    return { viewed: imported.jugglers.indexOf(imported.viewer), aside: facing.angleTo(ahead) * 180 / Math.PI,
+      x: canvas.left + (chest.x + 1) / 2 * canvas.width, y: canvas.top + (1 - chest.y) / 2 * canvas.height };
+  }, who);
+  await page.keyboard.press("7");
+  await expect.poll(async () => (await look(0)).aside).toBeLessThan(1);
+  await page.keyboard.press("1");
+  await expect.poll(async () => (await look(0)).aside).toBeGreaterThan(1);
+  const { x, y } = await look(2);
+  await page.mouse.click(x, y);
+  await expect.poll(async () => (await look(2)).viewed).toBe(2);
+  await page.keyboard.press("7");
+  await expect.poll(async () => (await look(2)).aside).toBeLessThan(1);
+});
+
 test("groups the app's own patterns under headings that Next and Previous step over", async ({ page }) => {
   await page.goto("/");
   await page.locator("#jlab-library > summary").click();

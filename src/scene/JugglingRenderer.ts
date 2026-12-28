@@ -95,6 +95,7 @@ import {
   cappedDevicePixelRatio,
   PATH_LINE_WIDTH_PIXELS,
   safeRenderPixelRatio,
+  shadowBlurTexels,
 } from "./renderSizing";
 import {
   applyViewPan,
@@ -492,10 +493,13 @@ export class JugglingRenderer {
       pressed = event.button === 0 && event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
       // Picked at the press: a prop in flight has moved on by the release.
       this.pressedProp = pressed && this.propAt(event.clientX, event.clientY);
+      this.pressedJuggler = pressed && this.jugglerAt(event.clientX, event.clientY);
     });
     canvas.addEventListener("pointerup", event => {
-      if (pressed?.id === event.pointerId && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < CLICK_SLOP_PIXELS &&
-        this.pressedProp !== undefined) this.onPropClick?.(this.pressedProp);
+      if (pressed?.id === event.pointerId && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < CLICK_SLOP_PIXELS) {
+        if (this.pressedProp !== undefined) this.onPropClick?.(this.pressedProp);
+        else if (this.pressedJuggler !== undefined) this.toggleChosenJuggler(this.pressedJuggler);
+      }
       pressed = undefined;
     });
 
@@ -597,7 +601,7 @@ export class JugglingRenderer {
     this.controls.autoRotateSpeed = view === "orbit" || view === "orbit-2" ? this.orbitSpeed(view) : 1.0;
     this.juggler.setPovHeadHidden(view === "first-person");
 
-    this.imported?.jugglers[0].setPovHeadHidden(view === "first-person");
+    this.showChosenJuggler();
 
     this.camera.fov = view === "first-person"
       ? this.povFov ?? this.firstPersonFov
@@ -1535,13 +1539,8 @@ export class JugglingRenderer {
   }
 
   private getPovApexTarget(): THREE.Vector3 {
-    if (this.imported) {
-      const target = this.imported.bounds.getCenter(new THREE.Vector3());
-      target.y = this.imported.bounds.max.y;
-      const avatar = this.imported.jugglers[0];
-      avatar.group.updateWorldMatrix(true, false);
-      return avatar.group.worldToLocal(target);
-    }
+    // Someone who never throws looks level.
+    if (this.imported) return this.imported.viewedApex() ?? new THREE.Vector3(0, 1.7, 5);
 
     const candidates = this.schedule
       ? this.upcomingApexes(Math.max(24, this.schedule.ballCount * 5))
@@ -1588,6 +1587,9 @@ export class JugglingRenderer {
   /** Called with the prop a viewer clicks on. */
   public onPropClick?: (ballId: number) => void;
   private pressedProp?: number;
+  private pressedJuggler?: number;
+  /** The juggler a viewer clicked on in a group pattern, whose eyes POV looks through. */
+  private chosenJuggler?: number;
   private highlighted = new Set<number>();
 
   /** The prop drawn at a point of the page, or the nearest within a finger's width: they move fast and look small. */
@@ -1612,6 +1614,37 @@ export class JugglingRenderer {
       }
     });
     return nearest;
+  }
+
+  /** The juggler of a group pattern drawn at a point of the page, or the nearest within a finger's width. */
+  private jugglerAt(clientX: number, clientY: number): number | undefined {
+    if (!this.imported || this.imported.clip.jugglers.length < 2) return undefined;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const caster = new THREE.Raycaster();
+    caster.setFromCamera(new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2), this.camera);
+    const slack = 14 / rect.height * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    return this.imported.jugglerAt(caster.ray, slack, this.cameraView === "first-person");
+  }
+
+  /** Lights one juggler up and gives POV their eyes, or goes back to the first juggler's. */
+  private toggleChosenJuggler(index: number): void {
+    this.imported!.viewer.setPovHeadHidden(false);
+    this.imported!.viewer.setHighlighted(false);
+    this.chosenJuggler = this.chosenJuggler === index ? undefined : index;
+    this.imported!.setViewed(this.chosenJuggler ?? 0);
+    this.povCameraInitialized = false;
+    this.recentrePov();
+    this.showChosenJuggler();
+  }
+
+  /** Lit from outside; in POV the head is hidden instead, and nothing of them glows. */
+  private showChosenJuggler(): void {
+    const viewer = this.imported?.viewer;
+    if (!viewer) return;
+    const pov = this.cameraView === "first-person";
+    viewer.setPovHeadHidden(false);
+    viewer.setHighlighted(!pov && this.chosenJuggler !== undefined);
+    viewer.setPovHeadHidden(pov);
   }
 
   /** Lights one prop up so it can be followed through the pattern, or puts it back. */
@@ -1718,6 +1751,7 @@ export class JugglingRenderer {
     this.imported?.dispose();
 
     this.imported = undefined;
+    this.chosenJuggler = undefined;
     this.juggler.group.visible = true;
     this.controls.maxDistance = MAX_ZOOM_OUT;
     for (const ball of this.balls) {
@@ -3094,17 +3128,15 @@ export class JugglingRenderer {
     this.juggler.setGaze(gaze, beat, Math.min(Math.max(deltaSeconds, 0), 0.1));
 
     if (this.cameraView === "first-person") {
-      const viewJuggler = this.imported?.jugglers[0] ?? this.juggler;
+      const viewJuggler = this.imported?.viewer ?? this.juggler;
       const pose = viewJuggler.getFirstPersonCameraPoseInBodySpace();
       // Bent over a prop on the floor, the eyes sit forward of the collar, clear of the body.
       pose.position.z += 0.25 * this.pickupBend;
       if (!this.povCameraInitialized) {
         const apex = this.getPovApexTarget();
-        if (!this.imported) {
-          // Straight ahead of the body, however far to one side the throws peak.
-          const ahead = Math.max(0.12, Math.hypot(apex.x - pose.position.x, apex.z - pose.position.z));
-          apex.set(pose.position.x, apex.y, pose.position.z + ahead);
-        }
+        // Straight ahead of the body, however far to one side the throws peak.
+        const ahead = Math.max(0.12, Math.hypot(apex.x - pose.position.x, apex.z - pose.position.z));
+        apex.set(pose.position.x, apex.y, pose.position.z + ahead);
         defaultPovForward(
           pose.position,
           apex,
@@ -3637,6 +3669,7 @@ export class JugglingRenderer {
       shadowCamera.far = area ? area.halfSize * 4 + 30 : 500;
       shadowCamera.updateProjectionMatrix();
       this.keyLight.shadow.normalBias = area?.normalBias ?? 0.015;
+      this.applyShadowQuality();
     }
     if (this.skyLight) {
       this.skyLight.color.setHex(scene.fill.sky);
@@ -3787,8 +3820,7 @@ export class JugglingRenderer {
    * "Full-resolution shadows", the switch for the sun's shadow map.
    * The sun casts either way, so the ground keeps the juggler's shadow in both states: what
    * changes is the map it is drawn into, 4096 px against 1024 px, which is most of that
-   * pass's fill cost. The blur is scaled with the map, so the smaller one reads as a softer
-   * shadow rather than a blocky one. Nothing is ever drawn on the character either way: the
+   * pass's fill cost, so the smaller one reads as a softer shadow. Nothing is ever drawn on the character either way: the
    * mannequin receives no shadow at all. Applies to the live view and exports alike.
    */
   public setFullResolutionShadows(enabled: boolean): void {
@@ -3816,9 +3848,8 @@ export class JugglingRenderer {
       this.keyLight.shadow.map?.dispose();
       this.keyLight.shadow.map = null;
     }
-    // PCF blurs in shadow-map texels, so a quarter-size map wants four times the radius to
-    // land the same softness on the grass.
-    this.keyLight.shadow.radius = full ? 3 : 12;
+    const { left, right } = this.keyLight.shadow.camera;
+    this.keyLight.shadow.radius = shadowBlurTexels(right - left, pixels);
   }
 
   private dronePath?: THREE.CatmullRomCurve3;

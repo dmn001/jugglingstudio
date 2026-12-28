@@ -177,3 +177,13 @@ export class AdaptiveResolution {
 function roundRatio(ratio: number): number {
   return Math.round(ratio * 20) / 20;
 }
+
+/**
+ * How far a shadow's edge is blurred, in texels of its map: about 2 cm on the ground, as in
+ * sunlight, whatever the map covers. Set in texels alone, a map covering a whole lawn blurred
+ * by more than a person's width, and the shadow vanished. At least one texel, which hides the
+ * squares, and at most three, past which the few samples show as grain.
+ */
+export function shadowBlurTexels(widthMetres: number, pixels: number): number {
+  return Math.min(3, Math.max(1, 0.02 * pixels / widthMetres));
+}

@@ -6,6 +6,7 @@ import {
   MAX_ADAPTIVE_PIXEL_RATIO,
   MAX_RENDER_PIXELS,
   safeRenderPixelRatio,
+  shadowBlurTexels,
 } from "../src/scene/renderSizing";
 
 describe("safeRenderPixelRatio", () => {
@@ -162,4 +163,16 @@ describe("AdaptiveResolution", () => {
     }
     expect(seen.every(ratio => ratio === 1)).toBe(true);
   });
+});
+
+it("never blurs a shadow by more than an arm's width, however large the ground its map covers", () => {
+  // The lawn's map covers 68 m, trees and all, at full resolution and at a phone's.
+  for (const width of [8, 14, 22, 38, 50, 68]) {
+    for (const pixels of [4096, 1024]) {
+      const metres = shadowBlurTexels(width, pixels) * width / pixels;
+      expect(metres, `${width} m in ${pixels}`).toBeLessThan(0.08);
+      expect(shadowBlurTexels(width, pixels)).toBeGreaterThanOrEqual(1);
+    }
+  }
+  expect(shadowBlurTexels(68, 4096) * 68 / 4096).toBeCloseTo(0.02, 5);
 });
