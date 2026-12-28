@@ -17,7 +17,7 @@ const GROUPS: readonly { heading: string; patterns: readonly string[] | RegExp }
     "Passing Without a Partner", "Queue Jumper", "Ringing the Changes", "Traffic Jam Session",
   ] },
   { heading: "Lines, rings and pictures", patterns: [
-    "Arc Rivals", "Assembly Line", "Auld Lang Synchronised", "Cat's Cradle", "Flock Around the Clock", "Guard of Honour", "Hot Potato", "Lighthouse", "Mexican Wave", "Pipe Organ",
+    "Arc Rivals", "Assembly Line", "Auld Lang Synchronised", "Cat's Cradle", "Flash Mob (may lag your phone)", "Flock Around the Clock", "Guard of Honour", "Hot Potato", "Lighthouse", "Mexican Wave", "Pipe Organ",
     "Seven-Pointed Star", "The Big Picture",
   ] },
   { heading: "Animals", patterns: [

@@ -58,7 +58,7 @@ and it's juggled for you.
 - **Write a routine script:** link patterns, throw styles and turns into one flowing performance, with automatic transitions, autocomplete and inline error highlighting.
 - **Share it with a link:** the whole routine is in the link, so anyone who opens it can watch and edit it.
 - **Start from a preset:** built-in patterns and routines are ready to play.
-- **Browse the pattern catalogue:** 979 ready-made patterns, nearly all from Juggling Lab, including passing and multi-juggler patterns.
+- **Browse the pattern catalogue:** 980 ready-made patterns, nearly all from Juggling Lab, including passing and multi-juggler patterns.
 
 ### Realistic juggling
 

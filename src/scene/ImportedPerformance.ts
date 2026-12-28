@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ProceduralJuggler, type JugglerPoseHistory } from "./ProceduralJuggler";
-import { importedGroundLift, importedPropSettings, sampleImportedMotion, type ImportedClip } from "../simulation/importedMotion";
+import { FRAMED_WITHIN, importedGroundLift, importedPropSettings, sampleImportedMotion, type ImportedClip } from "../simulation/importedMotion";
 import { planFootsteps } from "../simulation/footsteps";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
@@ -78,6 +78,8 @@ export class ImportedPerformance {
       this.ballInstances.frustumCulled = false;
       this.group.add(this.ballInstances);
     }
+    const reach = FRAMED_WITHIN.get(clip.id) ?? Infinity;
+    const inPicture = (track: number[], at: number) => Math.hypot(track[at], track[at + 2]) <= reach;
     this.props = clip.props.map((prop, index) => {
       const { radius, colour } = importedPropSettings(prop, index);
       let object: THREE.Object3D;
@@ -99,7 +101,9 @@ export class ImportedPerformance {
         object = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.8 }));
         object.castShadow = true;
       }
-      for (let i = 0; i < prop.positions.length; i += 3) this.bounds.expandByPoint(point.fromArray(prop.positions, i).add(new THREE.Vector3(0, this.groundClearance, 0)));
+      for (let i = 0; i < prop.positions.length; i += 3) {
+        if (inPicture(prop.positions, i)) this.bounds.expandByPoint(point.fromArray(prop.positions, i).add(new THREE.Vector3(0, this.groundClearance, 0)));
+      }
       if (prop.type !== "ball") this.group.add(object);
       return object;
     });
@@ -120,13 +124,16 @@ export class ImportedPerformance {
     // one member's height with another's depth and zoom a wide ring out for points that
     // never exist.
     for (const prop of clip.props) {
-      const box = new THREE.Box3().setFromArray(prop.positions);
+      const box = new THREE.Box3();
+      for (let i = 0; i < prop.positions.length; i += 3) if (inPicture(prop.positions, i)) box.expandByPoint(point.fromArray(prop.positions, i));
+      if (box.isEmpty()) continue;
       for (const x of [box.min.x, box.max.x])
         for (const y of [box.min.y, box.max.y])
           for (const z of [box.min.z, box.max.z])
             this.framingPoints.push(new THREE.Vector3(x, y, z));
     }
     clip.jugglers.forEach((roots, index) => { for (let i = 0; i < roots.length; i += 4) {
+      if (!inPicture(roots, i)) continue;
       const root = point.fromArray(roots, i), scale = this.scaleOf(index);
       this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(-0.8, 0, -0.5).multiplyScalar(scale)));
       this.bounds.expandByPoint(root.clone().add(new THREE.Vector3(0.8, 1.9, 0.5).multiplyScalar(scale)));

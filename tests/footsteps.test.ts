@@ -86,3 +86,9 @@ describe("footsteps of people a catalogue pattern moves about", () => {
     walking.dispose(); still.dispose();
   });
 });
+
+it("gives everybody in a crowd that comes and goes their steps", () => {
+  // Anybody who spun round in an instant while they waited would slide about for the whole pattern.
+  const clip = load("Flash Mob (may lag your phone)");
+  expect(clip.jugglers.filter((_, i) => !planFootsteps(clip, i))).toEqual([]);
+});

@@ -26,16 +26,19 @@ export interface MotionFrame {
 
 /** Patterns made to be looked at from above, whose front view is therefore the overhead one:
  * The Big Picture, London at Eye Level (a wheel lying flat), Bee-hive Yourself, Saturn Day Night Fever, Flock Around the Clock,
- * Tentacle Difficulties, Buffering, Musical Chairs, Black Hole, and the maths ones that are drawn on the ground. */
+ * Tentacle Difficulties, Buffering, Musical Chairs, Black Hole, Flash Mob, and the maths ones that are drawn on the ground. */
 export const SEEN_FROM_ABOVE: ReadonlySet<string> = new Set([
   "36e764be81b37ce7", "3db7456e6689def6", "eabb6642acaf1cac", "6b284f7e63b899ac", "41ccc4d6f263d1b4", "a9dede2b90974f11",
   "42765de86354b1b0", "1601eec104ca7328", "5112ea68c0a62aad", "0f49d78d181fadca", "2125be980edaade8", "6553c3f21b137fd3",
   "1150ec1afcbc7ef8", "9e022d88249b39ab", "5cf4aed253b231be",
-  "48cca5a940250281",
+  "48cca5a940250281", "c8947623c0b4f14f",
 ]);
 
 /** Patterns whose people go under the ground on purpose, out of sight, and so are not raised to stand on it: Whack-a-Mole. */
 const BELOW_GROUND: ReadonlySet<string> = new Set(["ab586582f05e948f"]);
+
+/** How far from the middle the camera looks, in metres, in patterns whose people come from out of the picture: Flash Mob. */
+export const FRAMED_WITHIN: ReadonlyMap<string, number> = new Map([["c8947623c0b4f14f", 12]]);
 
 /** Reject malformed files before they can allocate geometry or produce NaN poses. */
 export function validateImportedClip(value: unknown): asserts value is ImportedClip {
