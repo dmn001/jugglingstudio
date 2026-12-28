@@ -101,7 +101,7 @@ it.each([
   ["Infinite Loop", 16, 64],
   ["Gasket Case", 81, 243],
   ["Black Hole", 27, 72],
-  ["Whack-a-Mole", 10, 31],
+  ["Whack-a-Mole", 10, 34],
   ["Beam Me Up", 10, 32],
   ["The Floor Is Lava", 10, 30],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
