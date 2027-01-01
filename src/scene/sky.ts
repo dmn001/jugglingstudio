@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { paintSkyPixels, SKIES, type SkyKind } from "./skyPaint";
+import { finish, type Build } from "./buildSteps";
+import { paintSkyInSteps, paintSkyPixels, SKIES, type SkyKind } from "./skyPaint";
 
 export type { SkyKind } from "./skyPaint";
 
@@ -26,9 +27,16 @@ const skyPictures = new Map<SkyKind, SkyPicture>();
 const PREVIEW_SHRINK = 8;
 
 export function createSkyTexture(kind: SkyKind = "day"): THREE.CanvasTexture {
+  return finish(createSkyInSteps(kind));
+}
+
+/** `createSkyTexture`, pausing while the stand-in sky is painted. */
+export function* createSkyInSteps(kind: SkyKind): Build<THREE.CanvasTexture> {
+  const coarse = skyPictures.has(kind) ? undefined : yield* coarseSky(kind);
+  // Another build may have painted it while this one was paused.
   let picture = skyPictures.get(kind);
   if (!picture) {
-    picture = { canvas: coarseSky(kind), waiting: new Set() };
+    picture = { canvas: coarse!, waiting: new Set() };
     skyPictures.set(kind, picture);
     paintFullSky(kind);
   }
@@ -47,12 +55,13 @@ export function createSkyTexture(kind: SkyKind = "day"): THREE.CanvasTexture {
 }
 
 /** A full-size canvas holding the sky painted an eighth as wide, scaled up. */
-function coarseSky(kind: SkyKind): HTMLCanvasElement {
+function* coarseSky(kind: SkyKind): Build<HTMLCanvasElement> {
   const width = SKIES[kind].width;
   const small = document.createElement("canvas");
   small.width = width / PREVIEW_SHRINK;
   small.height = small.width / 2;
-  small.getContext("2d")!.putImageData(new ImageData(paintSkyPixels(kind, small.width), small.width, small.height), 0, 0);
+  small.getContext("2d")!.putImageData(new ImageData(yield* paintSkyInSteps(kind, small.width), small.width, small.height), 0, 0);
+  yield "sky: stand-in";
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = width / 2;

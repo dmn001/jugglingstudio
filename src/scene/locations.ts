@@ -44,7 +44,7 @@ import { createBeachLife } from "./beachLife";
 import { createBeachProps } from "./beachProps";
 import { createDuskSkyline } from "./duskSkyline";
 import { addHoopFrame, addWallFittings, createGymKit, createGymLamps, createGymSun, createScuffs, GYM_WINDOWS, shineLikeVarnish, wallShade } from "./gymFittings";
-import { Pieces } from "./pieces";
+import { mergeInSteps, Pieces } from "./pieces";
 import { createRooftopLife } from "./rooftopLife";
 import { createRooftopProps, ROOFTOP_SEATS } from "./rooftopProps";
 import { stepDroppedProp, type DroppedProp, type DropKind } from "../simulation/dropPhysics";
@@ -53,7 +53,7 @@ import { planWobble, SKILL_LEVELS, wobbleLean, type SkillLevel } from "../simula
 import { pickupFootStep } from "../simulation/pickupWalk";
 import { BALL_RADIUS_METRES, EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "../simulation/physicalModel";
 import { WAVE_PERIOD, WAVELENGTH, swashEdge, swashRun, waveSize } from "../simulation/waveTiming";
-import { createSkyTexture, type SkyKind } from "./sky";
+import { createSkyInSteps, type SkyKind } from "./sky";
 import { createCity } from "./cityscape";
 import { collectSoundEvents } from "../audio/JugglingAudio";
 
@@ -383,7 +383,7 @@ export function* buildLocationScene(location: LocationId, anisotropy: number, cr
   const look = LOCATION_LOOKS[location];
   const background = typeof look.backdrop === "number"
     ? new THREE.Color(look.backdrop)
-    : createSkyTexture(SKY_BACKDROPS[look.backdrop]);
+    : yield* createSkyInSteps(SKY_BACKDROPS[look.backdrop]);
   yield "sky";
   return {
     group: yield* LOCATION_BUILDERS[location](anisotropy, crowdDensity),
@@ -581,7 +581,7 @@ function reedPlace(random: () => number): () => [number, number] | undefined {
 function* createLake(anisotropy: number, reflected: readonly THREE.Mesh[]): Build<{ group: THREE.Group; update(seconds: number): void }> {
   const group = new THREE.Group();
   for (const mesh of reflected) group.add(mirroredInLake(mesh));
-  yield* buildNormalCanvas(waterCanvas(), WATER_NORMAL_STRENGTH);
+  yield* buildNormalCanvas(yield* paintWater(), WATER_NORMAL_STRENGTH);
   const ripples = makeTiledTextures(waterCanvas(), anisotropy, [1, 1], THREE.RepeatWrapping, WATER_NORMAL_STRENGTH);
   ripples.map.dispose();
   const material = new THREE.MeshStandardMaterial({
@@ -1161,6 +1161,53 @@ export function precompileLocation(
 }
 
 /**
+ * Compiles the materials of `objects` a few at a time, as `precompileLocation` does at once: a whole
+ * location's held a phone for ten frames. `stage` has the lights, fog and surroundings they will be
+ * drawn in, and is never the scene being drawn, whose own lighting would be worked out again each time.
+ */
+export function* precompileInSteps(
+  renderer: THREE.WebGLRenderer, stage: THREE.Scene, camera: THREE.Camera, objects: readonly THREE.Object3D[], target: THREE.WebGLRenderTarget | null,
+): Build<void> {
+  const queue: { part: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = [];
+  const hidden: typeof queue = [];
+  const cutParts = new Set<THREE.Object3D>();
+  for (const object of objects) {
+    for (const wall of (object.userData.cutaways as THREE.Group[] | undefined) ?? []) {
+      wall.traverse(part => { if (part instanceof THREE.Mesh && part.castShadow) cutParts.add(part); });
+    }
+  }
+  for (const object of objects) object.traverse(part => {
+    const mesh = part as THREE.Mesh;
+    if (!mesh.material) return;
+    const solid = cutParts.has(mesh) ? mesh.userData.solidMaterial as THREE.Material | undefined : undefined;
+    queue.push({ part: mesh, material: solid ?? mesh.material });
+    if (cutParts.has(mesh)) hidden.push({ part: mesh, material: CUTAWAY_HIDDEN });
+  });
+  queue.push(...hidden);
+  let next = 0;
+  // Stands for the objects still to do: the renderer walks it for materials, and is given as many as
+  // there is time for.
+  const batch = new THREE.Object3D();
+  batch.traverseVisible = () => undefined;
+  batch.traverse = callback => {
+    do {
+      const { part, material } = queue[next++];
+      const showing = part.material;
+      part.material = material;
+      callback(part);
+      part.material = showing;
+    } while (next < queue.length && !sliceUsed());
+  };
+  while (next < queue.length) {
+    const drawnTo = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    void renderer.compileAsync(batch, camera, stage).catch(() => undefined);
+    renderer.setRenderTarget(drawnTo);
+    yield "shaders";
+  }
+}
+
+/**
  * Hides the scenery on any wall the camera has pulled back through, so a view from outside
  * the room looks straight in, like a cutaway model. Non-shadow-casting parts are hidden with
  * `visible = false` so post-processing passes (like the ambient occlusion) cannot draw ghost
@@ -1363,6 +1410,7 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
   // The gym's people are all well off across the court: drawn in less detail (see distantGeometry).
   yield "sportshall: spectators";
   instanceStillPeople(near, true);
+  yield "sportshall: near crowd";
   instanceStillPeople(far, true, true);
   far.traverse(part => { part.castShadow = false; });
   group.add(near, far);
@@ -1526,10 +1574,11 @@ function* createSportsHall(anisotropy: number): Build<THREE.Group> {
 
   yield "sportshall: volleyball";
   const sun = createGymSun(GYM_KEY_SLANT);
+  yield "sportshall: sun";
   group.add(createScuffs(), sun.hall);
   sideWalls.get(1)!.add(sun.wall);
   yield "sportshall: light";
-  group.add(createGymKit());
+  group.add(yield* createGymKit());
 
   // Rotate the gymnasium 90° around Y so the juggler (facing +z at the origin) faces across
   // the court toward the bleachers instead of down the basketball court toward the hoop, and
@@ -2223,7 +2272,7 @@ function* createBeach(anisotropy: number): Build<THREE.Group> {
   // path across it; nearer the beach the swells come in (see createBreakers), and each one that
   // breaks sends a sheet of water up the sand that drains back down.
   yield "beach: shelf";
-  yield* buildNormalCanvas(waterCanvas(), WATER_NORMAL_STRENGTH);
+  yield* buildNormalCanvas(yield* paintWater(), WATER_NORMAL_STRENGTH);
   const ripples = makeTiledTextures(waterCanvas(), anisotropy, [140, 70], THREE.RepeatWrapping, WATER_NORMAL_STRENGTH);
   ripples.map.dispose();
   const seaMaterial = new THREE.MeshStandardMaterial({
@@ -2240,6 +2289,7 @@ function* createBeach(anisotropy: number): Build<THREE.Group> {
   sea.position.set(0, OPEN_SEA_LEVEL, waterlineZ + 4 - 490);
   group.add(sea);
   yield "beach: sea";
+  yield* paintFoamLace();
   const breakers = createBreakers(seaMaterial, waterlineZ);
   group.add(breakers.group);
   yield "beach: breakers";
@@ -3096,23 +3146,26 @@ function* createBeachVillas(random: () => number): Build<THREE.Group> {
   }
   instanceStillPeople(group, true);
 
+  yield "villas: people";
   const meshes = [
-    new THREE.Mesh(mergeGeometries(solids), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })),
+    new THREE.Mesh(yield* mergeInSteps(solids), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })),
     // Clear glass: the rooms show through it, with the sky's light on its face.
-    new THREE.Mesh(mergeGeometries(glass), eveningGlass()),
+    new THREE.Mesh(yield* mergeInSteps(glass), eveningGlass()),
     // The back walls of rooms with their lights on.
-    new THREE.Mesh(mergeGeometries(lit), new THREE.MeshStandardMaterial({ color: 0xf1e3cc, emissive: 0xffa35a, emissiveIntensity: 0.5, roughness: 0.9 })),
-    new THREE.Mesh(mergeGeometries(lamps), new THREE.MeshBasicMaterial({ color: 0xffd9a0 })),
+    new THREE.Mesh(yield* mergeInSteps(lit), new THREE.MeshStandardMaterial({ color: 0xf1e3cc, emissive: 0xffa35a, emissiveIntensity: 0.5, roughness: 0.9 })),
+    new THREE.Mesh(yield* mergeInSteps(lamps), new THREE.MeshBasicMaterial({ color: 0xffd9a0 })),
   ];
   for (const part of [...solids, ...glass, ...lit, ...lamps]) part.dispose();
   for (const mesh of meshes) {
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  yield "villas: houses";
   // None in the gap the wide shot looks out through.
   const planted = shrubs.filter(({ x, z }) => Math.abs(x) > 9 || z > 44);
   // The shrubs: the dark inside and the leaves over it, as the headland's trees are.
   const crown = crownGeometry(4, detail, false);
+  yield "villas: shrub";
   const turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   for (const [geometry, material] of [
     [crown.core, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })],
@@ -3146,6 +3199,11 @@ let cachedFoamTexture: THREE.CanvasTexture | undefined;
  * in places, so foam reads as foam rather than as a smooth white wash.
  */
 function foamLaceTexture(): THREE.CanvasTexture {
+  return cachedFoamTexture ?? finish(paintFoamLace());
+}
+
+/** Paints the foam in steps and keeps it, so a build that does this first finds it made. */
+function* paintFoamLace(): Build<THREE.CanvasTexture> {
   if (cachedFoamTexture) return cachedFoamTexture;
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -3170,6 +3228,7 @@ function foamLaceTexture(): THREE.CanvasTexture {
   const image = context.createImageData(size, size);
   const turn = Math.PI * 2 / size;
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (x === 0 && sliceUsed()) yield "foam: rows";
     // Pulled about by slow waves that also tile, so the holes are drawn out and torn, not round.
     const u = (x + 9 * Math.sin(y * turn * 2 + 1) + 5 * Math.sin((x + y) * turn * 3) + size) % size / size;
     const v = (y + 8 * Math.sin(x * turn * 2 + 2) + 4 * Math.sin((y - x) * turn * 4 + 1) + size) % size / size;
@@ -3858,6 +3917,11 @@ let cachedWaterCanvas: HTMLCanvasElement | undefined;
 const WATER_NORMAL_STRENGTH = 5;
 
 function waterCanvas(): HTMLCanvasElement {
+  return cachedWaterCanvas ?? finish(paintWater());
+}
+
+/** Paints it in steps (see buildSteps.ts), for a build to do ahead. */
+function* paintWater(): Build<HTMLCanvasElement> {
   if (cachedWaterCanvas) return cachedWaterCanvas;
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -3866,6 +3930,7 @@ function waterCanvas(): HTMLCanvasElement {
   const image = context.createImageData(size, size);
   const turn = Math.PI * 2 / size;
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (x === 0 && sliceUsed()) yield "water: rows";
     // Whole numbers of waves across the tile, so its edges meet.
     const height = Math.sin((x * 2 + y * 5) * turn) * 0.2 + Math.sin((x * -3 + y * 7) * turn + 1.7) * 0.18 +
       Math.sin((x * 5 + y * 9) * turn + 0.6) * 0.14 + Math.sin((x * -8 + y * 6) * turn + 2.9) * 0.12 +
@@ -3895,6 +3960,7 @@ function* createRooftop(anisotropy: number): Build<THREE.Group> {
   const halfW = ROOF.width / 2, halfD = ROOF.depth / 2;
 
   // The deck.
+  yield* buildNormalCanvas(deckingCanvas(), 2);
   const decking = makeTiledTextures(deckingCanvas(), anisotropy, [ROOF.width / 2.4, ROOF.depth / 2.4], THREE.RepeatWrapping, 2);
   const deck = new THREE.Mesh(
     new THREE.BoxGeometry(ROOF.width, 0.4, ROOF.depth),
@@ -3929,6 +3995,7 @@ function* createRooftop(anisotropy: number): Build<THREE.Group> {
   // building stands on a block's street front, the deck on its roof.
   const city = yield* createCity(anisotropy, -ROOF.drop, { width: ROOF.width + 0.6, depth: ROOF.depth + 0.6, top: -0.4 });
   group.add(city.group);
+  yield "rooftop: streets";
   const skyline = createDuskSkyline(-ROOF.drop);
   group.add(skyline.group);
   yield "rooftop: city";
@@ -7079,8 +7146,17 @@ function* buildNormalCanvas(source: HTMLCanvasElement, strength: number): Build<
   const width = source.width;
   const height = source.height;
   const srcCtx = source.getContext("2d")!;
-  const pixels = srcCtx.getImageData(0, 0, width, height).data;
-  yield "normals: read";
+  // Each texel's brightness worked out once, not once for each of its four neighbours, from the
+  // picture read a strip at a time: a large one read whole held a phone for three frames.
+  const luma = new Float64Array(width * height);
+  const strip = 64;
+  for (let top = 0; top < height; top += strip) {
+    const pixels = srcCtx.getImageData(0, top, width, Math.min(strip, height - top)).data;
+    for (let i = 0; i < pixels.length / 4; i++) {
+      luma[top * width + i] = (pixels[i * 4] * 0.299 + pixels[i * 4 + 1] * 0.587 + pixels[i * 4 + 2] * 0.114) / 255;
+    }
+    if (sliceUsed()) yield "normals: read";
+  }
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -7088,11 +7164,6 @@ function* buildNormalCanvas(source: HTMLCanvasElement, strength: number): Build<
   const context = canvas.getContext("2d", READ_BACK)!;
   const out = context.createImageData(width, height);
 
-  // Each texel's brightness worked out once, not once for each of its four neighbours.
-  const luma = new Float64Array(width * height);
-  for (let i = 0; i < luma.length; i++) {
-    luma[i] = (pixels[i * 4] * 0.299 + pixels[i * 4 + 1] * 0.587 + pixels[i * 4 + 2] * 0.114) / 255;
-  }
   const lumaAt = (x: number, y: number): number => {
     const wx = x < 0 ? x + width : x >= width ? x - width : x;
     const wy = y < 0 ? y + height : y >= height ? y - height : y;

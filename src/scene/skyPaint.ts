@@ -10,6 +10,8 @@
  * The sky is brightest and warmest around the sun, and the clouds are lit from its side.
  */
 
+import { finish, sliceUsed, type Build } from "./buildSteps";
+
 /** The skies there are: the lawn's daytime one, a low sun over the sea, and the hour after it. */
 export type SkyKind = "day" | "sunset" | "dusk";
 
@@ -99,6 +101,11 @@ function smoothstep(x: number, min: number, max: number): number {
  * The sky's own width is its full picture; a narrower one is the same sky, coarser.
  */
 export function paintSkyPixels(kind: SkyKind, width = SKIES[kind].width): Uint8ClampedArray<ArrayBuffer> {
+  return finish(paintSkyInSteps(kind, width));
+}
+
+/** Paints a sky, pausing between rows. */
+export function* paintSkyInSteps(kind: SkyKind, width = SKIES[kind].width): Build<Uint8ClampedArray<ArrayBuffer>> {
   const palette = SKIES[kind];
   const { sun, zenith: ZENITH, midSky: MID_SKY, horizon: HORIZON, below: BELOW, sunGlow: SUN_GLOW,
     cloudLit: CLOUD_LIT, cloudShade: CLOUD_SHADE, horizonGlow, layered } = palette;
@@ -118,6 +125,7 @@ export function paintSkyPixels(kind: SkyKind, width = SKIES[kind].width): Uint8C
 
   const sky = [0, 0, 0], cloud = [0, 0, 0];
   for (let y = 0; y < height; y++) {
+    if (sliceUsed()) yield "sky: rows";
     // v = asin(dir.y) / PI + 0.5, with the canvas flipped so the top row looks straight up.
     const latitude = (0.5 - (y + 0.5) / height) * Math.PI;
     const dirY = Math.sin(latitude);

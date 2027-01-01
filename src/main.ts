@@ -446,11 +446,22 @@ if (adaptiveResolution) renderer.setPixelRatioCap(adaptiveResolution.ratio);
 if (touchFirstDevice) renderer.setLiveMobileShadows(true);
 if (touchFirstDevice) showPhoneNote();
 
-/** Tells a phone or tablet visitor the app is made for a PC, until they have closed the note once. */
+/**
+ * Tells a phone or tablet visitor the app is made for a PC: on the first visit, and again every few
+ * sessions, a session being a browser tab's stay on the page, reloads included.
+ */
 function showPhoneNote(): void {
+  // Holds the sessions since the note was closed; in the tab's own storage, that this one is counted.
   const key = "juggling.phoneNoteClosed";
+  const showAgainAfter = 5;
   try {
-    if (localStorage.getItem(key)) return;
+    const closed = localStorage.getItem(key);
+    if (closed !== null) {
+      let sessions = Number(closed);
+      if (!sessionStorage.getItem(key)) localStorage.setItem(key, String(sessions += 1));
+      sessionStorage.setItem(key, "1");
+      if (sessions < showAgainAfter) return;
+    }
   } catch {
     // Storage is unavailable: show the note each visit.
   }
@@ -459,7 +470,8 @@ function showPhoneNote(): void {
   document.querySelector("#phone-note-close")!.addEventListener("click", () => {
     note.hidden = true;
     try {
-      localStorage.setItem(key, "1");
+      localStorage.setItem(key, "0");
+      sessionStorage.setItem(key, "1");
     } catch {
       // Storage is unavailable.
     }
@@ -1155,6 +1167,33 @@ let performanceFrameCount = 0;
 let accumulatedFrameTime = 0;
 /** Time the main loop kept the main thread busy over the HUD's window, for adaptive resolution. */
 let accumulatedBusyTime = 0;
+/** The longest frame of the HUD's window: left out of the reading, as one pause is not a slow phone. */
+let longestFrameTime = 0;
+/** What was on the stage at the last reading; a new pattern or location is measured afresh. */
+let measuredScene = "";
+/** Patterns the slow-phone note has been shown for, so it comes up once for each. */
+const slowPhoneNoted = new Set<string>();
+const slowPhoneNote = document.querySelector<HTMLElement>("#slow-phone-note")!;
+document.querySelector("#slow-phone-note-close")!.addEventListener("click", () => { slowPhoneNote.hidden = true; });
+
+/** Gives adaptive resolution the HUD's half second, `window` ms long, and says so if the phone is too slow. */
+function adaptResolution(adaptive: AdaptiveResolution, window: number, now: number, targetFps: number): void {
+  const pattern = activeRoutineScript ?? (activeLibraryEntry
+    ? `library ${activeLibraryEntry.id}`
+    : extractThrowOverrides(addressPattern)?.withoutOverrides ?? addressPattern);
+  const scene = `${renderer.getLocation()} ${pattern}`;
+  if (scene !== measuredScene) {
+    measuredScene = scene;
+    slowPhoneNote.hidden = true;
+    adaptive.restart();
+  }
+  const fps = ((performanceFrameCount - 1) * 1000) / (window - longestFrameTime);
+  renderer.setPixelRatioCap(adaptive.update(fps, accumulatedBusyTime / window, now, targetFps, preloading));
+  // One note at a time: the phone note, shown on a first visit, sits in the same place.
+  if (!adaptive.struggling || slowPhoneNoted.has(pattern) || !document.querySelector<HTMLElement>("#phone-note")!.hidden) return;
+  slowPhoneNoted.add(pattern);
+  slowPhoneNote.hidden = false;
+}
 
 /**
  * Cuts to one angle of an Auto shot V2 edit: a static angle is laid over the front view as a
@@ -2887,6 +2926,7 @@ function drawLiveFrame(now: number): void {
     // or run more than a frame ahead (a display a touch faster than the cap).
     nextCappedFrameAt = Math.min(Math.max(nextCappedFrameAt, now - interval) + interval, now + interval);
   }
+  longestFrameTime = Math.max(longestFrameTime, now - previousFrameTime);
   const frameDuration = Math.min(now - previousFrameTime, 250);
   previousFrameTime = now;
   performanceFrameCount += 1;
@@ -3037,11 +3077,11 @@ function drawLiveFrame(now: number): void {
     fpsOutput.textContent = fps.toFixed(0);
     // A window much longer than the 500 ms it is meant to be is a hidden tab or a stall, not
     // the GPU falling behind, so it says nothing about the resolution.
-    if (adaptiveResolution && performanceWindow < 1000) {
-      const busyShare = accumulatedBusyTime / performanceWindow;
-      renderer.setPixelRatioCap(adaptiveResolution.update(fps, busyShare, now, cap > 0 ? cap : 60));
+    if (adaptiveResolution && performanceWindow < 1000 && performanceFrameCount > 1) {
+      adaptResolution(adaptiveResolution, performanceWindow, now, cap > 0 ? cap : 60);
     }
     accumulatedBusyTime = 0;
+    longestFrameTime = 0;
     frameTimeOutput.textContent = `${averageFrameTime.toFixed(1)} ms`;
     pixelRatioOutput.textContent = renderStats.pixelRatio.toFixed(2);
     drawCallsOutput.textContent = String(renderStats.drawCalls);
@@ -6774,6 +6814,8 @@ let lastActivityAt = performance.now();
 let lastCameraPose = "";
 /** Set by the button or the preload-on-launch setting: the preload then runs to the end, whatever input comes meanwhile. */
 let preloadRequested = preloadOnLaunchToggle.checked;
+/** Whether a location is being built this frame, which slows frames whatever the resolution. */
+let preloading = false;
 for (const type of ["pointerdown", "keydown", "wheel"] as const) {
   window.addEventListener(type, () => { lastActivityAt = performance.now(); }, { capture: true, passive: true });
 }
@@ -6798,10 +6840,12 @@ function preloadWhenIdle(now: number): void {
   preloadPanel.hidden = waiting.length === 0;
   if (waiting.length === 0) {
     preloadRequested = false;
+    preloading = false;
     return;
   }
   const idleFor = now - lastActivityAt;
   const running = preloadRequested || idleFor >= PRELOAD_IDLE_MS;
+  preloading = running;
   preloadButton.hidden = running;
   if (!running) {
     preloadProgress.hidden = true;

@@ -530,6 +530,10 @@ export function renderAppTemplate(queryPattern: string): string {
         <span><strong>Designed for desktop</strong>There are lots of controls, and they are much easier to use with a big screen and a mouse. On a phone or tablet, the 3D may also run slower and look less sharp.</span>
         <button type="button" id="phone-note-close">OK</button>
       </div>
+      <div id="slow-phone-note" class="phone-note" role="status" hidden>
+        <span>This phone can't run this pattern smoothly at full sharpness. A simpler pattern or location may help.</span>
+        <button type="button" id="slow-phone-note-close">OK</button>
+      </div>
       <div id="trick-overlay" class="trick-overlay" role="status" hidden></div>
       <div id="compile-overlay" class="compile-overlay" role="status" hidden>Compiling routine…</div>
       <div class="hud-dock">

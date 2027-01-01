@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdaptiveResolution,
+  ADAPTIVE_START_PIXEL_RATIO,
   cappedDevicePixelRatio,
   isApplePlatform,
   MAX_ADAPTIVE_PIXEL_RATIO,
@@ -61,107 +62,117 @@ describe("cappedDevicePixelRatio", () => {
 });
 
 describe("AdaptiveResolution", () => {
-  /** A frame-rate model: the frame rate and main-thread busy share at a given ratio. */
-  type Model = (ratio: number) => [fps: number, busy: number];
-  /**
-   * Feeds a reading every 500 ms, as the HUD does, from `start` for `ms`, from the model at the
-   * ratio in force. Returns when it stopped.
-   */
-  function run(adaptive: AdaptiveResolution, model: Model, start: number, ms: number): number {
-    for (let t = start; t < start + ms; t += 500) {
-      const [fps, busy] = model(adaptive.ratio);
-      adaptive.update(fps, busy, t, 60);
+  /** A phone: the frame rate and main-thread busy share at a given ratio and time (ms). */
+  type Phone = (ratio: number, t: number) => [fps: number, busy: number];
+  /** A GPU that is the limit: a fixed cost a frame plus a cost per pixel, in ms, the main thread waiting. */
+  const gpuBound = (fixed: number, perPixel: number): Phone =>
+    ratio => [Math.min(60, 1000 / (fixed + perPixel * ratio * ratio)), 0.5];
+  const fast: Phone = () => [60, 0.5];
+
+  /** Feeds a reading every 500 ms, as the HUD does, each up to 2% off, and returns every change of ratio. */
+  function run(
+    adaptive: AdaptiveResolution, phone: Phone, from: number, to: number, loading: (t: number) => boolean = () => false,
+  ): { at: number; ratio: number }[] {
+    const changes: { at: number; ratio: number }[] = [];
+    for (let t = from + 500; t <= to; t += 500) {
+      const before = adaptive.ratio;
+      const [fps, busy] = phone(before, t);
+      adaptive.update(Math.min(60, fps * (1 + 0.02 * Math.sin(t))), busy, t, 60, loading(t));
+      if (adaptive.ratio !== before) changes.push({ at: t, ratio: adaptive.ratio });
     }
-    return start + ms;
+    return changes;
   }
-  /** A GPU that is the limit: the frame time grows with the pixels, the main thread waits. */
-  const gpuBound = (costAtRatio1: number): Model => ratio => [Math.min(60, 1000 / (costAtRatio1 * ratio * ratio)), 0.5];
 
-  it("steps down after two slow readings, not one", () => {
-    const adaptive = new AdaptiveResolution(1.25);
-    expect(adaptive.update(30, 0.5, 10_000, 60)).toBe(1.25);
-    expect(adaptive.update(30, 0.5, 10_500, 60)).toBeCloseTo(1.05);
-  });
-
-  it("does not drop resolution for a single hitch", () => {
-    const adaptive = new AdaptiveResolution(1.25);
-    adaptive.update(30, 0.5, 10_000, 60);
-    adaptive.update(60, 0.5, 10_500, 60);
-    adaptive.update(30, 0.5, 11_000, 60);
-    expect(adaptive.ratio).toBe(1.25);
-  });
-
-  it("does not drop resolution while the main thread is what is slow", () => {
-    const adaptive = new AdaptiveResolution(1.25);
-    adaptive.update(30, 0.95, 10_000, 60);
-    adaptive.update(30, 0.95, 10_500, 60);
-    adaptive.update(30, 0.95, 11_000, 60);
-    expect(adaptive.ratio).toBe(1.25);
-  });
-
-  it("lowers the ratio until a GPU-bound frame keeps up", () => {
-    const model = gpuBound(36); // 28 fps at ratio 1
-    const adaptive = new AdaptiveResolution(1.25, 0.6, 2);
-    run(adaptive, model, 10_000, 60_000);
-    expect(model(adaptive.ratio)[0]).toBeGreaterThanOrEqual(60 * AdaptiveResolution.SLOW_SHARE);
-    expect(adaptive.ratio).toBeLessThan(0.8);
-  });
-
-  it("never goes below its floor", () => {
-    const adaptive = new AdaptiveResolution(1.25, 0.6);
-    run(adaptive, gpuBound(200), 10_000, 60_000);
-    expect(adaptive.ratio).toBe(0.6);
-  });
-
-  it("climbs while the frame keeps up, and stops at its ceiling", () => {
-    const adaptive = new AdaptiveResolution(1.25, 0.6, 2);
-    run(adaptive, () => [60, 0.5], 10_000, 120_000);
-    expect(adaptive.ratio).toBe(2);
-  });
-
-  it("caps the default phone ceiling at 1.5 to limit heat", () => {
+  it.each<[string, Phone, number, number]>([
+    ["a fast phone", fast, 1.5, 1.5],
+    ["a CPU-bound phone at 48 fps", () => [48, 0.93], 1.5, 1.5],
+    ["a CPU-bound phone at 20 fps", () => [20, 0.97], 1.5, 1.5],
+    ["a phone as slow at any ratio", () => [40, 0.5], 1.25, 1.25],
+    ["a GPU that manages 1.4", gpuBound(0, 16.7 / 1.4 ** 2), 1.3, 1.45],
+    ["a GPU that manages 1", gpuBound(0, 16.7), 0.9, 1.05],
+    ["a GPU with a large fixed cost", gpuBound(12, 10), 0.6, 0.75],
+    ["a GPU slow even at the floor", gpuBound(0, 200), 0.6, 0.6],
+  ])("settles within 10 seconds and does not oscillate: %s", (_name, phone, low, high) => {
     const adaptive = new AdaptiveResolution();
-    run(adaptive, () => [60, 0.5], 10_000, 120_000);
-    expect(adaptive.ratio).toBe(MAX_ADAPTIVE_PIXEL_RATIO);
+    const changes = run(adaptive, phone, 0, 10_000);
+    expect(adaptive.settled).toBe(true);
+    expect(adaptive.ratio).toBeGreaterThanOrEqual(low);
+    expect(adaptive.ratio).toBeLessThanOrEqual(high);
+    expect(changes.length).toBeLessThanOrEqual(5);
+    const found = adaptive.ratio;
+    // Below the ceiling it is tried again at 20 s, then 80 s, then 5 minutes: out and back each time.
+    expect(run(adaptive, phone, 10_000, 130_000).length).toBeLessThanOrEqual(4);
+    expect(adaptive.ratio).toBe(found);
   });
 
-  it("stays sharp when the script holds the frame back whatever the ratio", () => {
-    const adaptive = new AdaptiveResolution(1.25, 0.6, 2);
-    run(adaptive, () => [45, 0.93], 10_000, 60_000);
-    expect(adaptive.ratio).toBe(2);
+  it("reaches the ceiling within 5 seconds on a fast phone, and stays", () => {
+    const adaptive = new AdaptiveResolution();
+    expect(run(adaptive, fast, 0, 5_000).map(change => change.ratio)).toEqual([MAX_ADAPTIVE_PIXEL_RATIO]);
+    expect(run(adaptive, fast, 5_000, 300_000)).toEqual([]);
   });
 
-  it("climbs a script-bound frame only as far as costs a little, in all", () => {
-    // The script holds it at 52; past about 1.65 the pixels cost frames as well.
-    const model: Model = ratio => [Math.min(52, 140 / (ratio * ratio)), 0.93];
-    const adaptive = new AdaptiveResolution(1.25, 0.6, 2);
-    run(adaptive, model, 10_000, 120_000);
-    expect(model(adaptive.ratio)[0]).toBeGreaterThanOrEqual(52 * AdaptiveResolution.HURT);
-    expect(adaptive.ratio).toBeGreaterThanOrEqual(1.5);
+  it("does not take the warm-up after a load for a slow phone", () => {
+    // An A52s takes about 2 seconds after loading the gym to reach 60 fps.
+    const adaptive = new AdaptiveResolution();
+    const changes = run(adaptive, (_ratio, t) => t <= 2_500 ? [25 + t / 100, 0.6] : [60, 0.5], 0, 8_000);
+    expect(changes.map(change => change.ratio)).toEqual([MAX_ADAPTIVE_PIXEL_RATIO]);
+    expect(adaptive.settled).toBe(true);
   });
 
-  it("waits out the resize before reading the frame rate again", () => {
-    const adaptive = new AdaptiveResolution(1.25);
-    adaptive.update(30, 0.5, 10_000, 60);
-    adaptive.update(30, 0.5, 10_500, 60);
-    const after = adaptive.ratio;
-    adaptive.update(10, 0.5, 11_000, 60);
-    adaptive.update(10, 0.5, 11_400, 60);
-    expect(adaptive.ratio).toBe(after);
+  it("holds the ratio through a dip of 2 seconds", () => {
+    const adaptive = new AdaptiveResolution();
+    const changes = run(adaptive, (_ratio, t) => t > 20_000 && t <= 22_000 ? [25, 0.5] : [60, 0.5], 0, 60_000);
+    expect(changes).toHaveLength(1);
+    expect(adaptive.ratio).toBe(1.5);
   });
 
-  it("undoes a step up that proves too slow and holds the ratio a while", () => {
-    const model: Model = ratio => [ratio > 1.05 ? 45 : 60, 0.5];
-    const adaptive = new AdaptiveResolution(1, 0.6, 2);
-    const t = run(adaptive, model, 10_000, 6_000);
-    expect(adaptive.ratio).toBe(1);
-    const seen: number[] = [];
-    for (let at = t; at < t + AdaptiveResolution.HOLD_MS - 6_000; at += 500) {
-      const [fps, busy] = model(adaptive.ratio);
-      adaptive.update(fps, busy, at, 60);
-      seen.push(adaptive.ratio);
-    }
-    expect(seen.every(ratio => ratio === 1)).toBe(true);
+  it("lowers the ratio for a lasting slowdown, and comes back after it", () => {
+    const adaptive = new AdaptiveResolution();
+    const hot = gpuBound(0, 16.7);
+    const phone: Phone = (ratio, t) => t > 20_000 && t <= 30_000 ? hot(ratio, t) : [60, 0.5];
+    run(adaptive, phone, 0, 30_000);
+    expect(adaptive.ratio).toBeLessThanOrEqual(1.05);
+    run(adaptive, phone, 30_000, 60_000);
+    expect(adaptive.ratio).toBe(1.5);
+  });
+
+  it("ignores slow readings while locations load, but not ones that keep up", () => {
+    const adaptive = new AdaptiveResolution();
+    // Every third reading slow, as on an A52s while the other locations are built.
+    const phone: Phone = (_ratio, t) => t % 1500 === 0 ? [20, 0.5] : [60, 0.5];
+    run(adaptive, () => [20, 0.5], 0, 10_000, () => true);
+    expect(adaptive.ratio).toBe(ADAPTIVE_START_PIXEL_RATIO);
+    run(adaptive, fast, 10_000, 15_000, () => true);
+    expect(adaptive.ratio).toBe(1.5);
+    expect(run(adaptive, phone, 15_000, 60_000, () => true)).toEqual([]);
+    expect(adaptive.struggling).toBe(false);
+  });
+
+  it("finds the ceiling again within 10 seconds of a change to a lighter scene", () => {
+    const adaptive = new AdaptiveResolution();
+    run(adaptive, gpuBound(0, 16.7), 0, 15_000);
+    expect(adaptive.ratio).toBeLessThan(1.1);
+    adaptive.restart();
+    run(adaptive, fast, 15_000, 25_000);
+    expect(adaptive.ratio).toBe(1.5);
+    expect(adaptive.settled).toBe(true);
+  });
+
+  it.each<[string, Phone, boolean]>([
+    ["a fast phone", fast, false],
+    ["a sharp picture at 45 fps", () => [45, 0.93], false],
+    ["a picture that has to be blurred", gpuBound(0, 30), true],
+    ["a frame rate too low at any ratio", () => [15, 0.97], true],
+  ])("says whether the phone is struggling: %s", (_name, phone, struggling) => {
+    const adaptive = new AdaptiveResolution();
+    run(adaptive, phone, 0, 15_000);
+    expect(adaptive.struggling).toBe(struggling);
+  });
+
+  it("does not call a brief dip struggling", () => {
+    const adaptive = new AdaptiveResolution();
+    run(adaptive, (_ratio, t) => t > 20_000 ? [15, 0.5] : [60, 0.5], 0, 22_000);
+    expect(adaptive.struggling).toBe(false);
   });
 });
 

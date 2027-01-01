@@ -47,12 +47,15 @@ export function* createRooftopProps(roof: Roof): Build<{ group: THREE.Group; upd
   buildBar(here);
   yield "rooftop: bar";
   buildLounge(here);
-  buildPlanting(here, roof);
-  buildFestoons(here, roof);
   yield "rooftop: lounge";
+  buildPlanting(here, roof);
+  yield "rooftop: planters";
+  buildFestoons(here, roof);
+  yield "rooftop: festoons";
 
-  group.add(solid.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide })));
-  const shining = glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  group.add(yield* solid.meshInSteps(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide })));
+  yield "rooftop: solids";
+  const shining = yield* glow.meshInSteps(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   shining.castShadow = false;
   group.add(shining, light.mesh());
   group.add(...plants(shrubs, random));

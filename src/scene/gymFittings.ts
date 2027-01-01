@@ -708,7 +708,7 @@ function bench(pieces: Pieces, place: THREE.Matrix4, long: number): void {
 }
 
 /** Bags, benches, mats, props and the rest, along the foot of the bleachers and the walls. */
-export function createGymKit(): THREE.Mesh {
+export function* createGymKit(): Build<THREE.Mesh> {
   const pieces = new Pieces();
   // Crash mats piled in one corner, the top one shifted.
   [[0, 0, MAT_BLUE], [0.05, 0.02, 0x1a4888], [-0.07, -0.04, MAT_BLUE]].forEach(([x, turn, colour], i) => {
@@ -721,6 +721,7 @@ export function createGymKit(): THREE.Mesh {
   pieces.at(placed(-12.85, 1.0, -13.1));
   pieces.add(new RoundedBoxGeometry(0.46, 0.14, 1.22, 3, 0.05), 0x7a4a2c);
 
+  yield "kit: mats";
   propTable(pieces, placed(-6.98, 0, 18.35, Math.PI));
   ballTrolley(pieces, placed(6.95, 0, -18.35));
   bench(pieces, placed(-2.6, 0, -18.62), 2.6);
@@ -732,6 +733,7 @@ export function createGymKit(): THREE.Mesh {
   jacket(pieces, placed(1.7, 0.345, 18.62), 0x2f5f86, 5);
   bottle(pieces, placed(2.5, 0.34, 18.6), 0xe0e4e6);
 
+  yield "kit: benches";
   // Along the foot of the bleachers. The front of the first step is 2.14 m from the wall.
   const front = 11.62;
   sportsBag(pieces, placed(front, 0, -9.6, Math.PI / 2 + 0.08), 0x1f4f8f, 0xdfe3e6);
@@ -740,13 +742,16 @@ export function createGymKit(): THREE.Mesh {
   lyingClub(pieces, placed(front - 0.14, 0, 4.72, 1.52), 0xf0f0ea);
   lyingClub(pieces, placed(front + 0.08, 0, 4.7, 1.62), 0xd6322c);
   sportsBag(pieces, placed(front, 0, 5.5, Math.PI / 2 - 0.2), 0x32383f, 0xe08a2e);
+  yield "kit: clubs";
   unicycle(pieces, placed(front + 0.09, 0, 8.4, -Math.PI / 2), 0xc62f2a);
   sportsBag(pieces, placed(-front, 0, -7.4, Math.PI / 2), 0x3b7a4d, 0xe5e2da);
   bottle(pieces, placed(-front + 0.05, 0, -6.95), 0x4f9fd8);
   sportsBag(pieces, placed(-front, 0, 1.9, Math.PI / 2 + 0.3), 0x7a2f56, 0xdadfe3);
+  yield "kit: unicycle";
   unicycle(pieces, placed(-front - 0.09, 0, 6.6, Math.PI / 2), 0x2c6fd0);
   bottle(pieces, placed(-front + 0.05, 0, 2.5), 0xf0c22e);
 
+  yield "kit: other side";
   // On the steps themselves, between the people.
   const step = (side: number, tier: number, z: number, yaw = 0): THREE.Matrix4 =>
     placed(side * (HALF_W - (5 - tier - 0.5) * 0.42 - 0.04), (tier + 1) * 0.38 + 0.045, z, Math.PI / 2 + yaw);
@@ -761,5 +766,6 @@ export function createGymKit(): THREE.Mesh {
 
   const material = kitMaterial();
   material.side = THREE.DoubleSide;
-  return pieces.mesh(material);
+  yield "kit: steps";
+  return yield* pieces.meshInSteps(material);
 }

@@ -492,6 +492,7 @@ export function* createCity(anisotropy: number, street: number, home: HomeBuildi
   yield "city: facades";
   const solidMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   addMerged(group, solid, solidMaterial);
+  yield "city: roofs";
 
   // Water tanks and fire escapes, instanced.
   addInstances(group, waterTankGeometry(), solidMaterial, tanks);

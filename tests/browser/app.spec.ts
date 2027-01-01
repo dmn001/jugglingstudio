@@ -598,3 +598,50 @@ test("keeps the location in a Juggling Lab pattern's link", async ({ page }) => 
   await page.reload();
   await expect(page.locator("#location")).toHaveValue("rooftop");
 });
+
+test("tells a phone that is too slow, once for a pattern", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 412, height: 800 }, isMobile: true, hasTouch: true });
+  await context.route("**/api/**", route => route.fulfill({ status: 404, json: {} }));
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    localStorage.setItem("juggling.phoneNoteClosed", "1");
+    localStorage.setItem("juggling.location", "studio");
+    // Ten frames a second, with the page kept busy enough not to build the other locations.
+    window.requestAnimationFrame = callback => window.setTimeout(() => callback(performance.now()), 100);
+    setInterval(() => window.dispatchEvent(new Event("pointerdown")), 1000);
+  });
+  await page.goto("/");
+  const note = page.locator("#slow-phone-note");
+  await expect(note).toBeVisible();
+  await page.locator("#slow-phone-note-close").click();
+  await expect(note).toBeHidden();
+  await page.waitForTimeout(5000);
+  await expect(note).toBeHidden();
+  await context.close();
+});
+
+test("shows the phone note on the first visit and every fifth session after", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 412, height: 800 }, isMobile: true, hasTouch: true });
+  await context.route("**/api/**", route => route.fulfill({ status: 404, json: {} }));
+  /** Opens the page in a tab of its own, which is a new session, and returns it with whether the note shows. */
+  const visit = async () => {
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(page.locator("#beat")).not.toBeEmpty();
+    return { page, shown: await page.locator("#phone-note").isVisible() };
+  };
+  const first = await visit();
+  expect(first.shown).toBe(true);
+  await first.page.locator("#phone-note-close").click();
+  await first.page.reload();
+  await expect(first.page.locator("#phone-note")).toBeHidden();
+  await first.page.close();
+  const shown: boolean[] = [];
+  for (let session = 1; session <= 5; session++) {
+    const { page, shown: showing } = await visit();
+    shown.push(showing);
+    await page.close();
+  }
+  expect(shown).toEqual([false, false, false, false, true]);
+  await context.close();
+});

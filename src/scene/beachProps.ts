@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Build } from "./buildSteps";
+import { sliceUsed, type Build } from "./buildSteps";
 import { seededRandom } from "./parkLife";
 import { Pieces, placed } from "./pieces";
 import { fbm } from "./scenery";
@@ -17,7 +17,7 @@ export function* createBeachProps(groundAt: Ground): Build<THREE.Group> {
   group.name = "beach-props";
   const random = seededRandom(20270104);
   const solid = new Pieces(), glow = new Pieces();
-  buildPier(solid, glow, random);
+  yield* buildPier(solid, glow, random);
   yield "props: pier";
   buildBoat(solid, placed(7.4, groundAt(7.4, -8.4) + 0.02, -8.4, 1.95, 0.05, 0.16), 0x2f7f8f, 0xf1e6cf, 0xc8472f);
   buildBoat(solid, placed(-11.4, groundAt(-11.4, -9.2) + 0.02, -9.2, 1.2, -0.04, -0.17), 0xd9a02f, 0xf1e6cf, 0x2b4f7c);
@@ -29,7 +29,10 @@ export function* createBeachProps(groundAt: Ground): Build<THREE.Group> {
     [16.6, 9.4, -0.1, 0x3d8f6a, 0xf6ecd8], [-23, -3, 0.2, 0x3d8f6a, 0xf6ecd8], [-29, -4, 0.1, 0xd9482f, 0xf6ecd8], [-36, -3.4, 0, 0xf0b03a, 0xf6ecd8],
     [21, -4, -0.2, 0xf0b03a, 0xf6ecd8], [27, -5, -0.1, 0xd9482f, 0xf6ecd8],
   ];
-  for (const [x, z, yaw, colour, pale] of sets) buildParasolSet(solid, x, z, yaw, colour, pale, groundAt, random);
+  for (const [x, z, yaw, colour, pale] of sets) {
+    buildParasolSet(solid, x, z, yaw, colour, pale, groundAt, random);
+    yield "props: parasol";
+  }
   yield "props: parasols";
   const boards: [number, number, number, number, number, number][] = [
     [8.7, -3.1, 0.5, 2.15, 0xf3ead6, 0xd9482f], [9.4, -3.4, 0.35, 2.4, 0x3f9aa8, 0xf3ead6], [10.1, -3.5, 0.2, 2, 0xf0b03a, 0x2b4f7c],
@@ -49,7 +52,7 @@ export function* createBeachProps(groundAt: Ground): Build<THREE.Group> {
   }
   buildSandcastle(solid, 5.7, groundAt(5.7, -3.9), -3.9, random);
   yield "props: boards";
-  group.add(solid.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide })));
+  group.add(yield* solid.meshInSteps(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide })));
   const lights = glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true }));
   lights.castShadow = false;
   group.add(lights);
@@ -61,7 +64,7 @@ export function* createBeachProps(groundAt: Ground): Build<THREE.Group> {
 const DECK = 1.5;
 
 /** A timber pier running out into the bay, with a thatched shelter on a wider deck at its end. */
-function buildPier(solid: Pieces, glow: Pieces, random: () => number): void {
+function* buildPier(solid: Pieces, glow: Pieces, random: () => number): Build<void> {
   const wood = [0x8f7358, 0x9c7f62, 0x85694f, 0xa58868, 0x7b624b];
   const plank = () => wood[Math.floor(random() * wood.length)];
   const dark = 0x54412f;
@@ -80,7 +83,9 @@ function buildPier(solid: Pieces, glow: Pieces, random: () => number): void {
     for (const x of [-width + 0.2, 0, width - 0.2]) solid.box(x, DECK - 0.15, -(from + to) / 2, 0.12, 0.22, to - from, dark);
   };
   deck(0, length, half);
+  yield "props: pier deck";
   deck(length, length + endLength, endHalf);
+  yield "props: pier end";
   const pile = (x: number, z: number, top: number) => {
     solid.add(new THREE.CylinderGeometry(0.12, 0.14, top + 3.2, 8).translate(x, (top - 3.2) / 2, z), p => p.y < 0.5 ? 0x33302a : p.y > top - 0.1 ? 0xb9a58a : 0x6a5340);
   };
@@ -107,6 +112,7 @@ function buildPier(solid: Pieces, glow: Pieces, random: () => number): void {
       if (i % 3 === 1) lantern(side * half, z);
     }
     solid.box(0, DECK - 0.32, z, half * 2.3, 0.16, 0.16, dark);
+    if (sliceUsed()) yield "props: pier bay";
     if (i > 2) solid.bar([-half, DECK - 0.35, z], [half, -0.9, z], 0.05, dark);
   }
   const near = -length - 0.1, far = -length - endLength + 0.15;
@@ -309,6 +315,7 @@ function* createRocks(groundAt: Ground): Build<THREE.Mesh> {
         }
         reach += (fbm(direction.x * 2.6 + direction.y * 1.9, direction.z * 2.6 + direction.y * 2.3, seed) - 0.5) * 0.26;
         points.setXYZ(i, direction.x * reach * 1.15, direction.y * reach * 0.82, direction.z * reach);
+        if (i % 256 === 255 && sliceUsed()) yield "props: rock shape";
       }
       rock.computeVertexNormals();
       const ground = groundAt(x, z);
@@ -322,8 +329,8 @@ function* createRocks(groundAt: Ground): Build<THREE.Mesh> {
         stone.setHex(shades[tone]).multiplyScalar(0.62 + grain * 0.8);
         return stone.lerp(wet, 1 - THREE.MathUtils.smoothstep(height + (grain - 0.5) * 0.4, -0.15, 0.35)).getHex();
       });
+      yield "props: rock";
     }
-    yield "props: rocks";
   }
-  return rocks.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 }));
+  return yield* rocks.meshInSteps(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 }));
 }

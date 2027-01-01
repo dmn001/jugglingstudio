@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { finish, sliceUsed, type Build } from "./buildSteps";
 
 /** Collects coloured pieces, each placed by the matrix set with `at`, to merge into one mesh. */
 export class Pieces {
@@ -42,7 +42,12 @@ export class Pieces {
   }
 
   mesh(material: THREE.Material): THREE.Mesh {
-    const mesh = new THREE.Mesh(mergeGeometries(this.parts), material);
+    return finish(this.meshInSteps(material));
+  }
+
+  /** `mesh`, pausing between pieces. */
+  *meshInSteps(material: THREE.Material): Build<THREE.Mesh> {
+    const mesh = new THREE.Mesh(yield* mergeInSteps(this.parts), material);
     for (const part of this.parts) part.dispose();
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -53,4 +58,41 @@ export class Pieces {
 /** Where a piece stands: its place, then its turn about each axis. */
 export function placed(x: number, y: number, z: number, yaw = 0, roll = 0, pitch = 0): THREE.Matrix4 {
   return new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(pitch, yaw, roll, "YXZ")).setPosition(x, y, z);
+}
+
+/**
+ * Merges geometries into one, as three.js's `mergeGeometries` does, pausing between parts: a
+ * location's thousands of pieces merged at once held a phone for several frames. The parts must
+ * all have the same attributes, and all have an index or none.
+ */
+export function* mergeInSteps(parts: readonly THREE.BufferGeometry[]): Build<THREE.BufferGeometry> {
+  const merged = new THREE.BufferGeometry();
+  const [first] = parts;
+  for (const [name, { array, itemSize, normalized }] of Object.entries(first.attributes) as [string, THREE.BufferAttribute][]) {
+    const length = parts.reduce((sum, part) => sum + part.getAttribute(name).array.length, 0);
+    const all = new (array.constructor as Float32ArrayConstructor)(length);
+    let offset = 0;
+    for (const part of parts) {
+      const from = part.getAttribute(name).array;
+      all.set(from, offset);
+      offset += from.length;
+      if (sliceUsed()) yield "merge: attributes";
+    }
+    merged.setAttribute(name, new THREE.BufferAttribute(all, itemSize, normalized));
+  }
+  if (first.index) {
+    const vertices = merged.getAttribute("position").count;
+    const length = parts.reduce((sum, part) => sum + part.index!.count, 0);
+    const all = vertices > 65535 ? new Uint32Array(length) : new Uint16Array(length);
+    let offset = 0, base = 0;
+    for (const part of parts) {
+      const from = part.index!.array;
+      for (let i = 0; i < from.length; i++) all[offset + i] = from[i] + base;
+      offset += from.length;
+      base += part.getAttribute("position").count;
+      if (sliceUsed()) yield "merge: index";
+    }
+    merged.setIndex(new THREE.BufferAttribute(all, 1));
+  }
+  return merged;
 }

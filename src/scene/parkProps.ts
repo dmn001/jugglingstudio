@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { buildBoat } from "./beachProps";
-import type { Build } from "./buildSteps";
+import { sliceUsed, type Build } from "./buildSteps";
 import { blobs, seededRandom } from "./parkLife";
 import { Pieces, placed } from "./pieces";
 import { addWind, foliageShading, ISLAND, LAKE_LEVEL, lakeEdge, leafMaterial, leafyLumps, parkGroundHeight } from "./scenery";
@@ -45,28 +45,44 @@ export function* createParkProps(): Build<{ group: THREE.Group; lakeside: THREE.
 
   const byWater = new Pieces();
   buildBandstand(byWater);
+  yield "park: bandstand";
   buildBridge(byWater);
+  yield "park: bridge";
   buildJetty(byWater, random);
+  yield "park: jetty";
   const wind = { value: 0 };
-  const willows = buildWillows(byWater, wind);
-  const lakeside = [byWater.mesh(material), willows];
+  const willows = yield* buildWillows(byWater, wind);
+  yield "park: willows";
+  const lakeside = [yield* byWater.meshInSteps(material), willows];
   group.add(...lakeside);
   yield "park: lakeside";
 
   const solid = new Pieces();
-  for (const { x, z } of PARK_BENCHES) buildBench(solid, x, z);
-  for (const [x, z] of [[-15.6, -22.2], [15.6, -22.2], [-16.5, 23.8], [17, 24], [-23.4, -6.5], [20.8, 6.4], [0, 22.9], [25.6, -40.4]]) buildLamp(solid, x, z);
-  buildPicnic(solid, -8.4, -10.6, 0.5, 0xc23b34);
-  buildPicnic(solid, 10.4, 8.6, -0.4, 0x2f62a8);
-  buildPicnic(solid, -11, 9.2, 1.1, 0xd08a2c);
+  for (const { x, z } of PARK_BENCHES) {
+    buildBench(solid, x, z);
+    yield "park: bench";
+  }
+  for (const [x, z] of [[-15.6, -22.2], [15.6, -22.2], [-16.5, 23.8], [17, 24], [-23.4, -6.5], [20.8, 6.4], [0, 22.9], [25.6, -40.4]]) {
+    buildLamp(solid, x, z);
+    yield "park: lamp";
+  }
+  for (const [x, z, yaw, colour] of [[-8.4, -10.6, 0.5, 0xc23b34], [10.4, 8.6, -0.4, 0x2f62a8], [-11, 9.2, 1.1, 0xd08a2c]]) {
+    buildPicnic(solid, x, z, yaw, colour);
+    yield "park: picnic";
+  }
   buildBicycle(solid, 12.2, -22);
   yield "park: furniture";
   group.add(yield* createFlowerBeds(solid, random));
-  group.add(solid.mesh(material));
+  group.add(yield* solid.meshInSteps(material));
+  yield "park: solids";
   group.add(createLilies(random));
   yield "park: lilies";
 
-  const moving = [createFountain(), createWaterfowl(), createBalloons()];
+  const moving: Moving[] = [];
+  for (const create of [createFountain, createWaterfowl, createBalloons]) {
+    moving.push(create());
+    yield "park: moving part";
+  }
   for (const part of moving) group.add(part.group);
   yield "park: moving";
   const update = (seconds: number) => {
@@ -195,7 +211,7 @@ export const WILLOWS: readonly (readonly [number, number, number])[] = [[-21.5, 
  * Weeping willows on the shore: strands of leaves arching out from the top and trailing down
  * towards the water, swaying at their ends. The trunks go with the other pieces.
  */
-function buildWillows(solid: Pieces, wind: { value: number }): THREE.Mesh {
+function* buildWillows(solid: Pieces, wind: { value: number }): Build<THREE.Mesh> {
   const random = seededRandom(20270215);
   const position: number[] = [], normal: number[] = [], colour: number[] = [], sway: number[] = [];
   const tint = new THREE.Color(), leaf = new THREE.Color(0x6b8a3a), deep = new THREE.Color(0x2c451c);
@@ -230,6 +246,7 @@ function buildWillows(solid: Pieces, wind: { value: number }): THREE.Mesh {
           sway.push(1.7 * (i + (corner === 2 ? 1.7 : 0)) / leaves);
         }
       }
+      if (sliceUsed()) yield "park: willow strands";
     }
   }
   const geometry = new THREE.BufferGeometry();

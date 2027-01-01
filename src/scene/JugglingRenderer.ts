@@ -17,7 +17,7 @@ import { findShapeCollision } from "../simulation/propShapes";
 import { RealisticComposer, createEnvironment } from "./realisticLighting";
 import { placeSound, type PlacedSound } from "../audio/backgroundSounds";
 import { spatialPlace, type SpatialPlace } from "../audio/JugglingAudio";
-import { buildLocationScene, DEFAULT_WIDE_SHOT, LOCATION_IDS, precompileLocation, ROAM_BOUNDS, ROOM_BOUNDS, updateCutaways, WIDE_SHOTS, type CrowdDensity, type LocationId, type LocationScene, type LocationSound, type VirtualScreenSlot, type WideShot } from "./locations";
+import { buildLocationScene, DEFAULT_WIDE_SHOT, LOCATION_IDS, precompileInSteps, precompileLocation, ROAM_BOUNDS, ROOM_BOUNDS, updateCutaways, WIDE_SHOTS, type CrowdDensity, type LocationId, type LocationScene, type LocationSound, type VirtualScreenSlot, type WideShot } from "./locations";
 
 import { isMissedCatch } from "../simulation/drops";
 import { flightInProgress, scatterKnocked, stepSpill } from "../simulation/spill";
@@ -3751,40 +3751,66 @@ export class JugglingRenderer {
   }
 
   /** The parts of a location's surroundings that decide which shaders its materials need. */
-  private setShaderSurroundings({ scene, environment }: BuiltLocation): void {
-    this.scene.background = scene.background;
-    this.scene.fog = scene.fog ? new THREE.Fog(scene.fog.colour, scene.fog.near, scene.fog.far) : null;
+  private setShaderSurroundings({ scene, environment }: BuiltLocation, stage = this.scene, keyLight = this.keyLight): void {
+    stage.background = scene.background;
+    stage.fog = scene.fog ? new THREE.Fog(scene.fog.colour, scene.fog.near, scene.fog.far) : null;
     // Image-based light from the room (or the sky) the routine stands in, made once with
     // the room and kept with it.
-    this.scene.environment = environment.texture;
+    stage.environment = environment.texture;
     // A location whose own lights cast the shadows (the conference stage rig) turns this off.
-    if (this.keyLight) this.keyLight.castShadow = scene.key.castShadow !== false;
+    if (keyLight) keyLight.castShadow = scene.key.castShadow !== false;
+  }
+
+  /** What the live stage is drawn into, which its shaders are compiled for. */
+  private liveTarget(): THREE.WebGLRenderTarget | null {
+    return this.drawsThroughComposer() ? this.lightingComposer?.sceneTarget ?? null : null;
   }
 
   private precompile(root: THREE.Object3D): void {
-    const target = this.drawsThroughComposer() ? this.lightingComposer?.sceneTarget ?? null : null;
-    precompileLocation(this.renderer, this.scene, this.camera, root, target);
+    precompileLocation(this.renderer, this.scene, this.camera, root, this.liveTarget());
   }
 
   /**
-   * Compiles the shaders of a location that is built but not showing, so that showing it does not
-   * stop the stage for them. It stands in the scene only while they are set going, between frames.
+   * Compiles the shaders of a location that is built but not showing, and of the juggler as lit
+   * there, so that showing it does not stop the stage for them. The location stands meanwhile in a
+   * scene of its own with lights like the stage's; shown before this ends, it moves to the stage.
    */
-  private precompileAhead(built: BuiltLocation): void {
+  private *precompileAhead(built: BuiltLocation): Build<void> {
+    const stage = new THREE.Scene();
+    const keyLight = this.keyLight?.clone();
+    if (keyLight) stage.add(keyLight);
+    if (this.skyLight) stage.add(this.skyLight.clone());
+    this.setShaderSurroundings(built, stage, keyLight);
+    const { group } = built.scene;
+    stage.add(group);
+    const others = this.scene.children.filter(child => child !== this.environmentGroup);
+    const steps = precompileInSteps(this.renderer, stage, this.camera, [group, ...others], this.liveTarget());
+    try {
+      while (group.parent === stage && !steps.next().done) yield "shaders";
+      if (group.parent === stage) this.warmShadows(built);
+    } finally {
+      if (group.parent === stage) stage.remove(group);
+    }
+  }
+
+  /**
+   * Has the next frame's shadow pass compile its shaders for `built`'s lights. They depend on how many
+   * lights there are, and three.js draws shadows before it counts the new frame's: so the lights it
+   * counted last are made this location's, by compiling nothing with them in the scene.
+   */
+  private warmShadows(built: BuiltLocation): void {
     const { background, fog, environment } = this.scene;
     const castShadow = this.keyLight?.castShadow;
     const showing = this.environmentGroup;
+    const { parent } = built.scene.group;
     if (showing) this.scene.remove(showing);
     this.scene.add(built.scene.group);
     this.setShaderSurroundings(built);
-    try {
-      this.precompile(built.scene.group);
-    } finally {
-      this.scene.remove(built.scene.group);
-      if (showing) this.scene.add(showing);
-      Object.assign(this.scene, { background, fog, environment });
-      if (this.keyLight && castShadow !== undefined) this.keyLight.castShadow = castShadow;
-    }
+    this.renderer.compile(new THREE.Object3D(), this.camera, this.scene);
+    parent?.add(built.scene.group);
+    if (showing) this.scene.add(showing);
+    Object.assign(this.scene, { background, fog, environment });
+    if (this.keyLight && castShadow !== undefined) this.keyLight.castShadow = castShadow;
   }
 
   /** The built location, from the ones kept or built now and kept from here on. */
@@ -3807,7 +3833,7 @@ export class JugglingRenderer {
    * A location being built a little at a time (see advanceLocationBuild): its steps still to
    * run, or, once they have all run, the scene waiting for its environment map and its shaders.
    */
-  private inProgress: { location: LocationId; build: Build<LocationScene>; scene?: LocationScene; environment?: THREE.WebGLRenderTarget } | undefined;
+  private inProgress: { location: LocationId; build: Build<LocationScene>; scene?: LocationScene; skySent?: boolean; environment?: THREE.WebGLRenderTarget; shaders?: Build<void> } | undefined;
 
   /** The build under way for `location`, picked up where it was left, or a new one. */
   private takeBuild(location: LocationId): Build<LocationScene> {
@@ -3818,7 +3844,7 @@ export class JugglingRenderer {
   /**
    * Builds `location` until `deadline` (a `performance.now()` time), and returns whether it is
    * now built, here and in the second view. A location is built in steps of a few milliseconds
-   * at most, and its environment map and its shaders, which are the GPU's, in a call each, so the
+   * at most, its shaders a few at a time, and its environment map in a call of its own, so the
    * page's preload costs each frame a little rather than holding one frame for a second.
    * Building another location meanwhile, or showing this one, finishes or drops nothing.
    */
@@ -3835,11 +3861,19 @@ export class JugglingRenderer {
         // The environment map waits for a frame of its own.
         return false;
       }
+      const sky = progress.scene.environment.texture;
+      if (sky && !progress.skySent) {
+        // The sky's picture is large enough for its upload to need a frame of its own too.
+        progress.skySent = true;
+        this.renderer.initTexture(sky);
+        return false;
+      }
       if (!progress.environment) {
         progress.environment = createEnvironment(this.renderer, progress.scene.environment);
         return false;
       }
-      this.precompileAhead(this.buildLocation(location));
+      progress.shaders ??= this.precompileAhead({ scene: progress.scene, environment: progress.environment });
+      if (advance(progress.shaders, deadline)) this.buildLocation(location);
       return false;
     }
     return this.mirror?.advanceLocationBuild(location, deadline) ?? true;
@@ -3861,7 +3895,7 @@ export class JugglingRenderer {
       if (location === undefined) return;
       const built = this.buildLocation(location);
       setTimeout(() => {
-        if (this.location !== location) this.precompileAhead(built);
+        if (this.location !== location) finish(this.precompileAhead(built));
         if (waiting.length > 0) setTimeout(buildNext, gapMs);
       }, gapMs);
     };
