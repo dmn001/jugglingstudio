@@ -10,6 +10,14 @@ export type ThrowOverride = {
   path?: ThrowPath;
 };
 
+/** A way to keep a pattern's throws clear of each other that its usual paths do not give. */
+export type ThrowLanes = {
+  /** Metres forward for each throw in turn, over one round of the pattern, or two when its length is odd. */
+  depths: readonly number[];
+  /** Same-hand throws come down on the other side from where they went up, so one going up clears the one before it. */
+  circling: boolean;
+};
+
 export type SynchronousThrow = {
   value: number;
   cross: boolean;
@@ -35,6 +43,8 @@ export type ParsedSiteswap = {
    * sync: `2 * pairIndex` for left, `2 * pairIndex + 1` for right).
    */
   throwOverrides?: Record<number, ThrowOverride>;
+  /** How its throws are kept apart when the overrides make them collide (see settleThrowLanes). */
+  throwLanes?: ThrowLanes;
 };
 
 export type ValidationResult =
@@ -62,6 +72,8 @@ export type ThrowEvent = {
   fountain?: boolean;
   /** Caught on the inside because this hand has just thrown to the outside column. */
   catchInside?: boolean;
+  /** A throw to its own hand that comes down on the other side from where it went up (see ThrowLanes). */
+  circling?: boolean;
   beat: number;
   value: number;
   sourceHand: Hand;
@@ -112,6 +124,8 @@ export type ThrowEvent = {
   patternSlot?: number;
   /** Which throw of the run this is, counted through every repeat of the pattern. A turn moves its beat, not this. */
   patternIndex?: number;
+  /** How much of depthOffset the pattern itself gave it, rather than a turn or a style switch. */
+  patternDepth?: number;
   /** Facing (yaw, radians) of the throw frame at release. */
   yaw?: number;
   /** Facing (yaw, radians) of the throw frame at the catch; defaults to `yaw`. */

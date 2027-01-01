@@ -74,6 +74,20 @@ test("Restart plays a live throw edit from the first throw", async ({ page }) =>
   expect(await openingStyles(page)).toEqual(["backcross"]);
 });
 
+test("an 8 of 867 sent outside while it runs does not end in a drop", async ({ page }) => {
+  await openApp(page);
+  await run(page, "867");
+  await page.locator("#speed").selectOption("2");
+  const beat = async () => Number(await page.locator("#beat").textContent());
+  await expect.poll(beat).toBeGreaterThan(8);
+  await page.locator(".throw-tile").first().click();
+  await page.locator("#throw-popover").getByRole("button", { name: "Outside" }).click();
+  await expect(tiles(page)).toHaveText("867 (8 outside)");
+  const edited = await beat();
+  await expect.poll(beat, { timeout: 60_000 }).toBeGreaterThan(edited + 60);
+  await expect(page.locator("#message")).not.toHaveClass(/error/);
+});
+
 test("right-clicking a club after a turn opens its throw", async ({ page }) => {
   await openApp(page);
   await run(page, "5");

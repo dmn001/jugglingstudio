@@ -12,10 +12,11 @@ import {
 } from "./buildFiveUp360";
 import { parseSiteswap } from "./parseSiteswap";
 import { extractThrowOverrides, parseThrowOverrideClauses } from "./throwOverrides";
-import { CHECKED_COMPETENCES, patternFit } from "./patternFit";
+import { CHECKED_COMPETENCES, patternFit, withoutOverrides } from "./patternFit";
+import { settleThrowLanes } from "./throwLanes";
 import { validateSiteswap } from "./validateSiteswap";
 import { defaultTempoForPattern, defaultTempoForSiteswap } from "../simulation/defaultTempo";
-import { effectiveDwellBeats, eventReleasePosition, eventVelocity, isHoldEvent, liveFit } from "../simulation/trajectory";
+import { effectiveDwellBeats, eventReleasePosition, eventVelocity, isHoldEvent, liveFit, setLiveFit } from "../simulation/trajectory";
 import { findFlightCollision } from "../simulation/collisions";
 import type { Hand, ParsedSiteswap, Schedule, PatternFit, ThrowEvent, ThrowStyle } from "./types";
 
@@ -1029,7 +1030,7 @@ function lineFits(script: string, competences: readonly number[], allowPerfect: 
     const key = `${segment.style} ${segment.pattern.source}`;
     let line = bySource.get(key);
     if (line === undefined) {
-      const { fit, perfect } = patternFit(segment.pattern, usual, competences, segment.style);
+      const { fit, perfect } = patternFit(withoutOverrides(segment.pattern), usual, competences, segment.style);
       line = { fit: fit === usual ? undefined : fit, perfect: perfect && allowPerfect };
       bySource.set(key, line);
     }
@@ -1183,6 +1184,23 @@ function collidingRegions(result: RoutineScriptResult, competences?: readonly nu
   return colliding;
 }
 
+/** As long as any line is checked for, which is far longer than one lasts. */
+const LINE_BEATS = 160;
+
+/** Keeps the throws of each line with settings of its own clear of each other, at the line's fit and tempo. */
+function settleLines(lines: readonly RoutineLine[], fits?: Map<number, LineFit>): void {
+  const usual = liveFit();
+  try {
+    for (const { pattern, style, lineIndex } of lines) {
+      if (!pattern.throwOverrides) continue;
+      setLiveFit(fits?.get(lineIndex)?.fit ?? usual);
+      settleThrowLanes(pattern, CHECKED_COMPETENCES, 60 / defaultTempoForPattern(pattern, style), style, LINE_BEATS);
+    }
+  } finally {
+    setLiveFit(usual);
+  }
+}
+
 function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map<number, LineFit>): {
   result: RoutineScriptResult;
   /** Where each join's bridge begins, in the final timeline. */
@@ -1195,6 +1213,7 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
   // gives insertTurn the same bridge material as the live Run Turn button.
   const lines = segments.filter((segment): segment is RoutineLine => segment.kind === "pattern");
   assignThrows(segments);
+  settleLines(lines, fits);
 
   const firstValidation = validateSiteswap(lines[0].pattern);
   const ballCount = firstValidation.valid ? firstValidation.ballCount : 0;

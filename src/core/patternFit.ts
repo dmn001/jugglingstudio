@@ -2,20 +2,36 @@ import { buildSchedule } from "./buildSchedule";
 import type { MillsDepth, ParsedSiteswap, PatternFit, ThrowStyle } from "./types";
 import { findFlightCollision } from "../simulation/collisions";
 import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
-import { isHoldEvent, liveFit, setLiveFit, USUAL_FIT } from "../simulation/trajectory";
+import { eventAtBeat, isHoldEvent, liveFit, setLiveFit, USUAL_FIT } from "../simulation/trajectory";
 
 /** Perfect throws, and the app's default 95%. */
 export const CHECKED_COMPETENCES = [1, 0.95];
+
+/** A pattern as it is without any throw settings, whose usual paths are known to juggle clear. */
+export function withoutOverrides(pattern: ParsedSiteswap): ParsedSiteswap {
+  return pattern.throwOverrides ? { ...pattern, throwOverrides: undefined, throwLanes: undefined } : pattern;
+}
 
 /** Whether a pattern juggles clear of collisions at the live settings, over 160 beats. */
 export function isClear(
   pattern: ParsedSiteswap,
   competences: readonly number[],
-  secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values),
+  secondsPerBeat?: number,
   style?: ThrowStyle,
 ): boolean {
+  return findClash(pattern, competences, secondsPerBeat, style) === undefined;
+}
+
+/** The first two throws of a pattern to collide in its first `beats`, by their patternIndex. */
+export function findClash(
+  pattern: ParsedSiteswap,
+  competences: readonly number[],
+  secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values),
+  style?: ThrowStyle,
+  beats = 160,
+): [number, number] | undefined {
   for (const competence of competences) {
-    const schedule = buildSchedule(pattern, { durationBeats: 180 });
+    const schedule = buildSchedule(pattern, { durationBeats: beats + 20 });
     let throwIndex = 0;
     for (const event of schedule.events) {
       event.competence = competence;
@@ -30,9 +46,12 @@ export function isClear(
         }
       }
     }
-    if (findFlightCollision(schedule, 0, 160, secondsPerBeat, false)) return false;
+    const collision = findFlightCollision(schedule, 0, beats, secondsPerBeat, false);
+    if (!collision) continue;
+    const indexOf = (ballId: number) => eventAtBeat(schedule.eventsByBall.get(ballId)!, collision.beat)!.patternIndex!;
+    return [indexOf(collision.ballA), indexOf(collision.ballB)];
   }
-  return true;
+  return undefined;
 }
 
 /**

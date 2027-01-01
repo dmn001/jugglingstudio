@@ -1,5 +1,5 @@
 import { markCrossingPairs } from "./crossingPairs";
-import { fountainThrowValues, handAtBeat, isOutsideSlot } from "./buildSchedule";
+import { fountainThrowValues, handAtBeat, isOutsideSlot, throwLook } from "./buildSchedule";
 import { asyncHandState, applyStep, connectMixed, mixedHorizon, syncState, type MixedMode, type MixedStep } from "./connectMixed";
 import { isHoldEvent, throwContactBeat, throwReleaseBeat } from "../simulation/trajectory";
 import type { Hand, ParsedSiteswap, Schedule, SynchronousPair, ThrowEvent } from "./types";
@@ -45,7 +45,13 @@ function blockSteps(
     const steps: MixedStep[] = [];
     for (let index = 0; index < pairCount; index += 1) {
       const pair = pairs[index % pairs.length];
-      steps.push({ kind: "sync", right: { ...pair.right }, left: { ...pair.left } });
+      // The line may have started on a later pair, but a throw's settings go by its place as written.
+      const place = (pattern.synchronousPairs!.indexOf(pairs[0]) + index) * 2;
+      const side = (spec: SynchronousPair["left"], offset: number) => ({
+        ...spec,
+        ...(pattern.throwOverrides ? { look: throwLook(pattern, place + offset, spec.value, !spec.cross) } : {}),
+      });
+      steps.push({ kind: "sync", right: side(pair.right, 1), left: side(pair.left, 0) });
       steps.push({ kind: "async", value: 0 });
     }
     return steps;
@@ -60,6 +66,7 @@ function blockSteps(
   return values.map((value, index) => ({
     kind: "async", value, outside: isOutsideSlot(pattern, index, value),
     ...(fountain.includes(value) ? { fountain: true } : {}),
+    ...(pattern.throwOverrides ? { look: throwLook(pattern, index, value, value % 2 === 0) } : {}),
   }));
 }
 
@@ -422,6 +429,7 @@ export function buildMixedRoutine(
     depthOffset?: number,
     forcedHand?: Hand,
     fountain = false,
+    look?: Partial<ThrowEvent>,
   ): void => {
     const hand = forcedHand ?? handAtBeat(beat);
     const arriving = arrivals.get(arrivalKey(beat, hand));
@@ -463,6 +471,7 @@ export function buildMixedRoutine(
       ...(outside ? { outside: true } : {}),
       ...(fountain ? { fountain: true } : {}),
       ...(depthOffset === undefined ? {} : { depthOffset }),
+      ...look,
     });
   };
 
@@ -512,6 +521,7 @@ export function buildMixedRoutine(
       events.push({
         beat, value: specification.value, sourceHand: hand, destinationHand, ballId,
         catchBeat, cross: specification.cross, synchronous: true,
+        ...specification.look,
       });
     }
   };
@@ -550,6 +560,7 @@ export function buildMixedRoutine(
         step.depthOffset,
         handAtBeat(stepParities[routineIndex]),
         step.fountain ?? false,
+        step.look,
       );
     }
     else emitSync(beat, step);
@@ -622,6 +633,9 @@ export function buildMixedRoutine(
       ballEvents[index].nextCross = next.cross ?? false;
       ballEvents[index].nextHold = isHoldEvent(next);
       ballEvents[index].nextSynchronous = next.synchronous ?? false;
+      if (ballEvents[index].patternDepth !== undefined || next.patternDepth !== undefined) {
+        ballEvents[index].nextDepthOffset = next.depthOffset ?? 0;
+      }
     }
   }
 

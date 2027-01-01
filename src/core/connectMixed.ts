@@ -1,4 +1,4 @@
-import type { Hand, SynchronousPair, SynchronousThrow } from "./types";
+import type { Hand, SynchronousPair, SynchronousThrow, ThrowEvent } from "./types";
 import { handAtBeat } from "./buildSchedule";
 
 /**
@@ -17,11 +17,13 @@ export type MixedStep =
       kind: "async"; value: number; outside?: boolean; hold?: boolean; cross?: boolean; depthOffset?: number;
       /** A fountain line's own throw (see fountainThrowValues). */
       fountain?: boolean;
+      /** What a line's own throw settings say about it (see throwLook). */
+      look?: Partial<ThrowEvent>;
     }
   | {
       kind: "sync";
-      right: SynchronousThrow & { hold?: boolean };
-      left: SynchronousThrow & { hold?: boolean };
+      right: SynchronousThrow & { hold?: boolean; look?: Partial<ThrowEvent> };
+      left: SynchronousThrow & { hold?: boolean; look?: Partial<ThrowEvent> };
       /** The following async throw happens on the next beat without alternating hands. */
       shortBeat?: boolean;
     };

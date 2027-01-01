@@ -15,7 +15,7 @@ import {
   JugglingMusic,
   MUSIC_THEME_LABELS,
 } from "./audio/JugglingMusic";
-import { buildSchedule, isOutsideSlot } from "./core/buildSchedule";
+import { buildSchedule } from "./core/buildSchedule";
 import { escapeHtml } from "./core/math";
 import {
   loadSavedPatterns,
@@ -43,16 +43,17 @@ import {
   unsplitOverrides,
   withRunningOverrides,
 } from "./core/throwOverrides";
+import { settleThrowLanes, stampThrowOverrides } from "./core/throwLanes";
 import { renderAppTemplate } from "./ui/appTemplate";
 import { ThrowPopover } from "./ui/throwPopover";
-import { eventAtBeat, eventDwellBeats, refreshNextStyles, throwReleaseBeat } from "./simulation/trajectory";
+import { eventAtBeat } from "./simulation/trajectory";
 import { buildChainedSchedule } from "./core/buildChainedSchedule";
 import { routineCompetence, routineErrorLineIndices, type RoutineCameraId, type RoutineCameraSwitch, type RoutineScriptResult } from "./core/buildRoutineScript";
 import { applyRoutineAutocomplete, routineAutocompleteSuggestions, routineClickSuggestions, type AutocompleteResult } from "./core/routineAutocomplete";
 import { readSharedRoutine, routineLinkName, sharedRoutineHash, type SharedRoutine } from "./core/sharedRoutine";
 import { isRoutineLineWrong, isTrickLine, propCountAbove, routineWords } from "./core/routineWords";
 import { patternCatchWidthCm, routineCatchWidthCm } from "./core/patternCatchWidth";
-import { CHECKED_COMPETENCES, patternFit } from "./core/patternFit";
+import { CHECKED_COMPETENCES, patternFit, withoutOverrides } from "./core/patternFit";
 import { TRICK_LIST_STEPS, trickEntriesAt, type TrickEntry } from "./core/routineTrickList";
 import {
   copyNameFor,
@@ -841,53 +842,12 @@ function syncThrowOverridesRow(pattern: ReturnType<typeof parseSiteswap> | undef
 /** The beat of the last live throw edit, before which the throws still have their old settings. */
 let throwEditBeat: number | undefined;
 
-/** Gives every throw whose carry starts after `beat` the settings of its slot in `pattern`. */
-function stampThrowOverrides(running: Schedule, pattern: ReturnType<typeof parseSiteswap>, beat: number): void {
-  const baseStyle = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
-  const withoutOverrides = { ...pattern, throwOverrides: undefined };
-  for (const event of running.events) {
-    if (event.openingHold) continue;
-    const slot = slotOfThrow(event, pattern.values.length);
-    if (slot === undefined || (!pattern.synchronousPairs && pattern.values[slot] !== event.value)) continue;
-    event.patternSlot = slot;
-    // Leave throws already in flight (or whose carry is under way) completely untouched.
-    if (beat >= throwReleaseBeat(event) - eventDwellBeats(event)) continue;
-    const ov = pattern.throwOverrides?.[slot];
-    if (ov?.style) {
-      event.style = ov.style;
-      event.customStyle = true;
-    } else {
-      delete event.customStyle;
-      event.style = baseStyle;
-    }
-    if (ov?.spin !== undefined) event.spin = ov.spin;
-    else delete event.spin;
-    const outside = isOutsideSlot(pattern, slot, event.value);
-    // Only the inside lane comes or goes: a turn may have given the throw a lane of its own.
-    if (isOutsideSlot(withoutOverrides, slot, event.value) && outside !== Boolean(event.outside)) {
-      event.depthOffset = (event.depthOffset ?? 0) + (outside ? -0.11 : 0.11);
-    }
-    if (outside) event.outside = true;
-    else delete event.outside;
-  }
-
-  refreshNextStyles(running.eventsByBall, beat);
-  for (const ballEvents of running.eventsByBall.values()) {
-    for (let i = 0; i < ballEvents.length - 1; i++) {
-      if (beat < throwReleaseBeat(ballEvents[i + 1]) - eventDwellBeats(ballEvents[i + 1])) {
-        ballEvents[i].nextOutside = ballEvents[i + 1].outside ?? false;
-        ballEvents[i].nextDepthOffset = ballEvents[i + 1].depthOffset ?? 0;
-      }
-    }
-  }
-}
-
 /** Takes a run back to its first beat, where throws made before a live edit take its settings too. */
 function rewindRun(): void {
   clock.reset();
   previousAudioBeat = 0;
   if (throwEditBeat === undefined || !schedule || !currentPattern || activeRoutineLines) return;
-  stampThrowOverrides(schedule, currentPattern, -Infinity);
+  stampThrowOverrides(schedule, currentPattern, document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle, -Infinity);
   throwEditBeat = undefined;
 }
 
@@ -912,8 +872,6 @@ function applyLiveThrowOverrides(
   const baseStyle = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
 
   currentPattern = editPattern;
-  throwEditBeat = clock.beat;
-  stampThrowOverrides(schedule, editPattern, throwEditBeat);
 
   patternInput.value = editSource;
   addressPattern = formatPatternWithOverrides(editSource, editPattern, cleaned);
@@ -922,7 +880,11 @@ function applyLiveThrowOverrides(
 
   // Blend tempo proportionally across all per-slot styles (e.g. 1/5, 3/5, 5/5 backcrosses).
   applyStyleDefaultTempo(baseStyle);
+  setRoutineCompetence(undefined);
   applyPatternFit([editPattern]);
+  applyThrowSettings(clock.beat);
+  // The new paths can meet props still flying the old ones.
+  renderer.keepStyleSwitchApart(clock.beat, 60 / clock.targetTempo);
 
   scheduleAddressSync();
 }
@@ -1740,6 +1702,7 @@ function loadPattern(source: string, options: { keepCamera?: boolean; keepPlayba
     }
     setMillsDepth(undefined);
     if (throwStyle === "millsMess" && parsedPatterns.length === 1 && !isFiveUp) applyMillsDepth(firstParsed);
+    if (firstParsed.throwOverrides) applyThrowSettings(-Infinity);
     // The sliders leave throws already made alone, but a new pattern opens with props in the
     // air, and those still had the last pattern's width and competence.
     renderer.setPatternScale(Number(settingValue("pattern-scale")) / 100, -Infinity);
@@ -1890,6 +1853,7 @@ document.querySelector<HTMLSelectElement>("#throw-style")!.addEventListener("cha
   renderer.setThrowStyle(style, clock.beat);
   applyStyleDefaultTempo(style);
   applyStyleDefaultPatternWidth(style);
+  if (currentPattern?.throwOverrides) applyThrowSettings(clock.beat);
   // With the style, width and tempo in place, the new style's first throws are kept clear
   // of the old style's still in the air.
   renderer.keepStyleSwitchApart(clock.beat, 60 / clock.targetTempo);
@@ -2685,6 +2649,8 @@ const applySlider = (id: string, val: string) => {
  * the skill is set below the usual 95 %. Chained patterns share the widest catch any needs.
  */
 function applyPatternFit(patterns: ParsedSiteswap[]): void {
+  // Throws with settings of their own are kept apart another way (applyThrowSettings).
+  patterns = patterns.map(withoutOverrides);
   const width = Math.max(...patterns.map(pattern => patternCatchWidthCm(pattern, currentProp())));
   const usual = { ...USUAL_FIT, catchWidth: width / 100 };
   const style = document.querySelector<HTMLSelectElement>("#throw-style")!.value;
@@ -2702,9 +2668,24 @@ function applyPatternFit(patterns: ParsedSiteswap[]): void {
   if (perfect && Number(competence.value) >= 95) setRoutineCompetence(100);
 }
 
+/** Keeps throws with settings of their own clear of the others, and gives the run's throws after `beat` the result. */
+function applyThrowSettings(beat: number): void {
+  if (!schedule || !currentPattern || loadedTurnPreset) return;
+  const style = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
+  const settled = (competences: readonly number[]) =>
+    settleThrowLanes(currentPattern!, competences, 60 / clock.targetTempo, style);
+  const perfectOnly = Number(competence.value) === 100;
+  if (currentPattern.throwOverrides && !settled(perfectOnly ? [1] : CHECKED_COMPETENCES) && !perfectOnly && settled([1]) && Number(competence.value) >= 95) {
+    setRoutineCompetence(100);
+  }
+  if (!currentPattern.throwOverrides) currentPattern.throwLanes = undefined;
+  stampThrowOverrides(schedule, currentPattern, style, beat);
+  if (beat > -Infinity) throwEditBeat = beat;
+}
+
 /** Moves a Mills Mess that collides into deeper lanes, or on to perfect throws, as applyPatternFit does. */
 function applyMillsDepth(pattern: ParsedSiteswap): void {
-  const { fit, perfect } = patternFit(pattern, { ...liveFit(), millsDepth: undefined },
+  const { fit, perfect } = patternFit(withoutOverrides(pattern), { ...liveFit(), millsDepth: undefined },
     Number(competence.value) === 100 ? [1] : CHECKED_COMPETENCES, "millsMess");
   setMillsDepth(fit.millsDepth);
   if (perfect && Number(competence.value) >= 95) setRoutineCompetence(100);
@@ -2721,6 +2702,7 @@ if (resetSettingsBtn) {
     applySlider("pattern-scale", String(defaultWidth));
     applySlider("pattern-width", "15"); // outside column width
     if (currentPattern) applyPatternFit([currentPattern]);
+    if (currentPattern?.throwOverrides) applyThrowSettings(clock.beat);
     message.textContent = "Sliders reset to defaults.";
     message.className = "message success";
   });

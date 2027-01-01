@@ -383,9 +383,11 @@ export function eventCatchPosition(
     }
     if (isFountainThrow(event)) target.x += Math.sign(target.x) * FOUNTAIN_CATCH_OUTSET;
     if (event.outside && event.sourceHand === event.destinationHand && (event.style === undefined || event.style === "standard")) {
-      target.x = getCatchX(event.destinationHand, event.fit?.catchWidth);
-      target.x += Math.sign(target.x) * outsideColumnWidth;
-    } else if ((nextThrowCrossesOutside(event) || event.catchInside) && (event.style === undefined || event.style === "standard")) {
+      target.x = event.circling
+        ? getReleaseX(event.destinationHand, event.fit?.releaseWidth)
+        : getCatchX(event.destinationHand, event.fit?.catchWidth);
+      if (!event.circling) target.x += Math.sign(target.x) * outsideColumnWidth;
+    } else if ((nextThrowCrossesOutside(event) || event.catchInside) && !event.circling && (event.style === undefined || event.style === "standard")) {
       target.x = getReleaseX(event.destinationHand, event.fit?.releaseWidth);
     }
     // The catch is a little further out and forward than the release, so the

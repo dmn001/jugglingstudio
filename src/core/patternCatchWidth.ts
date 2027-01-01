@@ -1,5 +1,5 @@
 import { routinePatterns } from "./buildRoutineScript";
-import { CHECKED_COMPETENCES, isClear } from "./patternFit";
+import { CHECKED_COMPETENCES, isClear, withoutOverrides } from "./patternFit";
 import type { ParsedSiteswap } from "./types";
 import { validateSiteswap } from "./validateSiteswap";
 import {
@@ -42,7 +42,8 @@ function clubPatternWidthCm(pattern: ParsedSiteswap): number | undefined {
 /** Whether a pattern juggles clear at a catch width, at perfect throws and at the default 95%. */
 function clearAt(pattern: ParsedSiteswap, cm: number): boolean {
   setCatchWidth(cm / 100);
-  return isClear(pattern, CHECKED_COMPETENCES);
+  // Throws with settings of their own are kept apart another way (settleThrowLanes).
+  return isClear(withoutOverrides(pattern), CHECKED_COMPETENCES);
 }
 
 function preferredCatchWidthCm(pattern: ParsedSiteswap, prop: Prop): number {

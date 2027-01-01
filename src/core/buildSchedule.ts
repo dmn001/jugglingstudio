@@ -83,6 +83,37 @@ function stacksOutside(pattern: ParsedSiteswap, value: number): boolean {
   }));
 }
 
+/** How far forward the pattern has a throw fly, in metres, counted by its patternIndex. */
+function throwDepth(pattern: ParsedSiteswap, patternIndex: number, value: number): number {
+  const slot = modulo(patternIndex, pattern.values.length);
+  // An even throw normally routed to the outside column (like 6 in 645) crosses right
+  // through the crossing throws when forced inside; step it 11 cm forward so two 53 cm
+  // clubs never clip bodies or handles in the same plane.
+  const insideLane = pattern.throwOverrides?.[slot]?.path === "inside" &&
+    isOutsideSlot({ ...pattern, throwOverrides: undefined }, slot, value) ? 0.11 : 0;
+  const depths = pattern.throwLanes?.depths;
+  return insideLane + (depths ? depths[modulo(patternIndex, depths.length)] : 0);
+}
+
+/**
+ * What a throw's place in the pattern says about it: its path, its lane, and any style and spin of its own.
+ * Every builder that lays throws out must apply this, as with isOutsideSlot.
+ */
+export function throwLook(pattern: ParsedSiteswap, patternIndex: number, value: number, sameHand: boolean): Partial<ThrowEvent> {
+  const slot = modulo(patternIndex, pattern.values.length);
+  const override = pattern.throwOverrides?.[slot];
+  const depth = throwDepth(pattern, patternIndex, value);
+  return {
+    patternSlot: slot,
+    patternIndex,
+    ...(isOutsideSlot(pattern, slot, value) ? { outside: true } : {}),
+    ...(pattern.throwLanes?.circling && sameHand ? { circling: true } : {}),
+    ...(depth !== 0 ? { depthOffset: depth, patternDepth: depth } : {}),
+    ...(override?.style ? { style: override.style, customStyle: true as const } : {}),
+    ...(override?.spin !== undefined ? { spin: override.spin } : {}),
+  };
+}
+
 export function buildSchedule(
   pattern: ParsedSiteswap,
   options: {
@@ -142,16 +173,6 @@ export function buildSchedule(
       throw new Error(`Internal schedule collision in the ${destinationHand} hand at beat ${catchBeat}.`);
     }
     arrivals.set(catchKey, ballId);
-    const slot = modulo(patternIndex, pattern.values.length);
-    const override = pattern.throwOverrides?.[slot];
-    const defaultOutside = pattern.outsideIndexes !== undefined
-      ? pattern.outsideIndexes.includes(modulo(slot, pattern.values.length))
-      : outsideThrowValues(pattern).includes(value);
-    const outside = isOutsideSlot(pattern, slot, value);
-    // An even throw normally routed to the outside column (like 6 in 645) crosses right
-    // through the crossing throws when forced inside; step it 11 cm forward so two 53 cm
-    // clubs never clip bodies or handles in the same plane.
-    const insideLaneOffset = override?.path === "inside" && defaultOutside ? 0.11 : undefined;
     events.push({
       beat,
       value,
@@ -159,15 +180,10 @@ export function buildSchedule(
       destinationHand,
       ballId,
       catchBeat,
-      patternSlot: slot,
-      patternIndex,
       ...(cross ? { cross: true } : {}),
       synchronous,
-      ...(outside ? { outside: true } : {}),
-      ...(insideLaneOffset !== undefined ? { depthOffset: insideLaneOffset } : {}),
+      ...throwLook(pattern, patternIndex, value, sourceHand === destinationHand),
       ...(fountainValues.includes(value) ? { fountain: true } : {}),
-      ...(override?.style ? { style: override.style, customStyle: true as const } : {}),
-      ...(override?.spin !== undefined ? { spin: override.spin } : {}),
     });
   };
 
