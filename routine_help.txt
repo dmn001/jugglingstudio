@@ -405,10 +405,10 @@ THROW SETTINGS
 Single throws of a pattern can have a look of their own, in brackets after the
 siteswap or after the word with:
 
-    645 (6 inside single, 5 backcross)
-    645 with 6s inside singles, 5s as backcrosses
+    645 (6 normal single, 5 backcross)
+    645 with 6s normal singles, 5s as backcrosses
     5551 (5 double, #2 backcross)
-    (6x,4)* (6x double, 4 outside)
+    (6x,4)* (6x double, 4 column)
 
 Name the throws by value (5 or 5s is every 5 in the pattern) or by place (#2 is the
 second throw written). In a synchronous pattern 6x means only the crossing 6s. A
@@ -417,12 +417,16 @@ backcross. Then say any of:
 
     a style       backcross, overhead, albert, trebla or standard
     a spin        flat, single, double, triple, quad or quintuple (clubs only)
-    a path        inside or outside
+    a path        normal, reverse or column
 
-For a throw that crosses, inside is an ordinary cascade throw and outside goes over
-the top, as in a reverse cascade. A throw back to the same hand goes up the inside
-and comes down further out, or straight up and down in a column out to the side. The
-path only shows on standard throws.
+Normal goes up on the inside and comes down further out, as in a cascade or a fountain.
+Reverse goes up on the outside and comes down on the inside, as in a reverse cascade.
+Column goes straight up and down on the outside, which only a throw back to the same hand
+can do. When a hand has two in the air, as with the 8s of 867, they go up a little further
+out than they come down, so that they pass side by side. In a few patterns with very high
+throws (the a of a8) no column is clear, and they are thrown in reverse instead. The path only shows on standard throws. The
+older words inside (normal) and outside (column, or reverse for a throw that crosses)
+still work.
 
 Throw settings beat the line's own style and spin words. They last until a line with a
 siteswap of its own: a line that names only a look (singles) keeps them, and writing 645

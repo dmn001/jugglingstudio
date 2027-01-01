@@ -2,7 +2,8 @@ import { buildSchedule } from "./buildSchedule";
 import type { MillsDepth, ParsedSiteswap, PatternFit, ThrowStyle } from "./types";
 import { findFlightCollision } from "../simulation/collisions";
 import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
-import { eventAtBeat, isHoldEvent, liveFit, setLiveFit, USUAL_FIT } from "../simulation/trajectory";
+import { findBodyClash } from "../simulation/propShapes";
+import { currentPropType, eventAtBeat, isHoldEvent, liveFit, setLiveFit, USUAL_FIT } from "../simulation/trajectory";
 
 /** Perfect throws, and the app's default 95%. */
 export const CHECKED_COMPETENCES = [1, 0.95];
@@ -22,13 +23,18 @@ export function isClear(
   return findClash(pattern, competences, secondsPerBeat, style) === undefined;
 }
 
-/** The first two throws of a pattern to collide in its first `beats`, by their patternIndex. */
+/** How many beats real club and ring shapes are looked at for: a few rounds show what every round will do. */
+const BODY_BEATS = 48;
+
+/** The first two throws of a pattern to collide in its first `beats`, by their patternIndex: by their middles, as a run
+ * has it, or with `bodies` two clubs or rings that go through each other by their real shapes. */
 export function findClash(
   pattern: ParsedSiteswap,
   competences: readonly number[],
   secondsPerBeat = 60 / defaultTempoForSiteswap(pattern.values),
   style?: ThrowStyle,
   beats = 160,
+  bodies = false,
 ): [number, number] | undefined {
   for (const competence of competences) {
     const schedule = buildSchedule(pattern, { durationBeats: beats + 20 });
@@ -46,7 +52,9 @@ export function findClash(
         }
       }
     }
-    const collision = findFlightCollision(schedule, 0, beats, secondsPerBeat, false);
+    const collision = !bodies ? findFlightCollision(schedule, 0, beats, secondsPerBeat, false)
+      : currentPropType === "ball" ? undefined
+        : findBodyClash(schedule, 0, Math.min(beats, BODY_BEATS), secondsPerBeat, currentPropType);
     if (!collision) continue;
     const indexOf = (ballId: number) => eventAtBeat(schedule.eventsByBall.get(ballId)!, collision.beat)!.patternIndex!;
     return [indexOf(collision.ballA), indexOf(collision.ballB)];

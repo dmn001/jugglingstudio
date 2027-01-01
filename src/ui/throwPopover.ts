@@ -32,10 +32,11 @@ const SPIN_OPTIONS: readonly { value: number | undefined; label: string; title: 
   { value: 5, label: "5", title: "Quintuple (5 spins)" },
 ];
 
-const PATH_OPTIONS: readonly { value: ThrowPath | undefined; label: string }[] = [
-  { value: undefined, label: "Auto" },
-  { value: "inside", label: "Inside" },
-  { value: "outside", label: "Outside" },
+const PATH_OPTIONS: readonly { value: ThrowPath | undefined; label: string; title: string }[] = [
+  { value: undefined, label: "Auto", title: "The pattern's usual path" },
+  { value: "normal", label: "Normal", title: "Up on the inside, down further out" },
+  { value: "reverse", label: "Reverse", title: "Up on the outside, down on the inside" },
+  { value: "column", label: "Column", title: "Up and down on the outside" },
 ];
 
 /** Floating parameter editor opened by clicking a throw tile in the sidebar or a prop in the 3D scene. */
@@ -244,7 +245,7 @@ export class ThrowPopover {
       grid.append(spinLabel, spinRow);
     }
 
-    // Path (inside / outside): 1-click 3-button strip
+    // Path: 1-click button strip. A throw that crosses cannot go up and down in a column.
     const pathLabel = document.createElement("label");
     pathLabel.textContent = "Path";
     const pathRow = document.createElement("div");
@@ -252,9 +253,12 @@ export class ThrowPopover {
     pathRow.setAttribute("role", "group");
     pathRow.setAttribute("aria-label", "Throw path");
     for (const opt of PATH_OPTIONS) {
+      if (opt.value === "column" && !slotInfo.sameHand) continue;
       const btn = document.createElement("button");
       btn.type = "button";
+      if (opt.value === undefined) btn.className = "throw-popover-auto";
       btn.textContent = opt.label;
+      btn.title = opt.title;
       btn.setAttribute("aria-pressed", String(current.path === opt.value));
       btn.addEventListener("click", () => {
         applyPatch({ path: opt.value });

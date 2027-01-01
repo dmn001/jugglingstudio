@@ -2,7 +2,8 @@ import * as THREE from "three";
 import type { Schedule, ThrowEvent } from "../core/types";
 import { flightVelocity } from "./collisions";
 import { sampleWorldThrow } from "./bodyMotion";
-import { eventAtBeat, isHoldEvent, throwContactBeat, throwReleaseBeat } from "./trajectory";
+import { clubFlightAxis, clubFlightPlaneNormal, clubFlightTurns, sampleClubFlightOrientation } from "./clubSwing";
+import { eventAtBeat, flightProgress, isHoldEvent, throwContactBeat, throwReleaseBeat } from "./trajectory";
 
 /**
  * Clubs and rings meeting in the air by their real shapes. Patterns are planned with props as
@@ -158,4 +159,58 @@ function spinBetween(from: THREE.Quaternion, to: THREE.Quaternion, seconds: numb
   const axis = new THREE.Vector3(turn.x, turn.y, turn.z);
   const sine = axis.length();
   return sine < 1e-9 ? axis.set(0, 0, 0) : axis.multiplyScalar(2 * Math.atan2(sine, turn.w) / sine / seconds);
+}
+
+/** How far forward a club is tipped, and out to its hand's side, as an ordinary throw lets it go; it lands the same way. */
+const CLUB_TIP = { inside: { forward: 0.96, out: 0.3 }, outside: { forward: 0.8, out: 0.89 } } as const;
+const CLUB_AXIS = new THREE.Vector3(0, 1, 0);
+/** How close to one plane two rings fly when they are drawn through each other. */
+const RING_THICKNESS_METRES = 0.012;
+/** How often flights are looked at: a club's width is a lot less than it moves between two beats, but it turns slowly. */
+const CLEAN_STEPS_PER_BEAT = 16;
+
+/** The way a club is turned part way through an ordinary throw, near enough without the arms: see JugglingRenderer. */
+function cleanClubTurn(event: ThrowEvent, beat: number): THREE.Quaternion {
+  const lean = (hand: "left" | "right") => {
+    const { forward, out } = CLUB_TIP[event.outside ? "outside" : "inside"];
+    const side = Math.sin(out) * (hand === "left" ? 1 : -1);
+    const axis = new THREE.Vector3(side, Math.cos(out) * Math.cos(forward), Math.cos(out) * Math.sin(forward));
+    return new THREE.Quaternion().setFromUnitVectors(CLUB_AXIS, axis);
+  };
+  const plane = clubFlightPlaneNormal(clubFlightAxis("standard", event.value, event.sourceHand, event.destinationHand));
+  return sampleClubFlightOrientation(lean(event.sourceHand), lean(event.destinationHand), plane, flightProgress(event, beat),
+    clubFlightTurns(event.value, "standard", event.patternBallCount, event.spin));
+}
+
+/**
+ * The first time two clubs or rings thrown the ordinary way go through each other by their real shapes, though their
+ * middles pass clear. Only to choose how a pattern is laid out: in a run it is no drop, as the props are planned by their middles.
+ */
+export function findBodyClash(schedule: Schedule, startBeat: number, endBeat: number, secondsPerBeat: number,
+  kind: "club" | "ring"): { beat: number; ballA: number; ballB: number } | undefined {
+  const reach = (kind === "club" ? CLUB_TO - CLUB_FROM : 2 * RING_OUTER_RADIUS) ** 2;
+  const flights = [...schedule.eventsByBall.values()].map(events => events
+    .filter(event => !isHoldEvent(event) && event.value >= 3 && (event.style ?? "standard") === "standard" && Number.isFinite(event.catchBeat))
+    .map(event => ({ event, from: throwReleaseBeat(event), to: throwContactBeat(event) }))
+    .filter(({ from, to }) => to > startBeat && from < endBeat));
+  const at = flights.map(() => 0);
+  for (let step = Math.ceil(startBeat * CLEAN_STEPS_PER_BEAT); step <= endBeat * CLEAN_STEPS_PER_BEAT; step++) {
+    const beat = step / CLEAN_STEPS_PER_BEAT;
+    const flying: { event: ThrowEvent; position: THREE.Vector3; turn?: THREE.Quaternion }[] = [];
+    flights.forEach((own, ball) => {
+      while (at[ball] < own.length && own[at[ball]].to <= beat) at[ball]++;
+      const flight = own[at[ball]];
+      if (flight && flight.from < beat) flying.push({ event: flight.event, position: sampleWorldThrow(flight.event, beat, secondsPerBeat, false) });
+    });
+    for (let i = 0; i < flying.length; i++) for (let j = i + 1; j < flying.length; j++) {
+      const a = flying[i], b = flying[j];
+      if (a.position.distanceToSquared(b.position) > reach) continue;
+      const touching = kind === "club"
+        ? clubsTouch({ position: a.position, quaternion: a.turn ??= cleanClubTurn(a.event, beat) },
+          { position: b.position, quaternion: b.turn ??= cleanClubTurn(b.event, beat) })
+        : Math.abs(a.position.x - b.position.x) < RING_THICKNESS_METRES;
+      if (touching) return { beat, ballA: a.event.ballId, ballB: b.event.ballId };
+    }
+  }
+  return undefined;
 }

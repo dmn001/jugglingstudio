@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const LINE = "645 (6 inside single, 5 backcross)";
+const LINE = "645 (6 normal single, 5 backcross)";
 const tiles = (page: Page) => page.locator("#throw-overrides-input");
 
 async function run(page: Page, pattern: string): Promise<void> {
@@ -42,6 +42,18 @@ test("keeps throw settings when the prop, spins or movement change", async ({ pa
   await expect(tiles(page)).toHaveText(LINE);
 });
 
+test("offers a column only to a throw that stays in its hand, and reads the older names in a link", async ({ page }) => {
+  await page.goto("/?pattern=867+(8+outside,+7+outside)&prop=club");
+  await expect(tiles(page)).toHaveText("867 (8 column, 7 reverse)");
+  const paths = page.locator("#throw-popover").getByRole("group", { name: "Throw path" }).getByRole("button");
+  await page.locator(".throw-tile").nth(0).click();
+  await expect(paths).toHaveText(["Auto", "Normal", "Reverse", "Column"]);
+  // The box can lie over the other throws.
+  await page.keyboard.press("Escape");
+  await page.locator(".throw-tile").nth(2).click();
+  await expect(paths).toHaveText(["Auto", "Normal", "Reverse"]);
+});
+
 test("keeps throw settings through Split and Unsplit", async ({ page }) => {
   await openApp(page);
   await run(page, "744 (#2 backcross)");
@@ -74,15 +86,15 @@ test("Restart plays a live throw edit from the first throw", async ({ page }) =>
   expect(await openingStyles(page)).toEqual(["backcross"]);
 });
 
-test("an 8 of 867 sent outside while it runs does not end in a drop", async ({ page }) => {
+test("an 8 of 867 sent up a column while it runs does not end in a drop", async ({ page }) => {
   await openApp(page);
   await run(page, "867");
   await page.locator("#speed").selectOption("2");
   const beat = async () => Number(await page.locator("#beat").textContent());
   await expect.poll(beat).toBeGreaterThan(8);
   await page.locator(".throw-tile").first().click();
-  await page.locator("#throw-popover").getByRole("button", { name: "Outside" }).click();
-  await expect(tiles(page)).toHaveText("867 (8 outside)");
+  await page.locator("#throw-popover").getByRole("button", { name: "Column" }).click();
+  await expect(tiles(page)).toHaveText("867 (8 column)");
   const edited = await beat();
   await expect.poll(beat, { timeout: 60_000 }).toBeGreaterThan(edited + 60);
   await expect(page.locator("#message")).not.toHaveClass(/error/);

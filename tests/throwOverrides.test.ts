@@ -22,7 +22,7 @@ import {
   defaultTempoForSiteswap,
   saveCustomSettings,
 } from "../src/simulation/defaultTempo";
-import { applyThrowStyle, setPropType, USUAL_FIT } from "../src/simulation/trajectory";
+import { applyThrowStyle, eventCatchPosition, eventReleasePosition, setPropType, USUAL_FIT } from "../src/simulation/trajectory";
 
 afterEach(() => {
   setPropType("ball");
@@ -30,10 +30,10 @@ afterEach(() => {
 
 describe("per-slot throw overrides", () => {
   it("parses parenthesized and natural-language 'with' phrasing identically", () => {
-    const a = parseSiteswapWithOverrides("645 (6s inside single, 5s backcross double)");
-    const b = parseSiteswapWithOverrides("645 with 6's inside singles, 5 as backcrosses doubles");
+    const a = parseSiteswapWithOverrides("645 (6s normal single, 5s backcross double)");
+    const b = parseSiteswapWithOverrides("645 with 6's normal singles, 5 as backcrosses doubles");
     expect(a.throwOverrides).toEqual({
-      0: { path: "inside", spin: 1 },
+      0: { path: "normal", spin: 1 },
       2: { style: "backcross", spin: 2 },
     });
     expect(b.throwOverrides).toEqual(a.throwOverrides);
@@ -59,7 +59,7 @@ describe("per-slot throw overrides", () => {
   });
 
   it("stamps per-slot style, spin, outside, and patternSlot onto scheduled events and preserves customStyle", () => {
-    const parsed = parseSiteswapWithOverrides("645 (6s inside single, 5s backcross)");
+    const parsed = parseSiteswapWithOverrides("645 (6s normal single, 5s backcross)");
     const schedule = buildSchedule(parsed, { durationBeats: 40 });
     const sixes = schedule.events.filter(e => e.beat >= 0 && e.value === 6);
     const fives = schedule.events.filter(e => e.beat >= 0 && e.value === 5);
@@ -76,11 +76,11 @@ describe("per-slot throw overrides", () => {
     expect(fours.every(e => e.style === "overhead")).toBe(true);
   });
 
-  it("clears 645 with 6s inside at USUAL_FIT via a forward depth lane for balls and clubs", () => {
-    const inside645 = parseSiteswapWithOverrides("645 (6s inside)");
+  it("clears 645 with 6s normal at USUAL_FIT via a forward depth lane for balls and clubs", () => {
+    const normal645 = parseSiteswapWithOverrides("645 (6s normal)");
     for (const prop of ["ball", "club"] as const) {
       setPropType(prop);
-      const result = patternFit(inside645, USUAL_FIT, CHECKED_COMPETENCES, "standard");
+      const result = patternFit(normal645, USUAL_FIT, CHECKED_COMPETENCES, "standard");
       expect(result.perfect).toBe(false);
       expect(result.fit).toEqual(USUAL_FIT);
     }
@@ -90,7 +90,7 @@ describe("per-slot throw overrides", () => {
     const script = [
       "roof",
       "clubs",
-      "645 (6s inside single, 5s backcross), camera side",
+      "645 (6s normal single, 5s backcross), camera side",
       "744 with 4s double, #2 backcross",
     ].join("\n");
     const result = buildRoutineScript(script);
@@ -108,9 +108,9 @@ describe("per-slot throw overrides", () => {
     const updated = replaceLineThrowOverrides(
       "645, camera side # keep comment",
       parsed,
-      { 0: { path: "inside", spin: 1 }, 2: { style: "backcross" } },
+      { 0: { path: "normal", spin: 1 }, 2: { style: "backcross" } },
     );
-    expect(updated).toBe("645 (6 inside single, 5 backcross), camera side # keep comment");
+    expect(updated).toBe("645 (6 normal single, 5 backcross), camera side # keep comment");
   });
 
   it("splits compact patterns into per-prop / per-hand tiles and unsplits back cleanly", () => {
@@ -141,13 +141,54 @@ describe("per-slot throw overrides", () => {
   });
 });
 
+describe("throw paths", () => {
+  it.each([
+    ["867 (8 normal)", { 0: { path: "normal" } }],
+    ["867 (8 reverse, 7 reverse)", { 0: { path: "reverse" }, 2: { path: "reverse" } }],
+    ["867 (8 column)", { 0: { path: "column" } }],
+    ["(4,4)(4x,4x) (4 column)", { 0: { path: "column" }, 1: { path: "column" } }],
+    // The names there were at first, in links and scripts people may have kept.
+    ["867 (8 inside)", { 0: { path: "normal" } }],
+    ["867 (8 outside, 7 outside)", { 0: { path: "column" }, 2: { path: "reverse" } }],
+    ["(4,4)(4x,4x) (4 outside)", { 0: { path: "column" }, 1: { path: "column" }, 2: { path: "reverse" }, 3: { path: "reverse" } }],
+    ["867 (7 reverse cascade)", { 2: { path: "reverse" } }],
+    ["867 (7 normal throws)", { 2: { style: "standard" } }],
+    ["867 (7 reverse body throws)", { 2: { style: "trebla" } }],
+  ])("reads %s", (line, overrides) => {
+    const pattern = parseSiteswapWithOverrides(line);
+    expect(pattern.throwOverrides).toEqual(overrides);
+    const source = line.slice(0, line.lastIndexOf(" ("));
+    expect(parseSiteswapWithOverrides(formatPatternWithOverrides(source, pattern, pattern.throwOverrides)).throwOverrides).toEqual(overrides);
+  });
+
+  it.each(["867 (7 column)", "867 (#3 column)", "(4,4)(4x,4x) (4x column)"])("refuses %s, as that throw crosses", line => {
+    expect(() => parseSiteswapWithOverrides(line)).toThrow("Could not read throw settings");
+  });
+
+  it("sends each path up and down on its own side", () => {
+    const sides = (line: string) => {
+      const event = buildSchedule(parseSiteswapWithOverrides(line), { durationBeats: 40 }).events.find(e => e.beat >= 0 && e.value === 8)!;
+      return [eventReleasePosition(event), eventCatchPosition(event)].map(position => Math.abs(position.x));
+    };
+    const [normalUp, normalDown] = sides("867 (8 normal)");
+    const [reverseUp, reverseDown] = sides("867 (8 reverse)");
+    const [columnUp, columnDown] = sides("867 (8 column)");
+    expect(normalUp).toBeLessThan(normalDown);
+    expect(reverseUp).toBeGreaterThan(reverseDown);
+    expect(columnUp).toBeCloseTo(columnDown, 6);
+    expect(columnUp).toBeCloseTo(reverseUp, 6);
+    // The 7 after it does not change where a normal 8 comes down.
+    expect(sides("867 (8 normal, 7 reverse)")).toEqual([normalUp, normalDown]);
+  });
+});
+
 describe("keeping throw settings", () => {
   it.each([
     ["(4,4)(4x,4x)", { 0: { style: "backcross" }, 1: { style: "backcross" } }, "(#1 backcross, #2 backcross)"],
     ["(4,4)(4x,4x)", { 0: { spin: 2 }, 1: { spin: 2 }, 2: { spin: 1 }, 3: { spin: 1 } }, "(#1 double, #2 double, 4x single)"],
     ["(4,4)(4x,4x)", { 0: { spin: 2 }, 1: { spin: 2 }, 2: { spin: 2 }, 3: { spin: 2 } }, "(4 double)"],
     ["(4,4)(4x,4x)", { 2: { spin: 1 }, 3: { spin: 1 } }, "(4x single)"],
-    ["(4,4)(4x,4x)", { 0: { spin: 2 }, 1: { spin: 2, style: "backcross" }, 2: { path: "outside" } }, undefined],
+    ["(4,4)(4x,4x)", { 0: { spin: 2 }, 1: { spin: 2, style: "backcross" }, 2: { path: "reverse" } }, undefined],
   ] as const)("writes %s with %j so that it reads back the same", (source, overrides, text) => {
     const line = formatPatternWithOverrides(source, parseSiteswap(source), overrides);
     if (text) expect(line).toBe(`${source} ${text}`);
@@ -168,7 +209,7 @@ describe("keeping throw settings", () => {
   });
 
   it("reloads the running settings for the pattern shown, and whatever else was typed as it is", () => {
-    const running = "645 (6 inside single, 5 backcross)";
+    const running = "645 (6 normal single, 5 backcross)";
     expect(withRunningOverrides(" 645 ", running)).toBe(running);
     expect(withRunningOverrides("744", running)).toBe("744");
     expect(withRunningOverrides("645 (4 double)", running)).toBe("645 (4 double)");

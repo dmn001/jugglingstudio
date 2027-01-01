@@ -1,9 +1,14 @@
 import type { FiveUp360 } from "./buildFiveUp360";
 export type ThrowStyle = "standard" | "backcross" | "overhead" | "millsMess" | "albert" | "trebla";
 export type Hand = "left" | "right";
-export type ThrowPath = "inside" | "outside";
+/**
+ * The way a throw goes: normal, up on the inside and down further out, as in a cascade or a fountain; reverse, up on
+ * the outside and down on the inside; or column, straight up and down on the outside, which only a throw back to its own
+ * hand can do.
+ */
+export type ThrowPath = "normal" | "reverse" | "column";
 
-/** Per-slot throw customization (style, club spin, or inside/outside path). */
+/** Per-slot throw customization (style, club spin, or path). */
 export type ThrowOverride = {
   style?: Exclude<ThrowStyle, "millsMess">;
   spin?: number;
@@ -16,6 +21,8 @@ export type ThrowLanes = {
   depths: readonly number[];
   /** Same-hand throws come down on the other side from where they went up, so one going up clears the one before it. */
   circling: boolean;
+  /** Metres between where a column's throws go up and where they come down, still on the outside, so that two pass side by side. */
+  columnGap: number;
 };
 
 export type SynchronousThrow = {
@@ -72,8 +79,10 @@ export type ThrowEvent = {
   fountain?: boolean;
   /** Caught on the inside because this hand has just thrown to the outside column. */
   catchInside?: boolean;
-  /** A throw to its own hand that comes down on the other side from where it went up (see ThrowLanes). */
+  /** Comes down on the other side from where it went up, whatever is thrown next: every reverse throw, and see ThrowLanes. */
   circling?: boolean;
+  /** How far in from where it goes up an outside throw to its own hand comes down (see ThrowLanes). */
+  columnGap?: number;
   beat: number;
   value: number;
   sourceHand: Hand;

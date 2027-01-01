@@ -36,8 +36,8 @@ VALID SYNTAX (one command per line):
 - Club spins (apply to that line only; next line resets to auto):
   flats | singles | doubles | triples | quads | fives | auto
 - Per-throw overrides (optional, right after a siteswap in parentheses or after "with"):
-  * Target a value (6s, 5s) or 1-based slot (#2) with any mix of style, spin, and inside/outside:
-    e.g. "645 (6s inside single, 5s backcross)" or "5551 (5s double, #2 backcross)"
+  * Target a value (6s, 5s) or 1-based slot (#2) with any mix of style, spin, and path (normal, reverse, or column for throws back to the same hand):
+    e.g. "645 (6s normal single, 5s backcross)" or "5551 (5s double, #2 backcross)"
 - Turns (on their own line, NEVER the first line, only on async boundaries):
   180 | 360 | 720 | 3 up 360 | 5 up 360 | n-2 up 360 | 2 stage 720
   * A turn can optionally change location mid-spin: e.g. "360 gym" or "5 up 360 to beach"

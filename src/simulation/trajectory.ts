@@ -173,6 +173,9 @@ function isFountainThrow(event: ThrowEvent): boolean {
  */
 const OVERHEAD_RELEASE_X = 0.15;
 
+/** How much of a column's gap is further out from its middle, and the rest further in: the arm has less room outwards. */
+const COLUMN_GAP_OUTWARD = 0.4;
+
 /** How far round a club backcross has been whipped, 0 hanging to 1 standing, over its carry. */
 function clubBackcrossTurn(progress: number): number {
   return THREE.MathUtils.smoothstep(minimumJerk(THREE.MathUtils.clamp(progress, 0, 1)), 0.15, 1);
@@ -288,7 +291,7 @@ export function eventReleasePosition(
     if (event.outside && (event.style === undefined || event.style === "standard")) {
       target.x = getCatchX(event.sourceHand, event.fit?.catchWidth);
       if (event.sourceHand === event.destinationHand) {
-        target.x += Math.sign(target.x) * outsideColumnWidth;
+        target.x += Math.sign(target.x) * (outsideColumnWidth + (event.columnGap ?? 0) * COLUMN_GAP_OUTWARD);
       }
     }
     // An overhead throw is pressed up from the inside of the pattern with the
@@ -382,11 +385,11 @@ export function eventCatchPosition(
       target.x += Math.sign(target.x) * (event.value - 3) * (event.fit?.crossingSpacing ?? crossingSpacing);
     }
     if (isFountainThrow(event)) target.x += Math.sign(target.x) * FOUNTAIN_CATCH_OUTSET;
-    if (event.outside && event.sourceHand === event.destinationHand && (event.style === undefined || event.style === "standard")) {
+    if (event.outside && (event.circling || event.sourceHand === event.destinationHand) && (event.style === undefined || event.style === "standard")) {
       target.x = event.circling
         ? getReleaseX(event.destinationHand, event.fit?.releaseWidth)
         : getCatchX(event.destinationHand, event.fit?.catchWidth);
-      if (!event.circling) target.x += Math.sign(target.x) * outsideColumnWidth;
+      if (!event.circling) target.x += Math.sign(target.x) * (outsideColumnWidth - (event.columnGap ?? 0) * (1 - COLUMN_GAP_OUTWARD));
     } else if ((nextThrowCrossesOutside(event) || event.catchInside) && !event.circling && (event.style === undefined || event.style === "standard")) {
       target.x = getReleaseX(event.destinationHand, event.fit?.releaseWidth);
     }

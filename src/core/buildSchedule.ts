@@ -87,9 +87,9 @@ function stacksOutside(pattern: ParsedSiteswap, value: number): boolean {
 function throwDepth(pattern: ParsedSiteswap, patternIndex: number, value: number): number {
   const slot = modulo(patternIndex, pattern.values.length);
   // An even throw normally routed to the outside column (like 6 in 645) crosses right
-  // through the crossing throws when forced inside; step it 11 cm forward so two 53 cm
+  // through the crossing throws when thrown the normal way; step it 11 cm forward so two 53 cm
   // clubs never clip bodies or handles in the same plane.
-  const insideLane = pattern.throwOverrides?.[slot]?.path === "inside" &&
+  const insideLane = pattern.throwOverrides?.[slot]?.path === "normal" &&
     isOutsideSlot({ ...pattern, throwOverrides: undefined }, slot, value) ? 0.11 : 0;
   const depths = pattern.throwLanes?.depths;
   return insideLane + (depths ? depths[modulo(patternIndex, depths.length)] : 0);
@@ -103,11 +103,16 @@ export function throwLook(pattern: ParsedSiteswap, patternIndex: number, value: 
   const slot = modulo(patternIndex, pattern.values.length);
   const override = pattern.throwOverrides?.[slot];
   const depth = throwDepth(pattern, patternIndex, value);
+  const outside = isOutsideSlot(pattern, slot, value);
+  const circling = override?.path === "reverse" || (sameHand && (pattern.throwLanes?.circling || override?.path === "normal"));
   return {
     patternSlot: slot,
     patternIndex,
-    ...(isOutsideSlot(pattern, slot, value) ? { outside: true } : {}),
-    ...(pattern.throwLanes?.circling && sameHand ? { circling: true } : {}),
+    ...(outside ? { outside: true } : {}),
+    // Normal and reverse both say which side a same-hand throw comes down on, whatever is thrown next. So does a
+    // reverse throw that crosses: caught on the outside as well, it met the other hand's in the middle.
+    ...(circling ? { circling: true } : {}),
+    ...(outside && sameHand && !circling && pattern.throwLanes?.columnGap ? { columnGap: pattern.throwLanes.columnGap } : {}),
     ...(depth !== 0 ? { depthOffset: depth, patternDepth: depth } : {}),
     ...(override?.style ? { style: override.style, customStyle: true as const } : {}),
     ...(override?.spin !== undefined ? { spin: override.spin } : {}),

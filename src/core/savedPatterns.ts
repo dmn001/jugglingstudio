@@ -1,5 +1,5 @@
 import { splitSiteswapSequence } from "./splitSiteswapSequence";
-import { extractThrowOverrides, parseSiteswapWithOverrides } from "./throwOverrides";
+import { currentWording, extractThrowOverrides, parseSiteswapWithOverrides } from "./throwOverrides";
 import type { ThrowStyle } from "./types";
 import { validateSiteswap } from "./validateSiteswap";
 
@@ -8,7 +8,7 @@ export const SAVED_PATTERNS_SORT_KEY = "juggling-studio-saved-patterns-sort";
 export type SavedPatternSort = "newest" | "alpha" | "props";
 
 export type SavedPattern = {
-  /** Full pattern text, including any per-throw overrides (e.g. `645 (6s inside single, 5s backcross)`). */
+  /** Full pattern text, including any per-throw overrides (e.g. `645 (6 normal single, 5 backcross)`). */
   pattern: string;
   prop: "ball" | "club" | "ring";
   style?: ThrowStyle;
@@ -38,7 +38,7 @@ export function loadSavedPatterns(storage: MinimalStorage | undefined): SavedPat
     for (const item of parsed) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
-      const pattern = typeof rec.pattern === "string" ? rec.pattern.trim() : "";
+      const pattern = typeof rec.pattern === "string" ? savedText(rec.pattern.trim()) : "";
       const prop = typeof rec.prop === "string" && VALID_PROPS.has(rec.prop)
         ? (rec.prop as SavedPattern["prop"])
         : "club";
@@ -90,6 +90,15 @@ export function toggleSavedPattern(
 
 export function removeSavedPattern(list: readonly SavedPattern[], key: string): SavedPattern[] {
   return list.filter(item => savedPatternKey(item) !== key);
+}
+
+/** One that no longer reads is kept as it is, rather than losing the whole list. */
+function savedText(pattern: string): string {
+  try {
+    return currentWording(pattern);
+  } catch {
+    return pattern;
+  }
 }
 
 function propCountOf(patternText: string): number {

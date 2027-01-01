@@ -17,7 +17,7 @@ import { settleThrowLanes } from "./throwLanes";
 import { validateSiteswap } from "./validateSiteswap";
 import { defaultTempoForPattern, defaultTempoForSiteswap } from "../simulation/defaultTempo";
 import { effectiveDwellBeats, eventReleasePosition, eventVelocity, isHoldEvent, liveFit, setLiveFit } from "../simulation/trajectory";
-import { findFlightCollision } from "../simulation/collisions";
+import { findFlightCollision, separateStyleSwitch } from "../simulation/collisions";
 import type { Hand, ParsedSiteswap, Schedule, PatternFit, ThrowEvent, ThrowStyle } from "./types";
 
 /**
@@ -990,7 +990,36 @@ export function buildRoutineScript(script: string): RoutineScriptResult {
       perfect: build.schedule.events.filter(event => event.perfect).length,
     };
   });
-  return scored.sort((a, b) => a.colliding - b.colliding || a.perfect - b.perfect)[0].build;
+  const best = scored.sort((a, b) => a.colliding - b.colliding || a.perfect - b.perfect)[0];
+  if (best.colliding > 0) separateCollidingRegions(best.build, competences);
+  return best.build;
+}
+
+/** How long before a line the throws that can meet its first ones are made, in beats. */
+const JOIN_BEATS = 12;
+
+/**
+ * Moves throws of a routine that still collide, whatever its bridges and settings, into lanes of their own, as a turn
+ * or a change of style put into a running pattern does. Each line lays out its own throws, so the last of one can
+ * meet the first of the next. Kept only if fewer stretches collide for it.
+ */
+function separateCollidingRegions(result: RoutineScriptResult, competences: readonly number[]): void {
+  const { schedule, regions, totalBeats } = result;
+  const before = schedule.events.map(event => ({ event, depthOffset: event.depthOffset, nextDepthOffset: event.nextDepthOffset }));
+  const collidingBefore = collidingRegions(result, competences).size;
+  for (let pass = 0; pass < 3; pass++) {
+    const colliding = collidingRegions(result, competences);
+    if (colliding.size === 0) return;
+    atCheckedCompetences(schedule, () => {
+      for (const index of colliding) {
+        const { startBeat, endBeat, tempo } = regions[index];
+        const from = Math.max(0, startBeat - JOIN_BEATS);
+        separateStyleSwitch(schedule, from, 60 / tempo, false, Math.min(endBeat, totalBeats) - from);
+      }
+    }, competences);
+  }
+  if (collidingRegions(result, competences).size < collidingBefore) return;
+  for (const { event, depthOffset, nextDepthOffset } of before) Object.assign(event, { depthOffset, nextDepthOffset });
 }
 
 /**

@@ -7,6 +7,8 @@ export type PatternSlotInfo = {
   value: number;
   cross?: boolean;
   label: string;
+  /** Whether it goes back to the hand that threw it, as only then can it go up and down in a column. */
+  sameHand: boolean;
 };
 
 /** Enumerates the addressable throw slots of an async or sync pattern. */
@@ -21,12 +23,14 @@ export function patternSlots(pattern: ParsedSiteswap): PatternSlotInfo[] {
         value: lVal,
         cross: pair.left.cross,
         label: lVal.toString(36) + (pair.left.cross ? "x" : ""),
+        sameHand: !pair.left.cross,
       });
       slots.push({
         slot: pairIndex * 2 + 1,
         value: rVal,
         cross: pair.right.cross,
         label: rVal.toString(36) + (pair.right.cross ? "x" : ""),
+        sameHand: !pair.right.cross,
       });
     });
     return slots;
@@ -35,6 +39,7 @@ export function patternSlots(pattern: ParsedSiteswap): PatternSlotInfo[] {
     slot,
     value,
     label: value.toString(36),
+    sameHand: value % 2 === 0,
   }));
 }
 
@@ -90,12 +95,23 @@ const FILLER_WORDS = new Set([
   "thrown", "throw", "throws", "spin", "spins", "side", "from", "to",
 ]);
 
-/** Parses a modifier phrase ("inside singles", "backcrosses doubles", "on the outside") into a ThrowOverride. */
-function parseModifierWords(raw: string): ThrowOverride | undefined {
+/** A throw's settings as written. Before there were three paths, "outside" meant whichever of the other two the throw can do. */
+type WrittenOverride = Omit<ThrowOverride, "path"> & { path?: ThrowOverride["path"] | "outside" };
+
+/** What is written, for one throw; undefined for a column asked of a throw that crosses. */
+function forSlot(written: WrittenOverride, slot: PatternSlotInfo): ThrowOverride | undefined {
+  const { path, ...rest } = written;
+  if (path === undefined) return rest;
+  if (path === "outside") return { ...rest, path: slot.sameHand ? "column" : "reverse" };
+  return path === "column" && !slot.sameHand ? undefined : { ...rest, path };
+}
+
+/** Parses a modifier phrase ("normal singles", "backcrosses doubles", "reverse") into a throw's settings. */
+function parseModifierWords(raw: string): WrittenOverride | undefined {
   let text = raw.toLowerCase().replace(/[:]/g, " ").replace(/\s+/g, " ").trim();
   if (!text) return undefined;
 
-  const override: ThrowOverride = {};
+  const override: WrittenOverride = {};
 
   // Multi-word phrases first so single-word tokens don't partially consume them.
   if (/\bno\s+spins?\b/.test(text)) {
@@ -110,15 +126,22 @@ function parseModifierWords(raw: string): ThrowOverride | undefined {
     text = text.replace(/\bbody(?:\s+throws?)?\b/g, " ");
   }
 
+  // "Normal throws" is a style, as on a routine line; "normal" alone is a path.
+  if (/\bnormal\s+throws?\b/.test(text)) {
+    override.style = "standard";
+    text = text.replace(/\bnormal\s+throws?\b/g, " ");
+  }
+  text = text.replace(/\breverse\s+cascades?\b/g, "reverse");
+
   const tokens = text.trim().split(/\s+/).filter(Boolean);
   for (const token of tokens) {
     if (FILLER_WORDS.has(token)) continue;
-    if (token === "inside") {
-      override.path = "inside";
+    if (token === "normal" || token === "inside") {
+      override.path = "normal";
       continue;
     }
-    if (token === "outside") {
-      override.path = "outside";
+    if (token === "reverse" || token === "column" || token === "outside") {
+      override.path = token;
       continue;
     }
     if (token === "backcross" || token === "backcrosses" || token === "bc") {
@@ -137,7 +160,7 @@ function parseModifierWords(raw: string): ThrowOverride | undefined {
       override.style = "trebla";
       continue;
     }
-    if (token === "standard" || token === "normal") {
+    if (token === "standard") {
       override.style = "standard";
       continue;
     }
@@ -156,7 +179,7 @@ function parseModifierWords(raw: string): ThrowOverride | undefined {
 
 /**
  * Parses one or more comma/semicolon/`and`-separated throw override clauses against `pattern`,
- * e.g. `6s single inside, 5s backcross` or `6's inside singles, 5 as backcrosses doubles` or
+ * e.g. `6s single normal, 5s backcross` or `6's normal singles, 5 as backcrosses doubles` or
  * `5s double, #2 backcross`.
  *
  * Value targets apply first, then explicit `#slot` targets override specific slots.
@@ -187,7 +210,8 @@ export function parseThrowOverrideClauses(
     if (slotMatch) {
       const slotIndex = Number.parseInt(slotMatch[1], 10) - 1;
       if (slotIndex < 0 || slotIndex >= slots.length) return undefined;
-      const mod = parseModifierWords(slotMatch[2]);
+      const written = parseModifierWords(slotMatch[2]);
+      const mod = written && forSlot(written, slots[slotIndex]);
       if (!mod) return undefined;
       slotOverrides.set(slotIndex, { ...slotOverrides.get(slotIndex), ...mod });
       continue;
@@ -207,10 +231,13 @@ export function parseThrowOverrideClauses(
     );
     if (matching.length === 0) return undefined;
 
-    const mod = parseModifierWords(valueMatch[3]);
-    if (!mod) return undefined;
+    const written = parseModifierWords(valueMatch[3]);
+    if (!written || !matching.some(s => forSlot(written, s))) return undefined;
 
     for (const s of matching) {
+      // A 4 also names every 4x, which a column leaves alone.
+      const mod = forSlot(written, s);
+      if (!mod) continue;
       valueOverrides.set(s.slot, { ...valueOverrides.get(s.slot), ...mod });
     }
   }
@@ -247,9 +274,9 @@ export type ExtractedOverrides = {
 
 /**
  * Extracts a per-throw override clause from a pattern input or routine line:
- * - `645 (6s single inside, 5s backcross)`
- * - `645 {6s single inside, 5s backcross}`
- * - `645 with 6's inside singles, 5 as backcrosses doubles`
+ * - `645 (6s single normal, 5s backcross)`
+ * - `645 {6s single normal, 5s backcross}`
+ * - `645 with 6's normal singles, 5 as backcrosses doubles`
  *
  * Returns undefined if no override clause is present (never touches valid sync siteswaps like `(6x,4)*`).
  */
@@ -271,7 +298,7 @@ export function extractThrowOverrides(input: string): ExtractedOverrides | undef
     return { withoutOverrides, overrideText: inner, start, end };
   }
 
-  // 2. Natural-language `with ...` clause: `645 with 6's inside singles, 5 as backcrosses`
+  // 2. Natural-language `with ...` clause: `645 with 6's normal singles, 5 as backcrosses`
   const withMatch = /\s+\bwith\b\s+(.+)$/i.exec(input);
   if (withMatch) {
     const start = withMatch.index;
@@ -312,7 +339,7 @@ function overrideEqual(a: ThrowOverride | undefined, b: ThrowOverride | undefine
 
 /**
  * Formats per-slot overrides into clean canonical clauses:
- * - Groups identical overrides across all slots of a value (`6s single inside`, `5s backcross`).
+ * - Groups identical overrides across all slots of a value (`6s single normal`, `5s backcross`).
  * - Emits `#n` only when individual slots of a repeated value differ (`5s double, #2 backcross`), or
  *   when a plain sync throw has a crossing twin set differently: `4` also names every `4x`.
  */
@@ -421,14 +448,12 @@ export function replaceLineThrowOverrides(
   return `${head.trimEnd()} ${formatted}${tail ? " " + tail : ""}`;
 }
 
-/** Resolves effective path ("outside" -> true, "inside" -> false, unset -> fallback). */
+/** Whether a throw goes up on the outside: reverse and column do, normal does not, and unset takes the fallback. */
 export function resolveOutsideOverride(
   override: ThrowOverride | undefined,
   defaultOutside: boolean,
 ): boolean {
-  if (override?.path === "outside") return true;
-  if (override?.path === "inside") return false;
-  return defaultOutside;
+  return override?.path === undefined ? defaultOutside : override.path !== "normal";
 }
 
 export function cleanOverride(override: ThrowOverride): ThrowOverride | undefined {
@@ -486,6 +511,14 @@ export function unsplitOverrides(pattern: ParsedSiteswap, collapsed: ParsedSites
     if (cleaned) next[slot] = cleaned;
   }
   return next;
+}
+
+/** A pattern's text with its throw settings written the current way: links and saved patterns may still say inside or outside. */
+export function currentWording(text: string): string {
+  const extracted = extractThrowOverrides(text);
+  if (!extracted || !/\b(?:inside|outside)\b/i.test(extracted.overrideText)) return text;
+  const pattern = parseSiteswapWithOverrides(text);
+  return formatPatternWithOverrides(extracted.withoutOverrides, pattern, pattern.throwOverrides);
 }
 
 /** What to reload for the text in the Siteswap box, which shows the running pattern without its overrides. */

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   loadSavedPatterns,
   removeSavedPattern,
+  SAVED_PATTERNS_STORAGE_KEY,
   saveSavedPatterns,
   savedPatternKey,
   sortSavedPatterns,
@@ -21,7 +22,7 @@ describe("saved patterns store", () => {
   it("toggles, deduplicates, persists, and removes customized siteswaps", () => {
     const storage = memoryStorage();
     const entry: SavedPattern = {
-      pattern: "645 (6s inside single, 5s backcross)",
+      pattern: "645 (6s normal single, 5s backcross)",
       prop: "club",
       style: "standard",
       spins: "auto",
@@ -30,7 +31,7 @@ describe("saved patterns store", () => {
     const first = toggleSavedPattern([], entry);
     expect(first.saved).toBe(true);
     expect(first.next).toHaveLength(1);
-    expect(first.next[0]).toEqual({ pattern: "645 (6s inside single, 5s backcross)", prop: "club" });
+    expect(first.next[0]).toEqual({ pattern: "645 (6s normal single, 5s backcross)", prop: "club" });
 
     saveSavedPatterns(storage, first.next);
     const reloaded = loadSavedPatterns(storage);
@@ -49,20 +50,28 @@ describe("saved patterns store", () => {
     expect(remaining[0].pattern).toBe("55555 (#1 backcross)");
   });
 
+  it("reads patterns saved with the first names for the paths", () => {
+    const storage = memoryStorage();
+    storage.setItem(SAVED_PATTERNS_STORAGE_KEY, JSON.stringify([
+      { pattern: "867 (8 outside, 7 outside)", prop: "club" }, { pattern: "645 (6 inside)", prop: "ball" }, { pattern: "what (6 inside)", prop: "ball" },
+    ]));
+    expect(loadSavedPatterns(storage).map(entry => entry.pattern)).toEqual(["867 (8 column, 7 reverse)", "645 (6 normal)", "what (6 inside)"]);
+  });
+
   it("sorts saved patterns by newest, alpha, or prop count", () => {
     const items: SavedPattern[] = [
       { pattern: "744 (4 double)", prop: "club" },
       { pattern: "423 (4 backcross)", prop: "club" },
-      { pattern: "645 (6 inside)", prop: "club" },
+      { pattern: "645 (6 normal)", prop: "club" },
     ];
     expect(sortSavedPatterns(items, "newest").map(i => i.pattern)).toEqual([
-      "744 (4 double)", "423 (4 backcross)", "645 (6 inside)",
+      "744 (4 double)", "423 (4 backcross)", "645 (6 normal)",
     ]);
     expect(sortSavedPatterns(items, "alpha").map(i => i.pattern)).toEqual([
-      "423 (4 backcross)", "645 (6 inside)", "744 (4 double)",
+      "423 (4 backcross)", "645 (6 normal)", "744 (4 double)",
     ]);
     expect(sortSavedPatterns(items, "props").map(i => i.pattern)).toEqual([
-      "423 (4 backcross)", "645 (6 inside)", "744 (4 double)",
+      "423 (4 backcross)", "645 (6 normal)", "744 (4 double)",
     ]);
   });
 
