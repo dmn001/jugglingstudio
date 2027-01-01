@@ -4,7 +4,8 @@ Juggling Studio · the routine editor reads a script of one command per line, to
 bottom, and juggles it: each line juggles for a while in its own look, a turn line
 inserts a rotation between two lines, and `stop` collects the props at the end.
 
-Blank lines and # or // comments are ignored. Letters are base-36 throw values
+Blank lines and # or // comments are ignored. Put a space after the # if the comment
+starts with a number: #2 means the second throw (see THROW SETTINGS). Letters are base-36 throw values
 (a=10 ... z=35), the same as the siteswap box.
 
 
@@ -397,6 +398,35 @@ so on, with two house rules - a 1 is flat, and in a five-object backcross every
 club wraps at least twice. If a line says nothing about spins, the Club spins
 picker in the sidebar overrides auto, and a spin word on a line overrides that
 picker.
+
+
+THROW SETTINGS
+--------------
+Single throws of a pattern can have a look of their own, in brackets after the
+siteswap or after the word with:
+
+    645 (6 inside single, 5 backcross)
+    645 with 6s inside singles, 5s as backcrosses
+    5551 (5 double, #2 backcross)
+    (6x,4)* (6x double, 4 outside)
+
+Name the throws by value (5 or 5s is every 5 in the pattern) or by place (#2 is the
+second throw written). In a synchronous pattern 6x means only the crossing 6s. A
+place beats a value, so in 5551 above every 5 is a double and the second is also a
+backcross. Then say any of:
+
+    a style       backcross, overhead, albert, trebla or standard
+    a spin        flat, single, double, triple, quad or quintuple (clubs only)
+    a path        inside or outside
+
+For a throw that crosses, inside is an ordinary cascade throw and outside goes over
+the top, as in a reverse cascade. A throw back to the same hand goes up the inside
+and comes down further out, or straight up and down in a column out to the side. The
+path only shows on standard throws.
+
+Throw settings beat the line's own style and spin words. They last until a line with a
+siteswap of its own: a line that names only a look (singles) keeps them, and writing 645
+again without them drops them.
 
 
 WHAT EACH LINE DOES

@@ -54,6 +54,8 @@ and it's juggled for you.
 ### Create a routine
 
 - **Type a siteswap:** asynchronous (`3`, `441`, `531`, `744`, `678912345`) or synchronous (`(6x,4)*`). The −2 and +2 buttons step it to the same pattern with two fewer or two more props.
+- **Customise each throw:** give any throw its own style, spins and inside or outside path, e.g. `645 (6 inside single, 5 backcross)`. Click a throw under the siteswap, or right-click a prop.
+- **Save your favourites:** the ☆ button keeps a pattern with its prop, style and throw settings, in your browser.
 - **Describe it in plain English:** the built-in AI turns your description into a routine script. You can also copy the prompt into ChatGPT, Claude or Gemini and paste the script back in.
 - **Write a routine script:** link patterns, throw styles and turns into one flowing performance, with automatic transitions, autocomplete and inline error highlighting.
 - **Share it with a link:** the whole routine is in the link, so anyone who opens it can watch and edit it.
