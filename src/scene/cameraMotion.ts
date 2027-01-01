@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { minimumJerk } from "../core/math";
 
 export function dampingAlpha(deltaSeconds: number, response: number): number {
   return 1 - Math.exp(-Math.max(0, deltaSeconds) * response);
@@ -185,11 +186,6 @@ export function fitOverheadDistance(
     distance = Math.max(distance, across / (tangent * usableFraction) + point.y - centre.y);
   }
   return distance;
-}
-
-function minimumJerk(progress: number): number {
-  const t = THREE.MathUtils.clamp(progress, 0, 1);
-  return 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5;
 }
 
 export function queuedTurnZoomAmount(

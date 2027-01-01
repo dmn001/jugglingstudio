@@ -118,8 +118,16 @@ export function stepSpill<Prop extends SpilledProp>(step: SpillStep<Prop>): {
     if (fraction === undefined) return undefined;
     const beat = THREE.MathUtils.lerp(from, end, fraction);
     const position = paths[index].start.clone().lerp(paths[index].end, fraction);
-    const normal = other.start.clone().lerp(other.end, fraction).sub(position).normalize();
-    const velocities = collisionVelocities(flightVelocity(event, beat, secondsPerBeat, walking), other.velocity, normal);
+    const flightVel = flightVelocity(event, beat, secondsPerBeat, walking);
+    const normal = other.start.clone().lerp(other.end, fraction).sub(position);
+    if (normal.lengthSq() > 1e-12) {
+      normal.normalize();
+    } else {
+      normal.copy(flightVel).sub(other.velocity);
+      if (normal.lengthSq() > 1e-12) normal.normalize();
+      else normal.set(0, 1, 0);
+    }
+    const velocities = collisionVelocities(flightVel, other.velocity, normal);
     fallen.set(id, { position, velocity: velocities.a, dropBeat: beat, knocked: true });
     return velocities.b;
   };

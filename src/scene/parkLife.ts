@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { lcgRandom as seededRandom } from "../core/math";
+export { seededRandom };
 
 /**
  * Life on the lawn's meadow: rabbits grazing, sitting up and hopping about, and butterflies
@@ -402,10 +404,4 @@ export function blobs(parts: readonly { at: [number, number, number]; size: [num
   return merged;
 }
 
-export function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
+

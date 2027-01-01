@@ -156,9 +156,17 @@ export function findFlightCollision(schedule: Schedule, startBeat: number, endBe
         if (fraction === undefined) continue;
         const beat = THREE.MathUtils.lerp(from, to, fraction);
         const positionA = a0.clone().lerp(a1, fraction), positionB = b0.clone().lerp(b1, fraction);
-        const normal = positionB.clone().sub(positionA).normalize();
         const velocityA = flightVelocity(a.event, beat, secondsPerBeat, walking);
         const velocityB = flightVelocity(b.event, beat, secondsPerBeat, walking);
+        const normal = positionB.clone().sub(positionA);
+        if (normal.lengthSq() > 1e-12) {
+          normal.normalize();
+        } else {
+          // Exact coincident contact: fall back to the closing velocity direction so a head-on hit is not dropped.
+          normal.copy(velocityA).sub(velocityB);
+          if (normal.lengthSq() > 1e-12) normal.normalize();
+          else normal.set(0, 1, 0);
+        }
         if (velocityB.clone().sub(velocityA).dot(normal) > -0.1) continue;
         const response = collisionVelocities(velocityA, velocityB, normal);
         if (!first || beat < first.beat) first = {

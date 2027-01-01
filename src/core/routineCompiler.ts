@@ -197,7 +197,10 @@ export class RoutineCompiler {
       .then((result) => {
         this.inFlight.delete(key);
         this.cache.set(key, result);
-        if (this.cache.size > CACHE_LIMIT) this.cache.clear();
+        if (this.cache.size > CACHE_LIMIT) {
+          const oldest = this.cache.keys().next().value;
+          if (oldest !== undefined) this.cache.delete(oldest);
+        }
         this.compiledListener?.(script, result);
         return result;
       })

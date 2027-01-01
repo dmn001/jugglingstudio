@@ -1,4 +1,5 @@
-import type { ThrowStyle } from "../core/types";
+import type { ParsedSiteswap, ThrowStyle } from "../core/types";
+import { minimalAsyncPeriod, patternSlots } from "../core/throwOverrides";
 import { currentPropType, effectiveDwellBeats } from "./trajectory";
 import { EARTH_GRAVITY_METRES_PER_SECOND_SQUARED } from "./physicalModel";
 
@@ -45,13 +46,23 @@ const CALIBRATED_CLUB_TEMPOS = new Map<string, number>([
   ["19", 240],
 ]);
 
-const CUSTOM_SETTINGS = new Map<string, any>();
+export type CustomPatternSettings = {
+  tempo?: number;
+  patternScale?: string;
+  crossingSpacing?: string;
+  dwellAdjustment?: string;
+  releaseWidth?: string;
+  catchWidth?: string;
+  outsideColumnWidth?: string;
+};
 
-export function saveCustomSettings(canonical: string, settings: any): void {
+const CUSTOM_SETTINGS = new Map<string, CustomPatternSettings>();
+
+export function saveCustomSettings(canonical: string, settings: CustomPatternSettings): void {
   CUSTOM_SETTINGS.set(canonical, settings);
 }
 
-export function getCustomSettings(canonical: string): any {
+export function getCustomSettings(canonical: string): CustomPatternSettings | undefined {
   return CUSTOM_SETTINGS.get(canonical);
 }
 
@@ -61,23 +72,27 @@ export function exportCustomTempos(): string {
 
 export function importCustomTempos(json: string): void {
   try {
-    const data = JSON.parse(json);
-    for (const [key, value] of Object.entries(data)) {
-      if (typeof value === "object") {
-        CUSTOM_SETTINGS.set(key, value);
-      } else if (typeof value === "number") {
+    const data: unknown = JSON.parse(json);
+    if (data === null || typeof data !== "object") return;
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      if (value !== null && typeof value === "object") {
+        CUSTOM_SETTINGS.set(key, value as CustomPatternSettings);
+      } else if (typeof value === "number" && Number.isFinite(value)) {
         CUSTOM_SETTINGS.set(key, { tempo: value });
       }
     }
-  } catch (e) {}
+  } catch (err) {
+    console.warn("Could not import custom tempos:", err);
+  }
 }
 
 export function canonicalRotation(values: number[]): string {
   if (values.length === 0) {
     return "";
   }
-  const rotations = values.map((_, offset) =>
-    values.slice(offset).concat(values.slice(0, offset)).join(""),
+  const encoded = values.map(v => v.toString(36));
+  const rotations = encoded.map((_, offset) =>
+    encoded.slice(offset).concat(encoded.slice(0, offset)).join(""),
   );
   return rotations.sort()[0];
 }
@@ -91,7 +106,9 @@ function estimateTempo(values: number[]): number {
   // Base estimation always runs against ball patterns + custom overrides
   const allKnown = new Map(CALIBRATED_PATTERN_TEMPOS);
   for (const [k, v] of CUSTOM_SETTINGS.entries()) {
-    allKnown.set(k, v);
+    if (typeof v.tempo === "number" && Number.isFinite(v.tempo)) {
+      allKnown.set(k, v.tempo);
+    }
   }
 
   let maxKnownH = 0;
@@ -228,15 +245,16 @@ export function defaultTempoForSiteswap(
     ? Math.round(heightLimitedCascadeTempo(tallest) * clubScale)
     : Math.round(defaultTempoForSiteswap([tallest], throwStyle) / Math.sqrt(1 + PATTERN_HEIGHT_ALLOWANCE));
 
-  // 2. Explicit calibrated club defaults (if clubs)
+  // 2. Explicit calibrated club defaults (if clubs); repeated periods like 55555 share 5's calibration.
+  const lookupKey = minimalAsyncPeriod(canonical) ?? canonical;
   if (isClub) {
-    const clubTempo = CALIBRATED_CLUB_TEMPOS.get(canonical);
+    const clubTempo = CALIBRATED_CLUB_TEMPOS.get(lookupKey);
     if (clubTempo !== undefined) return Math.max(Math.round(clubTempo * clubScale), heightLimit);
   }
 
   // 3. Explicit calibrated pattern defaults
   if (!isClub) {
-    const exact = CALIBRATED_PATTERN_TEMPOS.get(canonical);
+    const exact = CALIBRATED_PATTERN_TEMPOS.get(lookupKey);
     if (exact !== undefined) return Math.max(exact, heightLimit);
   }
 
@@ -258,4 +276,26 @@ export function defaultTempoForSiteswap(
   }
 
   return Math.max(estimated, heightLimit);
+}
+
+/**
+ * Default tempo for a pattern that may have per-slot style overrides: averages the
+ * pattern's default tempo across all non-zero throw slots so 1/5, 3/5, and 5/5
+ * backcrosses (or mixed styles on odd/even patterns like 645) blend smoothly.
+ */
+export function defaultTempoForPattern(
+  pattern: ParsedSiteswap,
+  baseStyle: ThrowStyle = "standard",
+): number {
+  const overrides = pattern.throwOverrides;
+  if (!overrides || Object.keys(overrides).length === 0) {
+    return defaultTempoForSiteswap(pattern.values, baseStyle);
+  }
+  const slots = patternSlots(pattern).filter(s => s.value > 0);
+  if (slots.length === 0) return defaultTempoForSiteswap(pattern.values, baseStyle);
+  const total = slots.reduce((sum, s) => {
+    const style = overrides[s.slot]?.style ?? baseStyle;
+    return sum + defaultTempoForSiteswap(pattern.values, style);
+  }, 0);
+  return Math.round(total / slots.length);
 }

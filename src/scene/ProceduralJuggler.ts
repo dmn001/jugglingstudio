@@ -87,8 +87,6 @@ const ALBERT_STRAIGHT_LEGS = 0.6;
 const ALBERT_CLUB_FAR_END = 0.45;
 /** The most a club backcross hand turns in one update, radians. */
 const MAX_BACKCROSS_HAND_TURN = 0.5;
-/** How far the wrist bends at a club backcross release, radians: nearly straight. */
-const BACKCROSS_CLUB_WRIST_FLEX = 0.0;
 /**
  * The grip axis in hand space: the club points mostly forward (Z), diagonally up
  * (X) across the palm, and firmly inward (Y) across the body.
@@ -1350,11 +1348,11 @@ export class ProceduralJuggler {
     );
     if (backcrossBlend > 0) {
       // Natural backcross grip: bend wrist so palm faces up/back, and club points horizontally across body.
-      // A club is thrown from a nearly straight wrist, so it leaves the hand angled out along the
+      // A club is thrown from a straight wrist, so it leaves the hand angled out along the
       // forearm across the back; bent as far as a ball hand is, the club hung straight down.
       wristAdjustment.slerp(
         new THREE.Quaternion().setFromEuler(isClub
-          ? new THREE.Euler(BACKCROSS_CLUB_WRIST_FLEX, arm.side * 0.12, arm.side * -1.3, "YXZ")
+          ? new THREE.Euler(0, arm.side * 0.12, arm.side * -1.3, "YXZ")
           : new THREE.Euler(0.9, arm.side * 0.4, arm.side * -1.3, "YXZ")),
         backcrossBlend
       );
@@ -1618,7 +1616,7 @@ export class ProceduralJuggler {
     arm.hand.group.position.copy(solution.wrist);
     // Flexion and palm rotation are local wrist movements layered on top of
     // the forearm alignment, rather than independent world-space rotations.
-    arm.hand.group.quaternion.copy(handOrientation); (arm as any).debugWristAdj = wristAdjustment;
+    arm.hand.group.quaternion.copy(handOrientation);
     this.setGrip(arm.hand, grip, arm.side);
   }
 

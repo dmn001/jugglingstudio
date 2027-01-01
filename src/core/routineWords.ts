@@ -5,6 +5,7 @@
  */
 import { CAMERA_WORD, parseCameraLine, routineLineError, stripRoutineComment } from "./buildRoutineScript";
 import { parseSiteswap } from "./parseSiteswap";
+import { extractThrowOverrides } from "./throwOverrides";
 import { validateSiteswap } from "./validateSiteswap";
 
 export type RoutineWordKind =
@@ -60,6 +61,12 @@ export function routineWords(rawLine: string): RoutineWord[] {
     const nameStart = start + camera[1].length;
     const nameEnd = nameStart + camera[2].length;
     add("camera", start, nameEnd + (camera[3]?.length ?? 0), nameStart, nameEnd);
+  }
+  const overrideSlice = extractThrowOverrides(camera ? line.slice(0, camera.index) : line);
+  if (overrideSlice) {
+    const rawSpan = line.slice(overrideSlice.start, overrideSlice.end);
+    const leadSpaces = rawSpan.length - rawSpan.trimStart().length;
+    add("style", overrideSlice.start + leadSpaces, overrideSlice.end);
   }
   for (const [kind, pattern] of WORDS) {
     for (const match of line.matchAll(pattern)) {

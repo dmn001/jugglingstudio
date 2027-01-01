@@ -240,6 +240,7 @@ export class JugglingRenderer {
   private readonly juggler = new ProceduralJuggler();
   private readonly resizeObserver: ResizeObserver;
   private resizeFrame: number | undefined;
+  private disposed = false;
   private renderWidth = 0;
   private renderHeight = 0;
   private renderPixelRatio = 0;
@@ -489,7 +490,12 @@ export class JugglingRenderer {
     canvas.addEventListener("dragstart", event => event.preventDefault());
     // A press and release in one place is a click on a prop; anything longer is moving the camera.
     let pressed: { id: number; x: number; y: number } | undefined;
+    let rightPressed: { x: number; y: number; prop: number | undefined } | undefined;
     canvas.addEventListener("pointerdown", event => {
+      if (event.button === 2) {
+        rightPressed = { x: event.clientX, y: event.clientY, prop: this.propAt(event.clientX, event.clientY) };
+        return;
+      }
       pressed = event.button === 0 && event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
       // Picked at the press: a prop in flight has moved on by the release.
       this.pressedProp = pressed && this.propAt(event.clientX, event.clientY);
@@ -501,6 +507,14 @@ export class JugglingRenderer {
         else if (this.pressedJuggler !== undefined) this.toggleChosenJuggler(this.pressedJuggler);
       }
       pressed = undefined;
+    });
+    canvas.addEventListener("contextmenu", event => {
+      const rp = rightPressed;
+      rightPressed = undefined;
+      if (!rp || rp.prop === undefined) return;
+      if (Math.hypot(event.clientX - rp.x, event.clientY - rp.y) >= CLICK_SLOP_PIXELS) return;
+      event.preventDefault();
+      this.onPropContextMenu?.(rp.prop, event.clientX, event.clientY);
     });
 
     canvas.addEventListener("pointerdown", event => {
@@ -555,7 +569,7 @@ export class JugglingRenderer {
     this.scene.add(this.juggler.group);
     this.resizeObserver = new ResizeObserver(() => this.scheduleResize());
     this.resizeObserver.observe(this.container);
-    window.addEventListener("resize", () => this.scheduleResize());
+    window.addEventListener("resize", this.scheduleResize);
     this.resize();
   }
 
@@ -1584,8 +1598,10 @@ export class JugglingRenderer {
     this.onLabelOrderChange?.(order);
   }
 
-  /** Called with the prop a viewer clicks on. */
+  /** Called with the prop a viewer left-clicks on (toggles persistent highlight). */
   public onPropClick?: (ballId: number) => void;
+  /** Called with the prop a viewer right-clicks on and the click's viewport coordinates. */
+  public onPropContextMenu?: (ballId: number, clientX: number, clientY: number) => void;
   private pressedProp?: number;
   private pressedJuggler?: number;
   /** The juggler a viewer clicked on in a group pattern, whose eyes POV looks through. */
@@ -1652,6 +1668,10 @@ export class JugglingRenderer {
     this.mirror?.toggleHighlight(ballId);
     if (!this.highlighted.delete(ballId)) this.highlighted.add(ballId);
     this.showHighlight(ballId);
+  }
+
+  public isHighlighted(ballId: number): boolean {
+    return this.highlighted.has(ballId);
   }
 
   private showHighlight(ballId: number): void {
@@ -3611,13 +3631,57 @@ export class JugglingRenderer {
     this.builtLocations.delete("conference-room");
     if (this.location === "conference-room") this.applyLocation();
     old.environment.dispose();
-    old.scene.group.traverse(node => {
-      if (!(node instanceof THREE.Mesh)) return;
-      // A batched crowd also holds its matrices and colours in textures of its own.
-      if (node instanceof THREE.BatchedMesh) node.dispose();
-      else node.geometry.dispose();
-      for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
+    JugglingRenderer.disposeObjectTree(old.scene.group);
+  }
+
+  private static readonly MATERIAL_TEXTURE_KEYS = [
+    "map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap", "alphaMap", "bumpMap", "envMap",
+  ] as const;
+
+  private static disposeMaterial(material: THREE.Material): void {
+    const record = material as unknown as Record<string, unknown>;
+    for (const key of JugglingRenderer.MATERIAL_TEXTURE_KEYS) {
+      const texture = record[key];
+      if (texture instanceof THREE.Texture) texture.dispose();
+    }
+    material.dispose();
+  }
+
+  private static disposeObjectTree(root: THREE.Object3D): void {
+    root.traverse(node => {
+      if (node instanceof THREE.Mesh || node instanceof THREE.Line || node instanceof THREE.Points) {
+        if (node instanceof THREE.BatchedMesh) node.dispose();
+        else node.geometry?.dispose();
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        for (const material of materials) {
+          if (material) JugglingRenderer.disposeMaterial(material);
+        }
+      }
     });
+  }
+
+  /** Frees the WebGL context, DOM canvas, observers, and GPU resources owned by this renderer. */
+  public dispose(): void {
+    this.disposed = true;
+    window.removeEventListener("resize", this.scheduleResize);
+    this.endExport();
+    this.resizeObserver.disconnect();
+    this.controls.dispose();
+    this.lightingComposer?.dispose();
+    this.lightingComposer = undefined;
+    if (this.inProgress) {
+      this.inProgress.environment?.dispose();
+      this.inProgress = undefined;
+    }
+    for (const built of this.builtLocations.values()) {
+      built.environment.dispose();
+      JugglingRenderer.disposeObjectTree(built.scene.group);
+    }
+    this.builtLocations.clear();
+    JugglingRenderer.disposeObjectTree(this.scene);
+    this.scene.clear();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
   }
 
   public getCrowdDensity(): CrowdDensity {
@@ -4204,16 +4268,16 @@ export class JugglingRenderer {
     this.scene.add(this.skyLight);
   }
 
-  private scheduleResize(): void {
-    if (this.resizeFrame !== undefined) return;
+  private readonly scheduleResize = (): void => {
+    if (this.disposed || this.resizeFrame !== undefined) return;
     this.resizeFrame = requestAnimationFrame(() => {
       this.resizeFrame = undefined;
-      this.resize();
+      if (!this.disposed) this.resize();
     });
     // Fallback for Chrome on Windows 11 where the final maximize dimensions
     // might settle slightly after the first animation frame.
     setTimeout(() => {
-      if (this.resizeFrame === undefined) {
+      if (!this.disposed && this.resizeFrame === undefined) {
         this.resize();
       }
     }, 150);

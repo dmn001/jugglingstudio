@@ -1,3 +1,4 @@
+import { lcgRandom as seededRandom } from "../core/math";
 import { finish, sliceUsed, type Build } from "./buildSteps";
 import { leafMaterial, leafyLumps } from "./scenery";
 import * as THREE from "three";
@@ -1389,10 +1390,4 @@ function poolTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
+

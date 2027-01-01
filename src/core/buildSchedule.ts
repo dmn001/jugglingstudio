@@ -1,4 +1,5 @@
 import { markCrossingPairs } from "./crossingPairs";
+import { resolveOutsideOverride } from "./throwOverrides";
 import type { Hand, ParsedSiteswap, Schedule, ThrowEvent } from "./types";
 import { validateSiteswap } from "./validateSiteswap";
 
@@ -27,10 +28,13 @@ export function halfShowerHighValue(pattern: ParsedSiteswap): number | undefined
  * position when the pattern names one (outsideIndexes), otherwise by its value.
  */
 export function isOutsideSlot(pattern: ParsedSiteswap, index: number, value: number): boolean {
-  if (pattern.outsideIndexes !== undefined) {
-    return pattern.outsideIndexes.includes(index % pattern.values.length);
-  }
-  return outsideThrowValues(pattern).includes(value);
+  const slot = pattern.synchronousPairs
+    ? modulo(index, pattern.synchronousPairs.length * 2)
+    : modulo(index, pattern.values.length);
+  const defaultOutside = pattern.outsideIndexes !== undefined
+    ? pattern.outsideIndexes.includes(modulo(index, pattern.values.length))
+    : outsideThrowValues(pattern).includes(value);
+  return resolveOutsideOverride(pattern.throwOverrides?.[slot], defaultOutside);
 }
 
 /**
@@ -94,7 +98,6 @@ export function buildSchedule(
   }
 
   const maxThrow = Math.max(...pattern.values);
-  const outsideValues = outsideThrowValues(pattern);
   const fountainValues = fountainThrowValues(pattern);
 
   const warmupBeats = options.warmupBeats ?? Math.max(
@@ -122,6 +125,7 @@ export function buildSchedule(
     value: number,
     sourceHand: Hand,
     destinationHand: Hand,
+    patternIndex: number,
     cross = false,
   ): void => {
     const arrivingBall = arrivals.get(`${beat}:${sourceHand}`);
@@ -138,6 +142,16 @@ export function buildSchedule(
       throw new Error(`Internal schedule collision in the ${destinationHand} hand at beat ${catchBeat}.`);
     }
     arrivals.set(catchKey, ballId);
+    const slot = modulo(patternIndex, pattern.values.length);
+    const override = pattern.throwOverrides?.[slot];
+    const defaultOutside = pattern.outsideIndexes !== undefined
+      ? pattern.outsideIndexes.includes(modulo(slot, pattern.values.length))
+      : outsideThrowValues(pattern).includes(value);
+    const outside = isOutsideSlot(pattern, slot, value);
+    // An even throw normally routed to the outside column (like 6 in 645) crosses right
+    // through the crossing throws when forced inside; step it 11 cm forward so two 53 cm
+    // clubs never clip bodies or handles in the same plane.
+    const insideLaneOffset = override?.path === "inside" && defaultOutside ? 0.11 : undefined;
     events.push({
       beat,
       value,
@@ -145,22 +159,26 @@ export function buildSchedule(
       destinationHand,
       ballId,
       catchBeat,
+      patternSlot: slot,
+      patternIndex,
       ...(cross ? { cross: true } : {}),
       synchronous,
-      ...(outsideValues.includes(value) ? { outside: true } : {}),
+      ...(outside ? { outside: true } : {}),
+      ...(insideLaneOffset !== undefined ? { depthOffset: insideLaneOffset } : {}),
       ...(fountainValues.includes(value) ? { fountain: true } : {}),
+      ...(override?.style ? { style: override.style, customStyle: true as const } : {}),
+      ...(override?.spin !== undefined ? { spin: override.spin } : {}),
     });
   };
 
   if (pattern.synchronousPairs) {
     for (let beat = firstBeat; beat <= finalBeat; beat += 2) {
       const pairIndex = coldStart ? (beat - firstBeat) / 2 : beat / 2;
-      const pair = pattern.synchronousPairs[
-        modulo(pairIndex, pattern.synchronousPairs.length)
-      ];
-      for (const [sourceHand, specification] of [
-        ["right", pair.right],
-        ["left", pair.left],
+      const wrappedPair = modulo(pairIndex, pattern.synchronousPairs.length);
+      const pair = pattern.synchronousPairs[wrappedPair];
+      for (const [handOffset, sourceHand, specification] of [
+        [1, "right", pair.right],
+        [0, "left", pair.left],
       ] as const) {
         if (options.throwsCount !== undefined && events.length >= options.throwsCount) break;
         const destinationHand = specification.cross
@@ -171,6 +189,7 @@ export function buildSchedule(
           specification.value,
           sourceHand,
           destinationHand,
+          pairIndex * 2 + handOffset,
           specification.cross,
         );
       }
@@ -181,7 +200,7 @@ export function buildSchedule(
       if (options.throwsCount !== undefined && events.length >= options.throwsCount) break;
       const patternBeat = coldStart ? beat - firstBeat : beat;
       const value = pattern.values[modulo(patternBeat, pattern.values.length)];
-      appendThrow(beat, value, handAtBeat(beat), handAtBeat(beat + value));
+      appendThrow(beat, value, handAtBeat(beat), handAtBeat(beat + value), patternBeat);
     }
   }
 
@@ -261,6 +280,12 @@ export function buildSchedule(
       ballEvents[index].nextDestinationHand =
         ballEvents[index + 1].destinationHand;
       ballEvents[index].nextCross = ballEvents[index + 1].cross;
+      if (ballEvents[index + 1].style !== undefined) {
+        ballEvents[index].nextStyle = ballEvents[index + 1].style;
+      }
+      if (ballEvents[index].depthOffset !== undefined || ballEvents[index + 1].depthOffset !== undefined) {
+        ballEvents[index].nextDepthOffset = ballEvents[index + 1].depthOffset ?? 0;
+      }
     }
   }
 

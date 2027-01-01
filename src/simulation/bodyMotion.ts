@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { minimumJerk as easeInOut, mulberry32 as seededRandom } from "../core/math";
 import type { ThrowEvent } from "../core/types";
 import { flightProgress, isBallInHand, sampleThrow, throwContactBeat, throwReleaseBeat } from "./trajectory";
 
@@ -29,18 +30,8 @@ export function setRoamBounds(bounds: RoamBounds): void {
   // The stroll is planned for the floor it is on, so a new floor is a new stroll.
   strollLegs.length = 0;
   strollRandom = seededRandom(STROLL_SEED);
-}
-
-/** A repeatable random number source: the same seed gives the same numbers in [0, 1). */
-function seededRandom(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  adjustmentSteps.length = 0;
+  nextAdjustmentRandom = seededRandom(ADJUSTMENT_SEED);
 }
 
 /** Selects the path that walkingRoot and walkingFoot follow. */
@@ -121,11 +112,6 @@ function pathRoot(beat: number, target: THREE.Vector3): THREE.Vector3 {
     default:
       return strollRoot(beat, target);
   }
-}
-
-/** The quintic ease every step and leg moves by: no speed and no acceleration at either end. */
-function easeInOut(progress: number): number {
-  return progress ** 3 * (10 - 15 * progress + 6 * progress ** 2);
 }
 
 /**
@@ -227,8 +213,9 @@ type AdjustmentStep = { startBeat: number; from: THREE.Vector3; to: THREE.Vector
 
 const ADJUSTMENT_STEP_BEATS = 3.5;
 const ADJUSTMENT_RANGE = 0.35;
+const ADJUSTMENT_SEED = 0x2f6b3c1d;
 const adjustmentSteps: AdjustmentStep[] = [];
-const nextAdjustmentRandom = seededRandom(0x2f6b3c1d);
+let nextAdjustmentRandom = seededRandom(ADJUSTMENT_SEED);
 
 /** Extends the step sequence until it covers the given beat. */
 function planAdjustmentsUntil(beat: number): void {

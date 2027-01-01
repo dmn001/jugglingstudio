@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Hand, ThrowStyle } from "../core/types";
 
-export type SpinOverride = "auto" | 0 | 1 | 2 | 3;
+export type SpinOverride = "auto" | 0 | 1 | 2 | 3 | 4 | 5;
 let globalSpinOverride: SpinOverride = "auto";
 
 export function setGlobalSpinOverride(spins: SpinOverride) {

@@ -6,7 +6,6 @@ import {
   turnPresetForId,
   turnPresetsForBallCount,
 } from "./core/buildFiveUp360";
-import { presetGroups } from "./core/presets";
 import { shiftSiteswap } from "./core/shiftSiteswap";
 import { splitSiteswapSequence } from "./core/splitSiteswapSequence";
 import "./style.css";
@@ -16,7 +15,37 @@ import {
   JugglingMusic,
   MUSIC_THEME_LABELS,
 } from "./audio/JugglingMusic";
-import { buildSchedule } from "./core/buildSchedule";
+import { buildSchedule, isOutsideSlot } from "./core/buildSchedule";
+import { escapeHtml } from "./core/math";
+import {
+  loadSavedPatterns,
+  removeSavedPattern,
+  SAVED_PATTERNS_SORT_KEY,
+  SAVED_PATTERNS_STORAGE_KEY,
+  saveSavedPatterns,
+  savedPatternKey,
+  sortSavedPatterns,
+  toggleSavedPattern,
+  type SavedPattern,
+  type SavedPatternSort,
+} from "./core/savedPatterns";
+import {
+  extractThrowOverrides,
+  formatPatternWithOverrides,
+  formatThrowOverrides,
+  minimalAsyncPeriod,
+  parseSiteswapWithOverrides,
+  patternSlots,
+  replaceLineThrowOverrides,
+  slotOfThrow,
+  splitOverrides,
+  splitPatternForConfig,
+  unsplitOverrides,
+  withRunningOverrides,
+} from "./core/throwOverrides";
+import { renderAppTemplate } from "./ui/appTemplate";
+import { ThrowPopover } from "./ui/throwPopover";
+import { eventAtBeat, eventDwellBeats, refreshNextStyles, throwReleaseBeat } from "./simulation/trajectory";
 import { buildChainedSchedule } from "./core/buildChainedSchedule";
 import { routineCompetence, routineErrorLineIndices, type RoutineCameraId, type RoutineCameraSwitch, type RoutineScriptResult } from "./core/buildRoutineScript";
 import { applyRoutineAutocomplete, routineAutocompleteSuggestions, routineClickSuggestions, type AutocompleteResult } from "./core/routineAutocomplete";
@@ -35,7 +64,6 @@ import {
 import { ROUTINES_STORAGE_KEY, RoutineStore, type RoutineChanges } from "./core/routineStore";
 import { requestCheckedRoutine, routineProblem } from "./core/aiRoutine";
 import shippedRoutinesText from "./routines.json?raw";
-import { buildTransitionRoutine } from "./core/buildTransitionRoutine";
 import { actCompileSettings, routineBuildKey, RoutineCompiler, type RoutineActSettings } from "./core/routineCompiler";
 import { readyRoutineId, textHash, unpackRoutine } from "./core/readyRoutine";
 import readyRoutines from "virtual:ready-routines";
@@ -50,7 +78,7 @@ import { isCrowdDensity, isLocation, LOCATION_IDS, LOCATION_LABELS, type CrowdDe
 import { setOutsideColumnWidth, setPatternScale, setCrossingSpacing, setDwellAdjustment, setReleaseWidth, setCatchWidth, setMillsDepth, liveFit, runningThrowStyle, USUAL_FIT } from "./simulation/trajectory";
 import { Vector3 } from "three";
 import type { CameraView } from "./scene/JugglingRenderer";
-import { defaultTempoForSiteswap, saveCustomSettings, getCustomSettings, exportCustomTempos, importCustomTempos, canonicalRotation } from "./simulation/defaultTempo";
+import { defaultTempoForPattern, saveCustomSettings, getCustomSettings, exportCustomTempos, importCustomTempos, canonicalRotation } from "./simulation/defaultTempo";
 import { SimulationClock } from "./simulation/SimulationClock";
 import type { MovementPath } from "./simulation/bodyMotion";
 import { randomRoutineScript } from "./core/randomRoutine";
@@ -104,593 +132,7 @@ await new Promise<void>(resolve => {
   setTimeout(resolve, 500);
 });
 
-document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
-  <main class="app-shell">
-    <div id="menu-overlay" class="menu-overlay"></div>
-    <section class="control-panel" aria-label="Juggling controls">
-      <div class="panel-header">
-        <button type="button" id="panel-menu-toggle" class="panel-menu-toggle" aria-label="Hide controls" aria-expanded="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true">
-            <path d="M3 12h18M3 6h18M3 18h18" />
-          </svg>
-        </button>
-        <h1>Juggling Studio</h1>
-        <button type="button" id="sidebar-theme-toggle" class="sidebar-theme-toggle" aria-label="Switch to light mode" title="Switch to light mode">💡</button>
-        <details class="notation-info">
-          <summary aria-label="Pattern notation help" title="Pattern notation">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5" /><path d="M12 11.2v5.2" /><path d="M12 7.5h.01" /></svg>
-          </summary>
-          <div class="notation-popover">
-            <p>Use digits and letters (<code>a=10, b=11, …, z=35</code>), e.g. <code>db97531</code> (7 objects), or synchronous pairs such as <code>(4,4)</code>. Add <code>x</code> to cross a synchronous throw and <code>*</code> to mirror a pair. A 2 is shown as a hold.</p>
-          </div>
-        </details>
-      </div>
-
-      <div class="playback-bar" role="group" aria-label="Playback">
-        <div class="transport">
-          <button type="button" id="play-pause" class="primary" title="Play or pause (Space)">Pause</button>
-          <button type="button" id="restart">Restart</button>
-          <button type="button" id="sound-toggle" class="icon-toggle" aria-label="Mute sound" aria-pressed="false" title="Sound on: click to mute">🔊</button>
-          <select id="speed" aria-label="Playback speed" title="Playback speed">
-            <option value="0.1">0.1×</option>
-            <option value="0.25">0.25×</option>
-            <option value="0.5">0.5×</option>
-            <option value="1" selected>1×</option>
-            <option value="1.5">1.5×</option>
-            <option value="2">2×</option>
-          </select>
-        </div>
-        <div id="interactive-transport" class="transport" style="display:none" aria-label="Interactive juggling controls">
-          <button type="button" id="start-juggling" class="primary">Start Juggling</button>
-          <button type="button" id="stop-juggling">Stop Juggling</button>
-          <button type="button" id="reset-juggling">Reset</button>
-        </div>
-        <dl class="stats">
-          <div><dt id="prop-count-label">Objects</dt><dd id="ball-count">—</dd></div>
-          <div><dt id="time-label">Beat</dt><dd id="beat">0.00</dd></div>
-          <div><dt>Period</dt><dd id="period">—</dd></div>
-        </dl>
-      </div>
-
-      <div id="message" class="message" role="status"></div>
-
-      <section class="panel-section" aria-labelledby="pattern-heading">
-        <h2 class="panel-heading" id="pattern-heading">Pattern</h2>
-        <form id="pattern-form">
-          <label for="pattern" id="pattern-input-label">Siteswap</label>
-          <div class="input-row">
-            <input id="pattern" name="pattern" value="${escapeHtml(queryPattern)}" inputmode="text" autocomplete="off" spellcheck="false" />
-            <button type="submit" class="primary">Run</button>
-          </div>
-        </form>
-
-        <div class="prop-row" role="group" aria-label="Juggling prop selection" data-procedural-control>
-          <label for="prop-type" class="prop-inline-label">Prop</label>
-          <select id="prop-type">
-            <option value="ball">Balls</option>
-            <option value="club" selected>Clubs</option>
-            <option value="ring">Rings</option>
-          </select>
-          <select id="club-spin" aria-label="Club spins">
-            <option value="auto">Auto Spins</option>
-            <option value="0">Flats</option>
-            <option value="1">Singles</option>
-            <option value="2">Doubles</option>
-            <option value="3">Triples</option>
-          </select>
-          <label for="prop-color" id="prop-color-control" hidden>
-            <span id="prop-color-label" class="visually-hidden">Prop colour</span>
-            <input type="color" id="prop-color" value="#cc2222" aria-label="Prop colour" />
-          </label>
-        </div>
-        <output id="imported-prop-summary" class="prop-summary" hidden></output>
-        <div class="catalogue-exit" data-imported-control hidden>
-          <p id="catalogue-note" class="control-note"></p>
-          <button type="submit" form="pattern-form" id="leave-catalogue" class="primary">← Back to siteswaps</button>
-        </div>
-
-        <div class="field-grid" data-procedural-control>
-          <label for="throw-style">Throw style</label>
-          <select id="throw-style" title="Backcrosses, overheads, Mills Mess and body throws (Alberts, and Treblas in reverse) apply to throws of 3 or higher. Holds and quick passes stay standard."><option value="standard">Standard</option><option value="backcross">Backcrosses</option><option value="overhead">Overhead throws</option><option value="millsMess">Mills Mess</option><option value="albert">Body throws</option><option value="trebla">Reverse body throws</option></select>
-          <label for="movement">Movement</label>
-          <select id="movement" title="Changing this restarts the pattern."><option value="standing">Standing</option><option value="adjust">Small adjustment steps</option><option value="stroll">Stroll round the floor</option></select>
-        </div>
-
-        <div id="routine-options" hidden>
-          <label for="routine-cycles">Target pattern cycles</label>
-          <select id="routine-cycles"><option value="2">2 cycles</option><option value="4" selected>4 cycles</option><option value="8">8 cycles</option><option value="16">16 cycles</option></select>
-          <p class="control-note">Starts in the default pattern for this object count and rhythm, connects to your siteswap, then returns without collecting.</p>
-        </div>
-        <label id="collect-throws-label" style="display:none">Required catches:&nbsp;<output id="collect-throws-output">—</output> <span id="collect-prop-multiplier">(2× objects)</span></label>
-
-        <div data-procedural-control class="turn-library" title="Right hand first · clockwise on the right foot · continues your current pattern and camera view.">
-          <label for="turn-preset">Turn</label>
-          <select id="turn-preset" aria-label="Turn move"></select>
-          <button type="button" id="run-turn" class="primary">Run turn</button>
-          <span id="turn-info" hidden></span>
-        </div>
-        <div data-procedural-control class="turn-library" role="group" aria-label="Number of props">
-          <span class="shift-label">Props</span>
-          <button type="button" data-shift="-2">−2</button>
-          <button type="button" data-shift="2">+2</button>
-          <span id="shift-next"></span>
-        </div>
-
-        <details class="library" data-section="presets"><summary>Pattern presets</summary><div class="presets" aria-label="Pattern presets">
-          ${presetGroups.map((group, index) => `
-            <details class="preset-group" ${index === 0 ? "open" : ""}>
-              <summary><span data-prop-group-label="${group.label}">${group.label}</span> <small>${group.patterns.length}</small></summary>
-              <div>${group.patterns.map((preset) => `<button type="button" data-pattern="${preset}">${preset}</button>`).join("")}</div>
-            </details>
-          `).join("")}
-        </div></details>
-
-        <details class="library" id="jlab-library" data-section="catalogue">
-          <summary>Juggling Lab catalogue</summary>
-          <label for="jlab-search">Find a pattern</label>
-          <input id="jlab-search" type="search" placeholder="423, half shower, passing…" />
-          <label for="jlab-collection">Collection</label>
-          <select id="jlab-collection">
-            <option value="">All collections</option>
-          </select>
-          <label for="jlab-pattern">Pattern</label>
-          <select id="jlab-pattern" size="6" aria-label="Juggling Lab patterns"></select>
-          <div class="button-row">
-            <button id="jlab-prev" type="button" aria-label="Previous pattern" disabled>Previous</button>
-            <button id="jlab-next" type="button" aria-label="Next pattern" disabled>Next</button>
-            <button id="jlab-run" type="button" class="primary grow" disabled>Run selected</button>
-          </div>
-          <p id="jlab-info" class="control-note" role="status">Loading catalogue…</p>
-          <p class="control-note">To watch a pattern in slow motion, lower the playback speed at the top.</p>
-        </details>
-      </section>
-
-      <details class="panel-section" data-section="routine" data-procedural-control open>
-        <summary class="panel-heading">Routine</summary>
-        <details class="library ai-routine" data-section="ai">
-          <summary>AI routine prompt</summary>
-          <select id="ai-routine-provider" class="ai-routine-provider" aria-label="AI provider" hidden>
-            <option value="workers-ai">Workers AI</option>
-            <option value="deepseek">DeepSeek</option>
-          </select>
-          <textarea id="ai-routine-prompt" aria-label="AI routine prompt" rows="3" placeholder="e.g. 5 clubs, backcrosses, 360 into gym, singles" autocomplete="off"></textarea>
-          <div class="ai-routine-actions">
-            <button type="button" id="ai-routine-generate" class="primary" title="Generate a routine script from your prompt and play it">Generate</button>
-            <button type="button" id="ai-routine-copy" title="Copy the full routine spec + your prompt to paste into ChatGPT, Claude, or Gemini">Copy prompt</button>
-          </div>
-          <p id="ai-routine-status" class="ai-routine-status" role="status" hidden></p>
-        </details>
-        <label for="routine-select" title="Your saved routines first, then the built-in ones grouped by object count. Built-in routines are read-only: Save keeps an edit under a name of your own.">Routines</label>
-        <div class="routine-picker">
-          <select id="routine-select" title="Your saved routines first, then the built-in ones grouped by object count. Built-in routines are read-only: Save keeps an edit under a name of your own.">
-            <option value="">-- New Routine --</option>
-          </select>
-          <span id="routine-edited" hidden title="Edited since it was saved - press Save to keep the change">*</span>
-          <input type="file" id="import-routines" accept=".json,application/json" style="display:none" />
-        </div>
-        <div class="button-row">
-          <button type="button" id="play-routine" class="primary grow">Play Routine</button>
-          <button type="button" id="pause-routine" class="grow" hidden>Pause</button>
-        </div>
-        <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; align-items: center; display: none;" id="routine-timeline-container">
-          <div class="routine-scrub">
-            <input type="range" id="routine-timeline" min="0" max="100" value="0" step="0.1" aria-label="Routine position" />
-            <div id="routine-ticks" class="routine-ticks" aria-hidden="true"></div>
-            <div id="routine-tick-name" class="routine-tick-name" aria-hidden="true" hidden></div>
-          </div>
-          <span id="routine-length" class="routine-length" title="How long the routine runs: every line runs at its own tempo"></span>
-        </div>
-        <div class="button-row routine-steps">
-          <button type="button" id="routine-prev" aria-label="Previous routine">Previous</button>
-          <button type="button" id="routine-next" aria-label="Next routine">Next</button>
-          <button type="button" id="new-routine" class="routine-icon" title="New routine: empty the script box and start again" aria-label="New routine"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
-          <button type="button" id="save-routine" class="routine-icon" title="Save routine" aria-label="Save routine"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3z" /><path d="M8 3v5h7V3" /><path d="M8 21v-6h8v6" /></svg></button>
-          <details class="more-menu">
-            <summary aria-label="More routine actions" title="More routine actions">⋯</summary>
-            <div class="more-menu-items" role="menu">
-              <button type="button" id="save-as-routine" role="menuitem" title="Store the script box under another name, leaving the routine it came from as it is" aria-label="Save the routine under another name">Save as…</button>
-              <button type="button" id="rename-routine" role="menuitem" title="Rename the selected routine" aria-label="Rename the selected routine">Rename…</button>
-              <button type="button" id="import-routines-btn" role="menuitem" title="Read routines from a JSON file">Import from file…</button>
-              <button type="button" id="export-routines" role="menuitem" title="Download every saved routine as JSON">Export all to file</button>
-              <button type="button" id="delete-routine" role="menuitem" class="danger" title="Delete the selected routine">Delete routine</button>
-            </div>
-          </details>
-        </div>
-        <div id="script-home">
-        <div id="script-panel">
-        <div id="routine-message" class="message" role="status" hidden></div>
-        <div class="script-head">
-          <label for="routine-editor">Routine script</label>
-          <button type="button" id="random-routine" title="Make up a routine: random patterns, prop, place and cameras. It goes in the script box, so you can edit, save or share it">Random</button>
-          <button type="button" id="script-pop-out" title="Edit the script in a window you can move and resize">Pop out</button>
-        </div>
-        <div class="routine-script">
-          <div id="routine-highlighter" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0.5rem 0.5rem 3rem; font-family: monospace; font-size: 0.78rem; line-height: 1.4; color: transparent; pointer-events: none; overflow: hidden; white-space: pre; border: 1px solid transparent; box-sizing: border-box; border-radius: 8px;"></div>
-          <textarea id="routine-editor" rows="6" placeholder="e.g.&#10;club&#10;7&#10;7 backcrosses&#10;7 360&#10;7 normal throws&#10;stop"></textarea>
-          <div id="routine-autocomplete" class="routine-autocomplete" role="listbox" hidden></div>
-        </div>
-        <div class="button-row">
-          <button type="button" id="routine-auto-camera" class="grow" title="Add automatic camera changes to the script, replacing any already there">Auto camera</button>
-          <button type="button" id="routine-smooth-cameras" class="grow" title="Make every camera line move smoothly, or cut again if they all already do (orbit, pov and drone always cut)">Smooth cameras</button>
-          <button type="button" id="routine-share" class="grow" title="Copy a link that opens this routine">Share</button>
-        </div>
-        </div>
-        </div>
-        <label for="trick-list-toggle" class="check-row" title="List each routine line over the video as it lands">
-          <input type="checkbox" id="trick-list-toggle" />
-          <span>Show the trick list</span>
-        </label>
-      </details>
-
-      <details class="panel-section" data-section="export">
-        <summary class="panel-heading">Export video</summary>
-        <div data-procedural-control>
-          <p class="control-note">Renders the routine script to an H.264 MP4 at 60 fps.</p>
-          <div class="field-grid">
-            <label for="export-resolution">Size</label>
-            <div class="field-pair">
-              <select id="export-resolution" title="Export resolution">
-                <option value="1920">1080p</option>
-                <option value="2560">1440p</option>
-                <option value="3840" selected>4K UHD</option>
-              </select>
-              <select id="export-orientation" title="Export orientation">
-                <option value="landscape" selected>Landscape</option>
-                <option value="vertical">Vertical</option>
-              </select>
-            </div>
-            <label for="export-camera">Camera</label>
-            <select id="export-camera" title="Camera used for the export, independent of the view you are watching">
-              <option value="current">Current view</option>
-              <option value="auto">Auto shot</option>
-              <option value="front" selected>Front</option>
-              <option value="back">Back</option>
-              <option value="side">Side</option>
-              <option value="three-quarter">¾ view</option>
-              <option value="wide">Wide</option>
-              <option value="orbit">Orbit</option>
-              <option value="orbit-2">Orbit 2</option>
-              <option value="drone">Drone</option>
-              <option value="first-person">POV</option>
-            </select>
-            <label for="export-use-script-cameras" id="export-use-script-cameras-row" class="check-row" style="grid-column: 1 / -1; margin-top: 0;" hidden title="Use the routine script's own camera lines during export. Choosing another camera above unchecks this so that camera is used for the whole video.">
-              <input type="checkbox" id="export-use-script-cameras" checked />
-              <span id="export-use-script-cameras-label">Use script cameras</span>
-            </label>
-            <label for="second-view">Second view</label>
-            <select id="second-view" title="Show a second camera view beside the first, on the stage and in an export">
-              <option value="" selected>None</option>
-              <option value="front">Front</option>
-              <option value="back">Back</option>
-              <option value="side">Side</option>
-              <option value="three-quarter">¾ view</option>
-              <option value="wide">Wide</option>
-              <option value="orbit">Orbit</option>
-              <option value="orbit-2">Orbit 2</option>
-            </select>
-          </div>
-          <label for="burn-in-tricks" class="check-row" title="Draw the trick list and the catch count into the exported file, sized for the frame's own shape. The stage's own overlay is not affected.">
-            <input type="checkbox" id="burn-in-tricks" checked />
-            <span>Draw trick list in the video (slower)</span>
-          </label>
-          <label for="export-labels" class="check-row" title="Show each throw's siteswap number beside its prop in the exported file, whether or not the stage's Labels button is on.">
-            <input type="checkbox" id="export-labels" />
-            <span>Show throw labels in the video</span>
-          </label>
-          <label for="export-paths" class="check-row" title="Show the props' flight paths in the exported file, whether or not the stage's Paths button is on. With the stage's Paths on Remaining, the file also shows only the part still to fly.">
-            <input type="checkbox" id="export-paths" />
-            <span>Show flight paths in the video</span>
-          </label>
-          <button type="button" id="export-video" class="wide" title="Render the routine script to an H.264 MP4 at 60 fps">Export routine video</button>
-        </div>
-        <div data-imported-control hidden>
-          <p class="control-note">Renders this catalogue pattern to an H.264 MP4 at 60 fps, ending on a whole loop.</p>
-          <div class="field-grid">
-            <label for="short-resolution">Size</label>
-            <div class="field-pair">
-              <select id="short-resolution" title="Export resolution, long side first" disabled>
-                <option value="1920" selected>1080p</option>
-                <option value="2560">1440p</option>
-                <option value="3840">4K UHD</option>
-              </select>
-              <select id="short-orientation" title="Portrait 9:16 for a YouTube Short, landscape 16:9 for a pattern that reads wide" disabled>
-                <option value="vertical" selected>Portrait</option>
-                <option value="landscape">Landscape</option>
-              </select>
-            </div>
-            <label for="short-camera">Camera</label>
-            <select id="short-camera" title="Camera used for the export, independent of the view you are watching. Current view takes the angle and zoom on the stage; Orbit, Drone and POV keep their own motion" disabled>
-              <option value="current" selected>Current view</option>
-              <option value="front">Front</option>
-              <option value="back">Back</option>
-              <option value="side">Side</option>
-              <option value="three-quarter">¾ view</option>
-              <option value="wide">Wide</option>
-              <option value="orbit">Orbit</option>
-              <option value="orbit-2">Orbit 2</option>
-              <option value="drone">Drone</option>
-              <option value="first-person">POV</option>
-            </select>
-            <label for="short-duration">Length</label>
-            <select id="short-duration" title="Target length; the export ends on the pattern's own colour cycle, so it runs just over this and can be repeated with no colour swap" disabled>
-              <option value="15">15 s+</option>
-              <option value="30" selected>30 s+</option>
-              <option value="60">60 s+</option>
-            </select>
-          </div>
-          <button id="export-short" type="button" class="wide" title="Render this pattern to an H.264 MP4 at 60 fps, ending on a whole loop of the pattern" disabled>Export pattern video</button>
-        </div>
-      </details>
-
-      <details class="panel-section" data-section="display">
-        <summary class="panel-heading">Display</summary>
-        <label for="location">Location</label>
-        <select id="location" title="The place the routine is filmed in. Every location is drawn in code, and the choice applies to exports too.">
-          ${LOCATION_IDS.map(id => `<option value="${id}"${id === "lawn" ? " selected" : ""}>${LOCATION_LABELS[id]}</option>`).join("")}
-        </select>
-        <label for="crowd-density" hidden>Conference audience</label>
-        <select id="crowd-density" hidden title="How full the conference room's audience is: about 65, 130 or 260 people. A fuller room costs more to draw. Applies to exports too.">
-          <option value="low">Low (about 65)</option>
-          <option value="medium">Medium (about 130)</option>
-          <option value="high" selected>High (about 260)</option>
-        </select>
-        <label for="full-shadows" class="check-row" title="Sharper shadows on the ground. Turn off if the app runs slowly. Applies to exports too.">
-          <input type="checkbox" id="full-shadows" checked />
-          <span>Full-resolution shadows</span>
-        </label>
-        <label for="preload-on-launch" class="check-row" title="Build all other environments straight away when the page loads, instead of waiting 10 s for idle.">
-          <input type="checkbox" id="preload-on-launch" />
-          <span>Preload all environments on launch</span>
-        </label>
-      </details>
-
-      <details class="panel-section" data-section="sound">
-        <summary class="panel-heading">Sound &amp; music</summary>
-        <label for="volume">Juggling sounds:&nbsp;<output id="volume-output">100%</output></label>
-        <input id="volume" type="range" min="0" max="100" value="100" />
-        <label for="headphones-3d" class="check-row" title="Binaural 3D sound: each catch, throw and bounce is heard from where it happens, in front, behind, above or below, as the camera sees it. Best on headphones; leave off for speakers. Exports use the same setting.">
-          <input type="checkbox" id="headphones-3d" />
-          <span>Headphones (3D sound)</span>
-        </label>
-        <label for="ambience-volume" title="The sound of the place, while the routine plays: wind and birdsong on the lawn, waves and gulls on the beach, the city on the rooftop, a quiet audience in the conference room. 0 turns it off. Exports include it.">Ambient sound:&nbsp;<output id="ambience-volume-output">60%</output></label>
-        <input id="ambience-volume" type="range" min="0" max="100" value="60" />
-        <div data-procedural-control>
-        <label for="music-enabled" class="check-row">
-          <input type="checkbox" id="music-enabled" />
-          <span>Procedural music</span>
-        </label>
-        <label for="music-volume">Music volume:&nbsp;<output id="music-volume-output">50%</output></label>
-        <input id="music-volume" type="range" min="0" max="100" value="50" />
-
-        <label>Preset</label>
-        <div class="music-choice" id="music-theme-buttons" aria-label="Music preset">
-          <button type="button" data-theme="impact" aria-pressed="true" title="Realistic acoustic rock drumming with ghost notes and tom fills">Drums</button>
-        </div>
-
-        <label>Arrangement</label>
-        <div id="music-phase-buttons" class="music-choice">
-          <button type="button" data-phase="AUTO" aria-pressed="true" title="Builds with the routine: an intro on the opening line, the drop on the first trick, a hit on every new line and turn, and a timed ending">Follow routine</button>
-          <button type="button" data-phase="INTRO">Intro</button>
-          <button type="button" data-phase="BUILD">Build</button>
-          <button type="button" data-phase="GROOVE">Groove</button>
-          <button type="button" data-phase="LEAD">Lead</button>
-          <button type="button" data-phase="CLIMAX">Climax</button>
-        </div>
-        <p class="control-note">Choose a section to hold one energy yourself. Music is included in video exports when enabled.</p>
-        <button type="button" id="save-music" class="wide" title="Render the routine's music on its own, in the theme and arrangement chosen above, and download it as a WAV file">Save routine music (.wav)</button>
-        </div>
-      </details>
-
-      <details class="panel-section tuning-controls" data-section="advanced" data-procedural-control>
-        <summary class="panel-heading">Advanced</summary>
-        <label id="skill-label">Juggler skill:&nbsp;<output id="competence-output">Solid</output></label>
-        <input id="competence" type="hidden" value="95" />
-        <fieldset id="skill-level" class="skill-choice" aria-labelledby="skill-label">
-          ${SKILL_LEVELS.map(({ level, name, percent }) => `<button type="button" data-skill="${percent}" aria-pressed="${percent === 95}"><b>${level}</b>${name}</button>`).join("")}
-        </fieldset>
-        <p class="control-note">Solid suits most patterns. Below it a throw goes astray now and then: the juggler reaches for it and recovers, or drops.</p>
-
-        <div class="slider-head">
-          <label for="tempo">Tempo:&nbsp;<output id="tempo-output">130 BPM</output></label>
-          <div class="mini-actions">
-            <button type="button" id="save-tempo" title="Remember these timing and width settings for this pattern">Save</button>
-            <button type="button" id="reset-settings" title="Put the width, spacing and dwell sliders back to their defaults">Reset</button>
-          </div>
-        </div>
-        <input id="tempo" type="range" min="40" max="360" value="130" />
-        <label for="pattern-width">Outside width:&nbsp;<output id="width-output">15 cm</output></label>
-        <input id="pattern-width" type="range" min="15" max="60" value="15" />
-        <label for="release-width">Release width:&nbsp;<output id="release-output">22 cm</output></label>
-        <input id="release-width" type="range" min="0" max="50" value="22" />
-        <label for="catch-width">Catch width:&nbsp;<output id="catch-output">65 cm</output></label>
-        <input id="catch-width" type="range" min="20" max="80" value="65" />
-        <label for="pattern-scale">Pattern width:&nbsp;<output id="scale-output">82%</output></label>
-        <input id="pattern-scale" type="range" min="50" max="150" value="82" />
-        <label for="crossing-spacing">Crossing spacing:&nbsp;<output id="spacing-output">1.0 cm</output></label>
-        <input id="crossing-spacing" type="range" min="0" max="150" value="10" />
-        <label for="dwell-adjustment">Dwell (controls height):&nbsp;<output id="dwell-output">0.0 beats</output></label>
-        <input id="dwell-adjustment" type="range" min="-50" max="50" value="0" />
-
-        <div class="subgroup">
-          <span class="subgroup-title">Saved settings</span>
-          <div class="button-row">
-            <button type="button" id="export-tempos" title="Download your saved timing and width settings">Export</button>
-            <button type="button" id="import-tempos-btn" title="Load timing and width settings from a file">Import</button>
-            <input type="file" id="import-tempos" accept=".json,application/json" style="display:none" />
-          </div>
-        </div>
-      </details>
-
-      <div id="export-overlay" class="export-overlay" role="dialog" aria-modal="true" aria-labelledby="export-title">
-        <div class="export-card">
-          <h2 id="export-title">Rendering video</h2>
-          <div class="export-bar">
-            <span class="export-bar-label">Video</span>
-            <div class="export-progress"><div id="export-progress-fill" class="export-progress-fill"></div></div>
-            <span id="export-video-percent" class="export-bar-value">0%</span>
-          </div>
-          <div id="export-audio" class="export-bar export-bar-audio" hidden>
-            <span class="export-bar-label">Audio</span>
-            <div class="export-progress"><div id="export-audio-fill" class="export-progress-fill"></div></div>
-            <span id="export-audio-percent" class="export-bar-value">0%</span>
-          </div>
-          <div id="export-sounds" class="export-bar export-bar-audio" hidden>
-            <span class="export-bar-label">Sounds</span>
-            <div class="export-progress"><div id="export-sounds-fill" class="export-progress-fill"></div></div>
-            <span id="export-sounds-percent" class="export-bar-value">0%</span>
-          </div>
-          <p id="export-status">Preparing…</p>
-          <div style="display: flex; justify-content: flex-end; margin-top: 0.8rem;">
-            <button type="button" id="export-cancel">Cancel</button>
-          </div>
-        </div>
-      </div>
-      <div id="rename-overlay" class="rename-overlay" role="dialog" aria-modal="true" aria-labelledby="rename-title">
-        <div class="rename-card">
-          <h2 id="rename-title">Rename routine</h2>
-          <input type="text" id="rename-input" placeholder="Routine name" autocomplete="off" aria-label="Routine name" />
-          <div class="rename-actions">
-            <button type="button" id="rename-cancel">Cancel</button>
-            <button type="button" id="rename-confirm" class="primary">Rename</button>
-          </div>
-        </div>
-      </div>
-      <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title">
-        <h2 id="about-title">About Juggling Studio</h2>
-        <p>Copyright © 2026 Dave Man. Free software under the GNU Affero General Public License v3.0 or later, with no warranty.</p>
-        <p>Source code: <a href="https://github.com/dmn001/jugglingstudio" target="_blank" rel="noopener">github.com/dmn001/jugglingstudio</a></p>
-        <p>Built with Three.js (MIT) and Mediabunny (MPL-2.0). The pattern catalogue comes from Juggling Lab (GPL-2.0) by Jack Boyce and contributors. Drum samples are Big Rusty Drums by Karoryfer Samples (CC0).</p>
-        <details id="about-licences">
-          <summary>Full licence texts</summary>
-          <pre id="about-licence-text" tabindex="0">Loading…</pre>
-        </details>
-        <form method="dialog" class="rename-actions"><button>Close</button></form>
-      </dialog>
-    </section>
-
-    <section class="stage-wrap" aria-label="3D juggling visualization">
-      <button type="button" id="mobile-menu-toggle" class="menu-toggle" aria-label="Show controls" aria-expanded="true">
-        <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true">
-          <path d="M3 12h18M3 6h18M3 18h18" />
-        </svg>
-      </button>
-      <div id="stage" class="stage-pane"></div>
-      <div id="stage-second" class="stage-pane" hidden></div>
-      <div class="stage-top-left">
-        <div class="camera-toolbar collapsed" role="group" aria-label="Camera views">
-          <button type="button" id="camera-bar-toggle" aria-keyshortcuts="C" aria-expanded="false" aria-label="Show camera views (C)" title="Show camera views (C)">📷</button>
-          <div class="camera-toolbar-drawer">
-            <div class="camera-toolbar-clip">
-              <div class="camera-toolbar-items">
-                <button type="button" data-camera="front" data-key="1" aria-keyshortcuts="1" aria-pressed="true">Front</button>
-                <button type="button" data-camera="back" data-key="2" aria-keyshortcuts="2" aria-pressed="false">Back</button>
-                <button type="button" data-camera="side" data-key="3" aria-keyshortcuts="3" aria-pressed="false" title="Side view · press again for the other side">Side</button>
-                <button type="button" data-camera="three-quarter" data-key="4" aria-keyshortcuts="4" aria-pressed="false" title="¾ view · press again for the other side">¾ view</button>
-                <button type="button" data-camera="orbit" data-key="5" aria-keyshortcuts="5" aria-pressed="false" title="Orbit · press again to turn the other way">Orbit</button>
-                <button type="button" data-camera="orbit-2" data-key="6" aria-keyshortcuts="6" aria-pressed="false" title="Orbit 2 · press again to turn the other way">Orbit 2</button>
-                <button type="button" data-camera="first-person" data-key="7" aria-keyshortcuts="7" aria-pressed="false">POV</button>
-                <button type="button" data-camera="drone" data-key="8" aria-keyshortcuts="8" aria-pressed="false">Drone</button>
-                <button type="button" data-camera="wide" data-key="9" aria-keyshortcuts="9" aria-pressed="false">Wide</button>
-                <button type="button" id="paths-toggle" aria-pressed="false" title="Each prop's flight path: off, on, or only the part still to fly (P)">Paths: Off</button>
-                <button type="button" id="labels-toggle" aria-pressed="false" title="Show each throw's siteswap number, or each prop's name in a catalogue pattern">Labels: Off</button>
-                <span id="labels-legend" class="labels-legend" aria-label="Label colours, in the order each throw first appears" hidden></span>
-                <button type="button" id="camera-bar-pin" aria-pressed="false" aria-label="Pin camera bar open" title="Pin camera bar open">📌</button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="stage-location-bar collapsed" role="group" aria-label="Locations">
-          <button type="button" id="location-bar-toggle" aria-expanded="false" aria-label="Show locations (L)" title="Show locations (L)">📍</button>
-          <div class="stage-location-drawer">
-            <div class="stage-location-clip">
-              <div class="stage-location-items">
-                ${LOCATION_IDS.map(id => `<button type="button" data-location="${id}" aria-pressed="${id === "lawn"}">${LOCATION_LABELS[id]}</button>`).join("")}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div id="routine-phase" class="routine-phase" role="status" hidden></div>
-      <div id="catch-count-overlay" class="catch-count-overlay">0</div>
-      <div id="location-toast" class="location-toast" role="status" aria-live="polite"></div>
-      <div id="preload" class="preload">
-        <button type="button" id="preload-button" class="preload-button" title="Build the other environments now, so switching to one never pauses. Starts by itself after 10 s without input.">Preload other environments <span id="preload-countdown"></span></button>
-        <div id="preload-progress" class="preload-progress" role="status" hidden>
-          <span>Preloading other environments</span>
-          <progress id="preload-progress-bar" max="1" value="0"></progress>
-        </div>
-      </div>
-      <div id="phone-note" class="phone-note" role="note" hidden>
-        <span><strong>Designed for desktop</strong>There are lots of controls, and they are much easier to use with a big screen and a mouse. On a phone or tablet, the 3D may also run slower and look less sharp.</span>
-        <button type="button" id="phone-note-close">OK</button>
-      </div>
-      <div id="trick-overlay" class="trick-overlay" role="status" hidden></div>
-      <div id="compile-overlay" class="compile-overlay" role="status" hidden>Compiling routine…</div>
-      <div class="hud-dock">
-      <button type="button" id="update-banner" class="update-banner" title="A newer version is deployed. Click to reload." hidden>Update available — Reload</button>
-      <div class="fps-pill">
-        <div class="fps-cell" title="Frame rate. Click to lock it to 60 fps or unlock it to your display's refresh rate. The lock affects the preview only; exports are always 60 fps.">
-          <span id="fps" class="fps-value">—</span>
-          <span class="fps-unit">fps</span>
-          <span id="fps-cap-badge" class="fps-cap-badge" hidden></span>
-          <span class="fps-caret" aria-hidden="true">▾</span>
-          <select id="frame-rate-cap" class="fps-cap-select" aria-label="Frame rate limit">
-            <option value="0" selected>Unlocked</option>
-            <option value="60">Locked at 60 fps</option>
-          </select>
-        </div>
-        <button type="button" id="hud-toggle" class="fps-more-btn" aria-controls="performance-hud" aria-expanded="false" aria-label="Show detailed rendering stats" title="Detailed rendering stats">⋯</button>
-      </div>
-      <dl id="performance-hud" class="performance-hud" aria-label="Rendering performance">
-        <div><dt>Frame</dt><dd id="frame-time">— ms</dd></div>
-        <div><dt>Ratio</dt><dd id="pixel-ratio">—</dd></div>
-        <div><dt>Draws</dt><dd id="draw-calls">—</dd></div>
-        <div><dt>Triangles</dt><dd id="triangles">—</dd></div>
-        <div><dt>Geometry</dt><dd id="geometries">—</dd></div>
-        <div><dt>Textures</dt><dd id="textures">—</dd></div>
-        <div><dt>Version</dt><dd id="build-version" title="commit ${typeof __APP_COMMIT__ === "string" ? __APP_COMMIT__ : "unknown"}">${typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev"}</dd></div>
-      </dl>
-      </div>
-      <div class="help-dock">
-        <button type="button" id="help-toggle" class="help-toggle" aria-controls="stage-hint" aria-expanded="false" aria-label="Keyboard and mouse controls">?</button>
-        <div id="stage-hint" class="stage-hint" role="dialog" aria-label="Controls">
-          <div class="stage-hint-head"><strong>Controls</strong><button type="button" class="stage-hint-close" aria-label="Close">×</button></div>
-          <ul>
-            <li><kbd>Space</kbd> pause / play</li>
-            <li><kbd>F</kbd> step one frame while paused</li>
-            <li><kbd>1</kbd>–<kbd>8</kbd> switch camera (<kbd>3</kbd> again for the other side; <kbd>5</kbd> or <kbd>6</kbd> again to reverse the orbit)</li>
-            <li><kbd>L</kbd> change location</li>
-            <li><kbd>Tab</kbd> show or hide the controls</li>
-            <li><kbd>C</kbd> show or hide the camera bar</li>
-            <li><kbd>Numpad 0</kbd> full screen</li>
-            <li><kbd>R</kbd> run the routine</li>
-            <li><kbd>Y</kbd> next throw style (<kbd>Shift</kbd>+<kbd>Y</kbd> goes back)</li>
-            <li><kbd>N</kbd> normal, <kbd>O</kbd> overheads, <kbd>M</kbd> Mills Mess</li>
-            <li><kbd>B</kbd> backcrosses, then body throws, then reverse body throws</li>
-            <li><kbd>H</kbd> hide the on-screen text</li>
-            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move camera; <kbd>E</kbd>/<kbd>Q</kbd> up / down</li>
-            <li>Click a prop to highlight it, and again to clear it</li>
-            <li>In a group pattern, click a juggler to see through their eyes in POV, and again to clear it</li>
-            <li>Drag to orbit, or to pan in POV</li>
-            <li>Right-drag or <kbd>Shift</kbd>+drag to move the shot; <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> too</li>
-            <li>Scroll to zoom (in POV, scroll to widen the view)</li>
-          </ul>
-          <button type="button" id="about-open" class="about-open">About &amp; licences</button>
-        </div>
-      </div>
-    </section>
-    <div id="script-window" class="script-window" role="dialog" aria-label="Routine script" hidden>
-      <div class="script-window-head" id="script-window-head">
-        <strong>Routine script</strong>
-        <button type="button" id="script-window-close" aria-label="Close">×</button>
-      </div>
-      <div class="script-window-body" id="script-window-body"></div>
-      <div class="script-window-foot">
-        <button type="button" id="script-window-play" class="primary">Play Routine</button>
-      </div>
-    </div>
-  </main>
-`;
+document.querySelector<HTMLDivElement>("#app")!.innerHTML = renderAppTemplate(queryPattern);
 
 const stage = document.querySelector<HTMLDivElement>("#stage")!;
 const appShell = document.querySelector<HTMLElement>(".app-shell")!;
@@ -1163,10 +605,6 @@ const cameraKeyViews: Record<string, CameraView | undefined> = {
   Numpad9: "wide",
 };
 const labelsToggle = document.querySelector<HTMLButtonElement>("#labels-toggle")!;
-const interactiveTransport = document.querySelector<HTMLElement>("#interactive-transport")!;
-const startJuggling = document.querySelector<HTMLButtonElement>("#start-juggling")!;
-const stopJuggling = document.querySelector<HTMLButtonElement>("#stop-juggling")!;
-const resetJuggling = document.querySelector<HTMLButtonElement>("#reset-juggling")!;
 const propTypeSelect = document.querySelector<HTMLSelectElement>("#prop-type")!;
 const currentProp = () => propTypeSelect.value as "ball" | "club" | "ring";
 const propColorInput = document.querySelector<HTMLInputElement>("#prop-color")!;
@@ -1174,9 +612,6 @@ const clubSpinSelect = document.querySelector<HTMLSelectElement>("#club-spin")!;
 const propColorControl = document.querySelector<HTMLElement>("#prop-color-control")!;
 const propColorLabel = document.querySelector<HTMLElement>("#prop-color-label")!;
 const propCountLabel = document.querySelector<HTMLElement>("#prop-count-label")!;
-const collectThrowsLabel = document.querySelector<HTMLElement>("#collect-throws-label")!;
-const collectThrowsOutput = document.querySelector<HTMLOutputElement>("#collect-throws-output")!;
-const collectPropMultiplier = document.querySelector<HTMLElement>("#collect-prop-multiplier")!;
 
 type PropKind = "ball" | "club" | "ring";
 const propNames: Record<PropKind, { singular: string; plural: string }> = {
@@ -1213,7 +648,6 @@ function propAwareText(text: string): string {
 function updatePropLanguage(): void {
   const names = currentPropNames();
   propCountLabel.textContent = names.plural[0].toUpperCase() + names.plural.slice(1);
-  collectPropMultiplier.textContent = `(2× ${names.plural})`;
   propColorControl.hidden = renderer.propType === "ball";
   clubSpinSelect.style.display = renderer.propType === "club" ? "inline-block" : "none";
   if (renderer.propType !== "ball") {
@@ -1252,16 +686,434 @@ renderer.onPickupComplete = () => {
   else {
     startNextPatternCold = true;
     // In the view it was in, rather than back at the front.
-    loadPattern(patternInput.value, { keepCamera: true });
+    loadPattern(withRunningOverrides(patternInput.value, addressPattern), { keepCamera: true });
   }
 };
 
-renderer.onPropClick = ballId => renderer.toggleHighlight(ballId);
+const throwTiles = document.querySelector<HTMLDivElement>("#throw-tiles")!;
+const throwOverridesRow = document.querySelector<HTMLDivElement>("#throw-overrides-row")!;
+const throwOverridesPreview = document.querySelector<HTMLElement>("#throw-overrides-input")!;
+const copyPatternLineBtn = document.querySelector<HTMLButtonElement>("#copy-pattern-line")!;
+const savePatternBtn = document.querySelector<HTMLButtonElement>("#save-pattern-btn")!;
+const savedPatternsGroup = document.querySelector<HTMLDetailsElement>("#saved-patterns-group")!;
+const savedPatternsCount = document.querySelector<HTMLElement>("#saved-patterns-count")!;
+const savedPatternsSortBtn = document.querySelector<HTMLButtonElement>("#saved-patterns-sort")!;
+const savedPatternsList = document.querySelector<HTMLDivElement>("#saved-patterns-list")!;
+const throwPopover = new ThrowPopover();
+
+const SAVED_SORT_ORDER: readonly SavedPatternSort[] = ["newest", "alpha", "props"];
+const SAVED_SORT_LABELS: Record<SavedPatternSort, string> = { newest: "Newest", alpha: "A–Z", props: "Props" };
+let savedPatternsSort: SavedPatternSort = (() => {
+  try {
+    const raw = localStorage.getItem(SAVED_PATTERNS_SORT_KEY);
+    if (raw === "alpha" || raw === "props") return raw;
+  } catch { /* ignore */ }
+  return "newest";
+})();
+savedPatternsSortBtn.textContent = SAVED_SORT_LABELS[savedPatternsSort];
+savedPatternsSortBtn.addEventListener("click", event => {
+  event.preventDefault();
+  event.stopPropagation();
+  const nextIdx = (SAVED_SORT_ORDER.indexOf(savedPatternsSort) + 1) % SAVED_SORT_ORDER.length;
+  savedPatternsSort = SAVED_SORT_ORDER[nextIdx];
+  savedPatternsSortBtn.textContent = SAVED_SORT_LABELS[savedPatternsSort];
+  try { localStorage.setItem(SAVED_PATTERNS_SORT_KEY, savedPatternsSort); } catch { /* ignore */ }
+  renderSavedPatterns();
+});
+
+let savedPatterns: SavedPattern[] = loadSavedPatterns(typeof localStorage !== "undefined" ? localStorage : undefined);
+
+function currentSavablePattern(): SavedPattern | undefined {
+  if (!currentPattern || loadedTurnPreset || activeLibraryEntry) return undefined;
+  const style = (document.querySelector<HTMLSelectElement>("#throw-style")?.value ?? "standard") as ThrowStyle;
+  return {
+    // What is running, as the address has it: every pattern of a chain, and any throw settings.
+    pattern: addressPattern,
+    prop: currentProp(),
+    ...(style !== "standard" ? { style } : {}),
+    ...(currentProp() === "club" && clubSpinSelect.value !== "auto" ? { spins: clubSpinSelect.value } : {}),
+  };
+}
+
+function syncSavePatternButton(): void {
+  const entry = currentSavablePattern();
+  const isSaved = entry !== undefined && savedPatterns.some(item => savedPatternKey(item) === savedPatternKey(entry));
+  savePatternBtn.disabled = entry === undefined;
+  savePatternBtn.textContent = isSaved ? "★" : "☆";
+  savePatternBtn.setAttribute("aria-pressed", String(isSaved));
+  savePatternBtn.title = isSaved ? "Remove from saved patterns" : "Save pattern to favourites";
+}
+
+function renderSavedPatterns(): void {
+  savedPatternsGroup.hidden = savedPatterns.length === 0;
+  savedPatternsCount.textContent = String(savedPatterns.length);
+  savedPatternsList.innerHTML = "";
+  for (const entry of sortSavedPatterns(savedPatterns, savedPatternsSort)) {
+    const row = document.createElement("div");
+    row.className = "saved-pattern-item";
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button";
+    loadBtn.className = "saved-pattern-load";
+    loadBtn.title = entry.pattern;
+    const metaParts: string[] = [entry.prop];
+    if (entry.style && entry.style !== "standard") metaParts.push(entry.style);
+    if (entry.spins && entry.spins !== "auto") metaParts.push(`${entry.spins}x`);
+    loadBtn.innerHTML = `${escapeHtml(entry.pattern)}<span class="saved-pattern-meta">${escapeHtml(metaParts.join(" · "))}</span>`;
+    loadBtn.addEventListener("click", () => {
+      if (propTypeSelect.value !== entry.prop) {
+        propTypeSelect.value = entry.prop;
+        propTypeSelect.dispatchEvent(new Event("change"));
+      }
+      const nextSpins = entry.prop === "club" ? (entry.spins ?? "auto") : "auto";
+      if (clubSpinSelect.value !== nextSpins) {
+        clubSpinSelect.value = nextSpins;
+        clubSpinSelect.dispatchEvent(new Event("change"));
+      }
+      const styleSelect = document.querySelector<HTMLSelectElement>("#throw-style")!;
+      const nextStyle = entry.style ?? "standard";
+      if (styleSelect.value !== nextStyle) {
+        styleSelect.value = nextStyle;
+        styleSelect.dispatchEvent(new Event("change"));
+      }
+      loadPattern(entry.pattern);
+      hideSidebarToWatch();
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "saved-pattern-delete";
+    delBtn.setAttribute("aria-label", `Remove ${entry.pattern}`);
+    delBtn.title = "Click twice to remove";
+    delBtn.textContent = "×";
+    let confirmTimer: number | undefined;
+    delBtn.addEventListener("click", () => {
+      if (!delBtn.classList.contains("is-confirming")) {
+        delBtn.classList.add("is-confirming");
+        delBtn.title = "Click again to confirm removal";
+        confirmTimer = window.setTimeout(() => {
+          delBtn.classList.remove("is-confirming");
+          delBtn.title = "Click twice to remove";
+        }, 3000);
+        return;
+      }
+      if (confirmTimer !== undefined) window.clearTimeout(confirmTimer);
+      savedPatterns = removeSavedPattern(savedPatterns, savedPatternKey(entry));
+      saveSavedPatterns(typeof localStorage !== "undefined" ? localStorage : undefined, savedPatterns);
+      renderSavedPatterns();
+      syncSavePatternButton();
+    });
+    row.append(loadBtn, delBtn);
+    savedPatternsList.append(row);
+  }
+}
+
+savePatternBtn.addEventListener("click", () => {
+  const entry = currentSavablePattern();
+  if (!entry) return;
+  const { next, saved } = toggleSavedPattern(savedPatterns, entry);
+  savedPatterns = next;
+  saveSavedPatterns(typeof localStorage !== "undefined" ? localStorage : undefined, savedPatterns);
+  renderSavedPatterns();
+  syncSavePatternButton();
+  if (saved) {
+    savedPatternsGroup.open = true;
+  }
+});
+
+// Another tab changed the list: take it up, so saving here does not put the old one back.
+window.addEventListener("storage", event => {
+  if (event.key !== SAVED_PATTERNS_STORAGE_KEY && event.key !== null) return;
+  savedPatterns = loadSavedPatterns(localStorage);
+  renderSavedPatterns();
+  syncSavePatternButton();
+});
+
+renderSavedPatterns();
+
+function syncThrowOverridesRow(pattern: ReturnType<typeof parseSiteswap> | undefined, baseSource: string): void {
+  const formatted = pattern && !loadedTurnPreset ? formatThrowOverrides(pattern, pattern.throwOverrides) : "";
+  const fullLine = formatted ? `${baseSource} ${formatted}` : "";
+  throwOverridesPreview.textContent = fullLine;
+  throwOverridesRow.hidden = !formatted;
+  copyPatternLineBtn.dataset.fullLine = fullLine || baseSource;
+  syncSavePatternButton();
+}
+
+/** The beat of the last live throw edit, before which the throws still have their old settings. */
+let throwEditBeat: number | undefined;
+
+/** Gives every throw whose carry starts after `beat` the settings of its slot in `pattern`. */
+function stampThrowOverrides(running: Schedule, pattern: ReturnType<typeof parseSiteswap>, beat: number): void {
+  const baseStyle = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
+  const withoutOverrides = { ...pattern, throwOverrides: undefined };
+  for (const event of running.events) {
+    if (event.openingHold) continue;
+    const slot = slotOfThrow(event, pattern.values.length);
+    if (slot === undefined || (!pattern.synchronousPairs && pattern.values[slot] !== event.value)) continue;
+    event.patternSlot = slot;
+    // Leave throws already in flight (or whose carry is under way) completely untouched.
+    if (beat >= throwReleaseBeat(event) - eventDwellBeats(event)) continue;
+    const ov = pattern.throwOverrides?.[slot];
+    if (ov?.style) {
+      event.style = ov.style;
+      event.customStyle = true;
+    } else {
+      delete event.customStyle;
+      event.style = baseStyle;
+    }
+    if (ov?.spin !== undefined) event.spin = ov.spin;
+    else delete event.spin;
+    const outside = isOutsideSlot(pattern, slot, event.value);
+    // Only the inside lane comes or goes: a turn may have given the throw a lane of its own.
+    if (isOutsideSlot(withoutOverrides, slot, event.value) && outside !== Boolean(event.outside)) {
+      event.depthOffset = (event.depthOffset ?? 0) + (outside ? -0.11 : 0.11);
+    }
+    if (outside) event.outside = true;
+    else delete event.outside;
+  }
+
+  refreshNextStyles(running.eventsByBall, beat);
+  for (const ballEvents of running.eventsByBall.values()) {
+    for (let i = 0; i < ballEvents.length - 1; i++) {
+      if (beat < throwReleaseBeat(ballEvents[i + 1]) - eventDwellBeats(ballEvents[i + 1])) {
+        ballEvents[i].nextOutside = ballEvents[i + 1].outside ?? false;
+        ballEvents[i].nextDepthOffset = ballEvents[i + 1].depthOffset ?? 0;
+      }
+    }
+  }
+}
+
+/** Takes a run back to its first beat, where throws made before a live edit take its settings too. */
+function rewindRun(): void {
+  clock.reset();
+  previousAudioBeat = 0;
+  if (throwEditBeat === undefined || !schedule || !currentPattern || activeRoutineLines) return;
+  stampThrowOverrides(schedule, currentPattern, -Infinity);
+  throwEditBeat = undefined;
+}
+
+/**
+ * Applies per-slot throw overrides to the live schedule in-place without rebuilding the
+ * schedule, resetting the sky/birds, or moving props already in flight. Only future throws
+ * whose carry hasn't started yet take the new style/spin/path (same boundary as B/N).
+ */
+function applyLiveThrowOverrides(
+  editPattern: ReturnType<typeof parseSiteswap>,
+  editSource: string,
+  nextOverrides: Record<number, import("./core/types").ThrowOverride>,
+): void {
+  const cleaned = Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined;
+  editPattern.throwOverrides = cleaned;
+
+  if (!schedule || !currentPattern || loadedTurnPreset) {
+    loadPattern(formatPatternWithOverrides(editSource, editPattern, cleaned), { keepCamera: true, keepPlayback: true });
+    return;
+  }
+
+  const baseStyle = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
+
+  currentPattern = editPattern;
+  throwEditBeat = clock.beat;
+  stampThrowOverrides(schedule, editPattern, throwEditBeat);
+
+  patternInput.value = editSource;
+  addressPattern = formatPatternWithOverrides(editSource, editPattern, cleaned);
+  renderThrowTiles(editPattern, editSource);
+  updateShiftButtons();
+
+  // Blend tempo proportionally across all per-slot styles (e.g. 1/5, 3/5, 5/5 backcrosses).
+  applyStyleDefaultTempo(baseStyle);
+  applyPatternFit([editPattern]);
+
+  scheduleAddressSync();
+}
+
+copyPatternLineBtn.addEventListener("click", () => {
+  const text = copyPatternLineBtn.dataset.fullLine ?? patternInput.value;
+  void navigator.clipboard?.writeText(text).then(() => {
+    const prev = copyPatternLineBtn.textContent;
+    copyPatternLineBtn.textContent = "Copied";
+    window.setTimeout(() => { copyPatternLineBtn.textContent = prev ?? "Copy"; }, 1200);
+  });
+});
+
+function renderThrowTiles(pattern: ReturnType<typeof parseSiteswap> | undefined, baseSource: string): void {
+  syncThrowOverridesRow(pattern, baseSource);
+  if (!pattern || loadedTurnPreset) {
+    throwTiles.innerHTML = "";
+    throwTiles.hidden = true;
+    return;
+  }
+  const slots = patternSlots(pattern);
+  if (slots.length === 0) {
+    throwTiles.innerHTML = "";
+    throwTiles.hidden = true;
+    return;
+  }
+  throwTiles.innerHTML = "";
+  throwTiles.hidden = false;
+  for (const s of slots) {
+    const ov = pattern.throwOverrides?.[s.slot];
+    const hasOverride = Boolean(ov && (ov.style || ov.spin !== undefined || ov.path));
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = hasOverride ? "throw-tile has-override" : "throw-tile";
+    btn.textContent = s.label;
+    const summary = ov
+      ? [ov.path, ov.style, ov.spin !== undefined ? `${ov.spin}x spin` : undefined].filter(Boolean).join(" · ")
+      : "Click to customize throw";
+    btn.title = `Throw ${s.label} (#${s.slot + 1}): ${summary}`;
+    btn.addEventListener("click", () => {
+      const rect = btn.getBoundingClientRect();
+      throwPopover.open({
+        pattern,
+        slot: s.slot,
+        propType: currentProp(),
+        anchorX: rect.right,
+        anchorY: rect.top,
+        onChange: nextOverrides => {
+          applyLiveThrowOverrides(pattern, baseSource, nextOverrides);
+        },
+      });
+    });
+    throwTiles.append(btn);
+  }
+
+  // Split / Unsplit toggle: e.g. "5" <-> "55555" (per-club) or "645" <-> "645645" (L/R).
+  const unsplitBase = minimalAsyncPeriod(baseSource);
+  const splitTarget = unsplitBase ? undefined : splitPatternForConfig(pattern);
+  if (unsplitBase || splitTarget) {
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "throw-tile throw-tile-split";
+    if (unsplitBase) {
+      toggleBtn.textContent = "Unsplit";
+      toggleBtn.title = `Collapse ${baseSource} back to ${unsplitBase}, keeping the settings its repeats share`;
+      toggleBtn.addEventListener("click", () => {
+        throwPopover.close();
+        const collapsed = parseSiteswap(unsplitBase);
+        applyLiveThrowOverrides(collapsed, unsplitBase, unsplitOverrides(pattern, collapsed));
+      });
+    } else if (splitTarget) {
+      toggleBtn.textContent = "Split";
+      toggleBtn.title = `Expand ${baseSource} to ${splitTarget} to customize each throw separately`;
+      toggleBtn.addEventListener("click", () => {
+        throwPopover.close();
+        const expanded = parseSiteswap(splitTarget);
+        applyLiveThrowOverrides(expanded, splitTarget, splitOverrides(pattern, expanded));
+      });
+    }
+    throwTiles.append(toggleBtn);
+  }
+}
+
+function togglePropHighlight(ballId: number): void {
+  renderer.toggleHighlight(ballId);
+  if (!clock.playing) renderer.render(clock.beat, 60 / clock.tempo);
+}
+
+function handlePropContextMenu(ballId: number, clientX: number, clientY: number): void {
+  if (!schedule || activeLibraryEntry) return;
+  const ballEvents = schedule.eventsByBall.get(ballId);
+  const activeEvent = ballEvents ? eventAtBeat(ballEvents, clock.beat) : undefined;
+
+  // Routine mode: edit the active line in the routine script sidebar and replay.
+  if (activeRoutineLines && activeRoutineLines.length > 0) {
+    const region = activeRoutineLines.find(line => clock.beat >= line.startBeat && clock.beat < line.endBeat)
+      ?? activeRoutineLines.at(-1);
+    if (region) {
+      const lines = routineEditor.value.split("\n");
+      const rawLine = lines[region.lineIndex];
+      if (rawLine !== undefined) {
+        try {
+          const extracted = extractThrowOverrides(rawLine);
+          const clean = (extracted ? extracted.withoutOverrides : rawLine)
+            .split(",")[0]
+            .replace(/\b(club|clubs|ball|balls|ring|rings|object|objects|backcrosses|backcross|overhead throws|overheads|overhead|mills mess|mills|reverse body throws|reverse body throw|body throws|body throw|alberts|albert|treblas|trebla|normal throws|normal|standard throws|standard|flats|flat|singles|single|doubles|double|triples|triple|trebles|treble|quads|quad|quadruples|quadruple|fours|four|fives|five|quintuples|quintuple|auto|no spins|no spin|spins|spin)\b/gi, "")
+            .replace(/\s+/g, " ")
+            .trim();
+          const linePattern = parseSiteswapWithOverrides(
+            extracted ? `${clean} (${extracted.overrideText})` : clean,
+          );
+          const slots = patternSlots(linePattern);
+          const slot = activeEvent?.patternSlot !== undefined && activeEvent.patternSlot < slots.length
+            ? activeEvent.patternSlot
+            : (slots.find(s => s.value === activeEvent?.value)?.slot ?? 0);
+          throwPopover.close();
+          throwPopover.open({
+            pattern: linePattern,
+            slot,
+            propType: currentProp(),
+            anchorX: clientX,
+            anchorY: clientY,
+            onChange: nextOverrides => {
+              const updatedLines = routineEditor.value.split("\n");
+              if (updatedLines[region.lineIndex] === undefined) return;
+              updatedLines[region.lineIndex] = replaceLineThrowOverrides(
+                updatedLines[region.lineIndex],
+                linePattern,
+                nextOverrides,
+              );
+              routineEditor.value = updatedLines.join("\n");
+              routineEditor.dispatchEvent(new Event("input"));
+              void playRoutine(routineEditor.value);
+            },
+          });
+          return;
+        } catch {
+          // Non-siteswap line (e.g. a turn or named shower).
+        }
+      }
+    }
+    return;
+  }
+
+  // Live siteswap mode: edit the Pattern input in the sidebar and update in-place.
+  if (currentPattern && !loadedTurnPreset) {
+    // Throw settings belong to one pattern, so editing a chain would cut it down to its first.
+    if (!extractThrowOverrides(addressPattern) && splitSiteswapSequence(addressPattern).length > 1) {
+      message.textContent = "Throw settings work on one pattern at a time, not on a chain.";
+      message.className = "message";
+      return;
+    }
+    const baseSource = extractThrowOverrides(patternInput.value)?.withoutOverrides ?? currentPattern.source;
+    // A one-throw pattern (5) gives every club the same slot, so right-clicking a club
+    // splits it (55555) first: then each club has a slot of its own and only that one changes.
+    let editPattern = currentPattern;
+    let editSource = baseSource;
+    let slot: number | undefined;
+    const splitTarget = currentPattern.values.length === 1 ? splitPatternForConfig(currentPattern) : undefined;
+    if (splitTarget && activeEvent) {
+      const existing = formatThrowOverrides(currentPattern, currentPattern.throwOverrides);
+      editPattern = parseSiteswapWithOverrides(existing ? `${splitTarget} ${existing}` : splitTarget);
+      editSource = splitTarget;
+      // A turn's own throws are no part of the pattern, so during one the club's next throw says which it is.
+      const own = ballEvents?.find(event => event.beat >= activeEvent.beat && event.patternIndex !== undefined);
+      slot = own && slotOfThrow(own, splitTarget.length);
+    }
+    const slots = patternSlots(editPattern);
+    slot ??= activeEvent?.patternSlot !== undefined && activeEvent.patternSlot < slots.length
+      ? activeEvent.patternSlot
+      : (slots.find(s => s.value === activeEvent?.value)?.slot ?? 0);
+    throwPopover.close();
+    throwPopover.open({
+      pattern: editPattern,
+      slot,
+      propType: currentProp(),
+      anchorX: clientX,
+      anchorY: clientY,
+      onChange: nextOverrides => {
+        applyLiveThrowOverrides(editPattern, editSource, nextOverrides);
+      },
+    });
+  }
+}
+
+renderer.onPropClick = togglePropHighlight;
+renderer.onPropContextMenu = handlePropContextMenu;
 
 renderer.onDrop = () => {
   message.textContent = propAwareText("Dropped a ball! Picking it up...");
   message.className = "message error";
-  activeRoutine = undefined;
   routinePhase.hidden = true;
   failTrickOverlay();
 };
@@ -1269,7 +1121,6 @@ renderer.onDrop = () => {
 renderer.onCollision = () => {
   message.textContent = propAwareText("Ball collision! Restarting...");
   message.className = "message error";
-  activeRoutine = undefined;
   routinePhase.hidden = true;
   // A collision drops a prop, which ends the run: the trick list goes red.
   failTrickOverlay();
@@ -1286,7 +1137,6 @@ renderer.onCatchCountChange = (count) => {
   catchCountOverlay.textContent = String(count);
 };
 
-const routineCycles = document.querySelector<HTMLSelectElement>("#routine-cycles")!;
 const routinePhase = document.querySelector<HTMLElement>("#routine-phase")!;
 let routinePhaseCompleteSince: number | null = null;
 function setRoutinePhaseStatus(text: string, complete: boolean, now: number) {
@@ -1313,19 +1163,11 @@ function setRoutinePhaseStatus(text: string, complete: boolean, now: number) {
     routinePhase.classList.add("is-fading");
   }
 }
-let activeRoutine: ReturnType<typeof buildTransitionRoutine> | undefined;
 const movement = document.querySelector<HTMLSelectElement>("#movement")!;
 movement.addEventListener("change", () => {
   renderer.setMovement(movement.value as "standing" | MovementPath);
-  loadPattern(patternInput.value);
+  loadPattern(withRunningOverrides(patternInput.value, addressPattern));
 });
-routineCycles.addEventListener("change", () => loadPattern(patternInput.value));
-
-/**
- * Playback is always continuous: scripted routines cover the cold-start, collect,
- * interactive and transition cases.
- */
-let mode = "continuous";
 
 let schedule: Schedule | undefined;
 let currentPattern: ReturnType<typeof parseSiteswap> | undefined;
@@ -1344,9 +1186,6 @@ let lastDefaultPatternWidth = PATTERN_WIDTH_PERCENT;
  * running at its normal tempo.
  */
 let loadedTurnPreset = false;
-type InteractiveState = "inactive" | "ready" | "juggling" | "collecting" | "collected";
-let interactiveState: InteractiveState = "inactive";
-let interactiveHorizonBeat = 4096;
 let previousAudioBeat = 0;
 let performanceWindowStart = performance.now();
 let previousFrameTime = performanceWindowStart;
@@ -1687,7 +1526,7 @@ function syncAddress(): void {
     const style = settingValue("throw-style");
     set("style", style, "standard");
     set("movement", settingValue("movement"), "standing");
-    set("tempo", settingValue("tempo"));
+    set("tempo", settingValue("tempo"), lastDefaultTempo > 0 ? String(lastDefaultTempo) : undefined);
     set("competence", settingValue("competence"), "95");
     set("location", settingValue("location"));
     set("view", renderer.getCameraView(), "front");
@@ -1699,6 +1538,7 @@ function syncAddress(): void {
     for (const id of ADDRESS_SLIDERS) set(id, settingValue(id), usual[id]);
   }
   if (url.href !== window.location.href) window.history.replaceState({}, "", url);
+  syncSavePatternButton();
 }
 
 // Every setting reaches the address through here, whether a hand or a shortcut changed it.
@@ -1753,8 +1593,12 @@ function openLinkedPattern(): void {
   }
 }
 
-function loadPattern(source: string, options: { keepCamera?: boolean } = {}): void {
-  setSky(source);
+function loadPattern(source: string, options: { keepCamera?: boolean; keepPlayback?: boolean } = {}): void {
+  if (!options.keepPlayback) setSky(source);
+  // A throw edit keeps the run where it is: paused stays paused, on the same beat.
+  const resumeBeat = options.keepPlayback ? clock.beat : undefined;
+  const wasPlaying = clock.playing;
+  throwEditBeat = undefined;
   // Only the one load straight after a pick-up starts cold.
   const startCold = startNextPatternCold;
   startNextPatternCold = false;
@@ -1788,17 +1632,15 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
         : undefined);
     const isFiveUp = !!turnPreset;
     loadedTurnPreset = isFiveUp;
-    if (isFiveUp) {
-      mode = "continuous";
-      document.querySelector<HTMLElement>("#routine-options")!.hidden = true;
-      collectThrowsLabel.style.display = "none";
-    }
-    const rawPatterns = splitSiteswapSequence(
-      turnPreset ? turnPreset.ballCount.toString(36) : source,
-    );
+    const extracted = !turnPreset ? extractThrowOverrides(source) : undefined;
+    const rawPatterns = extracted
+      ? [source]
+      : splitSiteswapSequence(turnPreset ? turnPreset.ballCount.toString(36) : source);
     if (rawPatterns.length === 0) throw new Error("Enter a siteswap pattern.");
 
-    const parsedPatterns = rawPatterns.map(p => parseSiteswap(p));
+    const parsedPatterns = extracted
+      ? [parseSiteswapWithOverrides(source)]
+      : rawPatterns.map(p => parseSiteswap(p));
     const firstParsed = parsedPatterns[0];
     const validation = validateSiteswap(firstParsed);
     if (!validation.valid) {
@@ -1812,34 +1654,15 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
       }
     }
 
-    const isCollect = mode === "collect";
-    const isInteractive = mode === "interactive";
-    const isRoutine = mode === "routine";
-    if (isInteractive) {
-      interactiveHorizonBeat = 4096;
-    }
-    const requiredCatches = validation.ballCount * 2;
-
-    if (isRoutine && parsedPatterns.length !== 1) throw new Error("Choose one target siteswap for a seamless return routine.");
-    const routine = isRoutine && parsedPatterns.length === 1
-      ? buildTransitionRoutine(firstParsed, { targetCycles: Number(routineCycles.value), durationBeats: 4096 })
-      : undefined;
-
     if (parsedPatterns.length > 1) {
       schedule = buildChainedSchedule(parsedPatterns, { cyclesPerPattern: 4 });
     } else {
-      const options = isCollect
-        ? { warmupBeats: 0, throwsCount: requiredCatches }
-        : isInteractive
-          ? { coldStart: true, durationBeats: interactiveHorizonBeat }
-          : { durationBeats: 4096, coldStart: startCold };
       schedule = turnPreset !== undefined
         ? insertTurn(buildSchedule(firstParsed, { durationBeats: 4096 }), turnPreset.id, 0, 300)
-        : routine?.schedule ?? buildSchedule(firstParsed, options);
+        : buildSchedule(firstParsed, { durationBeats: 4096, coldStart: startCold });
     }
 
-    activeRoutine = routine;
-    routinePhase.hidden = !debugPhaseOverlay || (!routine && !isFiveUp);
+    routinePhase.hidden = !debugPhaseOverlay || !isFiveUp;
     currentPattern = firstParsed;
     renderer.setLabelOrder(siteswapLabelOrder(parsedPatterns));
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-pattern]")) {
@@ -1850,13 +1673,20 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
     const throwStyle = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
     renderer.setThrowStyle(throwStyle, -Infinity);
     clock.reset();
-    interactiveState = isInteractive ? "ready" : "inactive";
-    setPlaybackState(!isInteractive);
-    updateInteractiveControls();
-    previousAudioBeat = 0;
+    if (resumeBeat !== undefined) clock.beat = resumeBeat;
+    setPlaybackState(resumeBeat !== undefined ? wasPlaying : true);
+    previousAudioBeat = clock.beat;
+    const baseSource = extracted?.withoutOverrides ?? firstParsed.source;
+    const canonicalFullSource = parsedPatterns.length === 1 && !turnPreset
+      ? formatPatternWithOverrides(baseSource, firstParsed, firstParsed.throwOverrides)
+      : source;
+    addressPattern = turnPreset?.id ?? canonicalFullSource;
     patternInput.value = turnPreset
       ? `${propCountPhrase(turnPreset.ballCount)} · ${turnPreset.label}`
-      : source;
+      : parsedPatterns.length === 1
+        ? baseSource
+        : source;
+    renderThrowTiles(parsedPatterns.length === 1 ? firstParsed : undefined, baseSource);
     updateShiftButtons();
     ballCount.textContent = String(validation.ballCount);
     const turnSelect = document.querySelector<HTMLSelectElement>("#turn-preset")!;
@@ -1872,10 +1702,9 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
     periodOutput.textContent = firstParsed.synchronousPairs
       ? `${firstParsed.synchronousPairs.length} pair${firstParsed.synchronousPairs.length === 1 ? "" : "s"}`
       : String(firstParsed.values.length);
-    collectThrowsOutput.value = String(requiredCatches);
     // The default tempo follows the dwell, so the last pattern's must not carry over.
     applySlider("dwell-adjustment", "0");
-    const patternTempo = schedule.fiveUp360?.tempo ?? defaultTempoForSiteswap(firstParsed.values, throwStyle);
+    const patternTempo = schedule.fiveUp360?.tempo ?? defaultTempoForPattern(firstParsed, throwStyle);
     tempo.disabled = isFiveUp;
     const turnInfo = document.querySelector<HTMLElement>("#turn-info")!;
     turnInfo.hidden = !isFiveUp;
@@ -1919,19 +1748,13 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
     message.textContent = isFiveUp
       ? `${propAwareText(schedule.fiveUp360!.label)} · right-hand launch → turn → catch and continue`
       : parsedPatterns.length > 1
-      ? `${propCountAdjective(validation.ballCount)} chained routine`
-      : isCollect
-        ? `${propCountAdjective(validation.ballCount)} cold start · target ${requiredCatches} catches · collect all ${currentPropNames().plural}`
-        : isInteractive
-          ? `${propCountPhrase(validation.ballCount)} ready · press Start Juggling`
-          : isRoutine && routine
-            ? `${routine.baselineSource ?? validation.ballCount} → ${firstParsed.source} → ${routine.baselineSource ?? validation.ballCount} · legal connections · ${routineCycles.value} target cycles`
-          : `${propCountAdjective(validation.ballCount)} pattern`;
+        ? `${propCountAdjective(validation.ballCount)} chained routine`
+        : `${propCountAdjective(validation.ballCount)} pattern`;
     message.className = "message success";
 
     // Render one frame so the renderer picks up the correct tempo
     // (lastSecondsPerBeat), then auto-adjust viewport for the new pattern height.
-    renderer.render(0, 60 / clock.tempo);
+    renderer.render(clock.beat, 60 / clock.tempo);
     if (!options.keepCamera) {
       const frontButton = cameraButtons.find(b => b.dataset.camera === "front");
       if (frontButton) frontButton.click();
@@ -1939,7 +1762,6 @@ function loadPattern(source: string, options: { keepCamera?: boolean } = {}): vo
       renderer.applyViewFrame(keptAim, true);
     }
 
-    addressPattern = turnPreset?.id ?? source;
     addressSliderDefaults = settings ? {} : sliderValues();
     scheduleAddressSync();
   } catch (error) {
@@ -1965,7 +1787,6 @@ document.querySelector<HTMLButtonElement>("#run-turn")!.addEventListener("click"
     renderer.replaceFutureSchedule(updated);
     renderer.adoptRunStyle(runStyle, clock.beat);
     schedule = updated;
-    activeRoutine = undefined;
     routinePhase.hidden = !debugPhaseOverlay;
     const info = document.querySelector<HTMLElement>("#turn-info")!;
     info.hidden = false;
@@ -2037,7 +1858,7 @@ propTypeSelect.addEventListener("change", () => {
     // Selection still works when storage is blocked.
   }
   updatePropLanguage();
-  loadPattern(patternInput.value, { keepCamera: true });
+  loadPattern(withRunningOverrides(patternInput.value, addressPattern), { keepCamera: true });
   // The prop is part of every build, so the compiled routines have to be redone.
   warmSelectedRoutine();
   warmSavedRoutines();
@@ -2046,7 +1867,7 @@ propTypeSelect.addEventListener("change", () => {
 clubSpinSelect.addEventListener("change", () => {
   const val = clubSpinSelect.value;
   setGlobalSpinOverride(val === "auto" ? "auto" : parseInt(val, 10) as SpinOverride);
-  loadPattern(patternInput.value, { keepCamera: true });
+  loadPattern(withRunningOverrides(patternInput.value, addressPattern), { keepCamera: true });
 });
 
 propColorInput.addEventListener("input", () => {
@@ -2115,7 +1936,7 @@ function applyStyleDefaultTempo(style: ThrowStyle): void {
   if (!currentPattern || loadedTurnPreset) return;
   if (getCustomSettings(canonicalRotation(currentPattern.values))?.tempo !== undefined) return;
   if (clock.targetTempo !== lastDefaultTempo) return;
-  const next = defaultTempoForSiteswap(currentPattern.values, style);
+  const next = defaultTempoForPattern(currentPattern, style);
   lastDefaultTempo = next;
   changeTempo(next);
   tempo.value = String(next);
@@ -2124,7 +1945,7 @@ function applyStyleDefaultTempo(style: ThrowStyle): void {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  loadPattern(patternInput.value);
+  loadPattern(withRunningOverrides(patternInput.value, addressPattern));
   if (!message.classList.contains("error")) hideSidebarToWatch();
 });
 
@@ -2144,7 +1965,21 @@ patternInput.addEventListener("input", updateShiftButtons);
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-shift]")) {
   button.addEventListener("click", () => {
     const next = shiftSiteswap(patternInput.value, button.dataset.shift === "2" ? 2 : -2);
-    if (next !== undefined) loadPattern(next);
+    if (next === undefined) return;
+    // Carry per-slot throw overrides across +2 / -2 shifts so customized clubs keep their modifiers.
+    if (currentPattern?.throwOverrides && Object.keys(currentPattern.throwOverrides).length > 0) {
+      try {
+        const shiftedParsed = parseSiteswap(next);
+        const shiftedSlots = patternSlots(shiftedParsed);
+        if (shiftedSlots.length === patternSlots(currentPattern).length) {
+          loadPattern(formatPatternWithOverrides(next, shiftedParsed, currentPattern.throwOverrides));
+          return;
+        }
+      } catch {
+        // Fall back to loading the plain shifted pattern.
+      }
+    }
+    loadPattern(next);
   });
 }
 
@@ -2182,75 +2017,11 @@ function setPlaybackState(playing: boolean): void {
   syncKeepScreenOn();
 }
 
-function updateInteractiveControls(): void {
-  const interactive = mode === "interactive";
-  interactiveTransport.style.display = interactive ? "flex" : "none";
-  playPause.style.display = interactive ? "none" : "inline-block";
-  restart.style.display = interactive ? "none" : "inline-block";
-  startJuggling.disabled = interactiveState !== "ready";
-  stopJuggling.disabled = interactiveState !== "juggling";
-  resetJuggling.disabled = !interactive;
-}
-
-function startInteractiveJuggling(): void {
-  if (mode !== "interactive" || interactiveState !== "ready") return;
-  interactiveState = "juggling";
-  setPlaybackState(true);
-  updateInteractiveControls();
-  message.textContent = `${propCountAdjective(schedule?.ballCount ?? 0)} pattern running · press Stop Juggling to collect`;
-  message.className = "message success";
-}
-
-function stopInteractiveJuggling(): void {
-  if (
-    mode !== "interactive" ||
-    interactiveState !== "juggling" ||
-    !schedule ||
-    !currentPattern
-  ) return;
-  const releasedThrows = schedule.events.filter(
-    (event) => event.beat <= clock.beat,
-  ).length;
-  if (releasedThrows === 0) {
-    setPlaybackState(false);
-    interactiveState = "ready";
-    updateInteractiveControls();
-    message.textContent = `${propCountPhrase(schedule.ballCount)} ready · no throws to collect`;
-    return;
-  }
-  schedule = buildSchedule(currentPattern, {
-    warmupBeats: 0,
-    throwsCount: releasedThrows,
-  });
-  renderer.setSchedule(schedule);
-  interactiveState = "collecting";
-  setPlaybackState(true);
-  updateInteractiveControls();
-  message.textContent = "Stopping · catching the last throws";
-  message.className = "message success";
-}
-
-function resetInteractiveJuggling(): void {
-  if (mode !== "interactive") return;
-  loadPattern(patternInput.value);
-}
-
 function togglePlayback(): void {
-  if (!activeLibraryEntry && mode === "interactive") {
-    if (interactiveState === "ready") {
-      startInteractiveJuggling();
-    } else if (interactiveState === "juggling" || interactiveState === "collecting") {
-      setPlaybackState(!clock.playing);
-    }
-    return;
-  }
   setPlaybackState(!clock.playing);
 }
 
 playPause.addEventListener("click", togglePlayback);
-startJuggling.addEventListener("click", startInteractiveJuggling);
-stopJuggling.addEventListener("click", stopInteractiveJuggling);
-resetJuggling.addEventListener("click", resetInteractiveJuggling);
 
 // H strips the stage back to the juggling: the camera bar, the corner readouts,
 // the hint line and the catch count are screen furniture rather than part of the
@@ -2721,8 +2492,7 @@ window.addEventListener("keydown", (event) => {
 
 restart.addEventListener("click", () => {
   jugglingMusic.stop();
-  clock.reset();
-  previousAudioBeat = 0;
+  rewindRun();
 });
 
 // The sound button mutes everything: the catches, the music and the place's own sound. The
@@ -3056,7 +2826,7 @@ if (importTemposBtn && importTemposInput) {
           forgetBuiltRoutine();
           message.textContent = "Settings and custom tempos imported successfully.";
           message.className = "message success";
-          loadPattern(patternInput.value); // Reload current pattern to apply updated tempos
+          loadPattern(withRunningOverrides(patternInput.value, addressPattern)); // Reload current pattern to apply updated tempos
         }
       };
       reader.readAsText(file);
@@ -3216,17 +2986,6 @@ function drawLiveFrame(now: number): void {
       })();
     setRoutinePhaseStatus(text, complete, now);
   }
-  if (activeRoutine) {
-    const complete = beat >= activeRoutine.targetEndBeat + activeRoutine.connectionOut.length;
-    const text = beat < activeRoutine.targetStartBeat
-      ? "Default pattern · preparing transition"
-      : beat < activeRoutine.targetEndBeat
-        ? "Target pattern · " + currentPattern?.source
-        : !complete
-          ? "Connecting back to default"
-          : "Default pattern · transition complete";
-    setRoutinePhaseStatus(text, complete, now);
-  }
   if (schedule && clock.playing) {
     jugglingAudio.process(
       schedule,
@@ -3254,17 +3013,6 @@ function drawLiveFrame(now: number): void {
         void playRoutineAct(nextAct, true, activeRoutineActs.fullScript);
       } else {
         setPlaybackState(false);
-        if (message.classList.contains("error")) {
-          if (mode === "interactive") { interactiveState = "collected"; updateInteractiveControls(); }
-        } else if (mode === "collect" && schedule) {
-          message.textContent = `Success · ${schedule.ballCount * 2} catches · all ${propCountPhrase(schedule.ballCount)} collected`;
-          message.className = "message success";
-        } else if (mode === "interactive" && interactiveState === "collecting") {
-          interactiveState = "collected";
-          updateInteractiveControls();
-          message.textContent = `Stopped · all ${propCountPhrase(schedule.ballCount)} collected · press Reset to return to the start`;
-          message.className = "message success";
-        }
       }
     }
   }
@@ -3284,21 +3032,8 @@ function drawLiveFrame(now: number): void {
     }
   }
   previousAudioBeat = beat;
-  if (
-    mode === "interactive" &&
-    interactiveState === "juggling" &&
-    currentPattern &&
-    beat >= interactiveHorizonBeat - 128
-  ) {
-    interactiveHorizonBeat += 4096;
-    schedule = buildSchedule(currentPattern, {
-      coldStart: true,
-      durationBeats: interactiveHorizonBeat,
-    });
-    renderer.setSchedule(schedule);
-  } else if (!activeLibraryEntry && mode !== "interactive" && beat >= 4000) {
-    clock.reset();
-    previousAudioBeat = 0;
+  if (!activeLibraryEntry && beat >= 4000) {
+    rewindRun();
   }
   beatOutput.textContent = clock.beat.toFixed(2);
   // Outside a routine the main juggler can knock, and be knocked by, the gym's jugglers. A
@@ -3341,7 +3076,6 @@ let catalogue: ImportedCatalogue | undefined;
 const libraryCollection = document.querySelector<HTMLSelectElement>("#jlab-collection")!;
 const librarySearch = document.querySelector<HTMLInputElement>("#jlab-search")!;
 const librarySelect = document.querySelector<HTMLSelectElement>("#jlab-pattern")!;
-const libraryRun = document.querySelector<HTMLButtonElement>("#jlab-run")!;
 const libraryPrev = document.querySelector<HTMLButtonElement>("#jlab-prev")!;
 const libraryNext = document.querySelector<HTMLButtonElement>("#jlab-next")!;
 const libraryInfo = document.querySelector<HTMLElement>("#jlab-info")!;
@@ -3409,7 +3143,6 @@ function rememberCheckbox(element: HTMLInputElement, key: string): void {
 const disabledBeforeImport = new Map<HTMLInputElement | HTMLSelectElement | HTMLButtonElement, boolean>();
 
 function updateLibraryButtons(): void {
-  libraryRun.disabled = !librarySelect.value;
   libraryPrev.disabled = neighbouringPattern(-1) === -1;
   libraryNext.disabled = neighbouringPattern(1) === -1;
 }
@@ -3459,11 +3192,21 @@ function compareCollections(a: string, b: string): number {
   return Number(a === OWN_COLLECTION) - Number(b === OWN_COLLECTION) || a.localeCompare(b);
 }
 
+const OWN_SUBCOLLECTION_PREFIX = `${OWN_COLLECTION}::`;
+
 function filterLibrary(): void {
   const query = librarySearch.value.toLocaleLowerCase().trim();
-  const collection = libraryCollection.value;
+  const searching = query.length > 0;
+  const collection = searching ? "" : libraryCollection.value;
+  const subGroup = collection.startsWith(OWN_SUBCOLLECTION_PREFIX)
+    ? Number.parseInt(collection.slice(OWN_SUBCOLLECTION_PREFIX.length), 10)
+    : undefined;
   const matches = catalogue?.entries.filter(e => {
-    if (collection && e.collection !== collection) return false;
+    if (subGroup !== undefined) {
+      if (e.collection !== OWN_COLLECTION || ownPatternGroup(e.name) !== subGroup) return false;
+    } else if (collection && e.collection !== collection) {
+      return false;
+    }
     return `${e.name} ${e.collection} ${e.basePattern ?? ""}`.toLocaleLowerCase().includes(query);
   }) ?? [];
 
@@ -3476,12 +3219,16 @@ function filterLibrary(): void {
 
   const previous = librarySelect.value;
   let heading = -1;
+  const showCollectionSuffix = !collection;
+  const showGroupDividers = subGroup === undefined;
   librarySelect.replaceChildren(...matches.flatMap(entry => {
-    const option = new Option(`${entry.name} · ${entry.collection}`, entry.id);
+    const label = showCollectionSuffix ? `${entry.name} · ${entry.collection}` : entry.name;
+    const option = new Option(label, entry.id);
     option.disabled = entry.status !== "ready";
-    const group = entry.collection === OWN_COLLECTION ? ownPatternGroup(entry.name) : -1;
+    const group = showGroupDividers && entry.collection === OWN_COLLECTION ? ownPatternGroup(entry.name) : -1;
     if (group === heading) return [option];
     heading = group;
+    if (group === -1) return [option];
     const divider = new Option(`- - - ${OWN_PATTERN_HEADINGS[group]} - - -`, "");
     divider.className = "separator";
     divider.disabled = true;
@@ -3518,18 +3265,17 @@ async function runLibraryPattern(id: string): Promise<void> {
       clearTrickOverlay();
     }
     renderer.setImportedClip(clip, entry.bounce);
-    activeLibraryEntry = entry; activeLibraryClip = clip; schedule = undefined; currentPattern = undefined; activeRoutine = undefined;
+    activeLibraryEntry = entry; activeLibraryClip = clip; schedule = undefined; currentPattern = undefined;
     updateImportedControlVisibility(true);
     const types = [...new Set(clip.props.map(prop => prop.type))];
     const sourcePropNames: Record<string, string> = { ball: "Balls", ring: "Rings", square: "Squares", image: "Image props" };
     const sourcePropLabel = types.length === 1 ? sourcePropNames[types[0]] ?? "Props" : "Mixed props";
     document.querySelector("#imported-prop-summary")!.textContent = sourcePropLabel;
     propCountLabel.textContent = types.length === 1 ? sourcePropLabel : "Props";
-    interactiveState = "inactive";
-    interactiveTransport.style.display = "none"; playPause.style.display = "inline-block"; restart.style.display = "inline-block";
+    playPause.style.display = "inline-block"; restart.style.display = "inline-block";
     routinePhase.hidden = false; routinePhase.textContent = `${entry.name} · ${clip.jugglers.length} performer${clip.jugglers.length === 1 ? "" : "s"}`;
     clearTrickOverlay();
-    for (const selector of ["#tempo", "#skill-level", "#prop-type", "#prop-color", "#throw-style", "#movement", "#run-turn", "#turn-preset", "#routine-cycles", "#pattern-width", "#release-width", "#catch-width", "#pattern-scale", "#crossing-spacing", "#dwell-adjustment", "#save-tempo", "#reset-settings", "#export-tempos", "#import-tempos-btn", "#import-tempos"]) {
+    for (const selector of ["#tempo", "#skill-level", "#prop-type", "#prop-color", "#throw-style", "#movement", "#run-turn", "#turn-preset", "#pattern-width", "#release-width", "#catch-width", "#pattern-scale", "#crossing-spacing", "#dwell-adjustment", "#save-tempo", "#reset-settings", "#export-tempos", "#import-tempos-btn", "#import-tempos"]) {
       const element = document.querySelector<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(selector)!;
       if (!disabledBeforeImport.has(element)) disabledBeforeImport.set(element, element.disabled);
       element.disabled = true;
@@ -3555,6 +3301,8 @@ async function runLibraryPattern(id: string): Promise<void> {
 }
 
 libraryCollection.addEventListener("change", () => {
+  // Picking a collection clears any active search so the whole collection is shown.
+  if (librarySearch.value) librarySearch.value = "";
   try {
     localStorage.setItem(jlabCollectionStorageKey, libraryCollection.value);
   } catch {
@@ -3562,7 +3310,19 @@ libraryCollection.addEventListener("change", () => {
   }
   filterLibrary();
 });
-librarySearch.addEventListener("input", filterLibrary);
+librarySearch.addEventListener("input", () => {
+  // Typing a search switches the dropdown to All collections so the UI matches what is searched.
+  if (librarySearch.value.trim() && libraryCollection.value !== "") {
+    libraryCollection.value = "";
+  }
+  filterLibrary();
+});
+librarySearch.addEventListener("keydown", event => {
+  if (event.key === "Enter" && librarySelect.value) {
+    event.preventDefault();
+    void runLibraryPattern(librarySelect.value);
+  }
+});
 librarySelect.addEventListener("change", () => {
   updateLibraryButtons();
   try {
@@ -3570,29 +3330,29 @@ librarySelect.addEventListener("change", () => {
   } catch {
     // Selection still works when storage is blocked.
   }
+  const id = librarySelect.value;
+  if (id) void runLibraryPattern(id).then(() => { if (activeLibraryEntry?.id === id) hideSidebarToWatch(); });
 });
-librarySelect.addEventListener("dblclick", () => { void runLibraryPattern(librarySelect.value); });
+// Re-clicking the already-selected option doesn't fire `change`, so run it if it's not active.
+librarySelect.addEventListener("click", () => {
+  const id = librarySelect.value;
+  if (id && activeLibraryEntry?.id !== id) {
+    void runLibraryPattern(id).then(() => { if (activeLibraryEntry?.id === id) hideSidebarToWatch(); });
+  }
+});
 libraryPrev.addEventListener("click", () => {
   const index = neighbouringPattern(-1);
   if (index !== -1) {
     librarySelect.selectedIndex = index;
-    updateLibraryButtons();
     librarySelect.dispatchEvent(new Event("change"));
-    void runLibraryPattern(librarySelect.value);
   }
 });
 libraryNext.addEventListener("click", () => {
   const index = neighbouringPattern(1);
   if (index !== -1) {
     librarySelect.selectedIndex = index;
-    updateLibraryButtons();
     librarySelect.dispatchEvent(new Event("change"));
-    void runLibraryPattern(librarySelect.value);
   }
-});
-libraryRun.addEventListener("click", () => {
-  const id = librarySelect.value;
-  void runLibraryPattern(id).then(() => { if (activeLibraryEntry?.id === id) hideSidebarToWatch(); });
 });
 void fetch(`${import.meta.env.BASE_URL}jugglinglab/catalogue.json`).then(async response => {
   if (!response.ok) throw new Error(`Catalogue download failed (${response.status}).`);
@@ -3600,6 +3360,10 @@ void fetch(`${import.meta.env.BASE_URL}jugglinglab/catalogue.json`).then(async r
   addNestedPatterns(catalogue);
 
   const collections = [...new Set(catalogue.entries.map(e => e.collection))].sort(compareCollections);
+  const validCollectionValues = new Set<string>(collections);
+  const ownGroupsPresent = new Set(
+    catalogue.entries.filter(e => e.collection === OWN_COLLECTION).map(e => ownPatternGroup(e.name)),
+  );
   for (const collection of collections) {
     if (collection === OWN_COLLECTION) {
       // A row of dashes rather than an <hr>, which is too faint in dark mode.
@@ -3609,11 +3373,19 @@ void fetch(`${import.meta.env.BASE_URL}jugglinglab/catalogue.json`).then(async r
       libraryCollection.add(separator);
     }
     libraryCollection.add(new Option(collection, collection));
+    if (collection === OWN_COLLECTION) {
+      OWN_PATTERN_HEADINGS.forEach((heading, groupIndex) => {
+        if (!ownGroupsPresent.has(groupIndex)) return;
+        const value = `${OWN_SUBCOLLECTION_PREFIX}${groupIndex}`;
+        validCollectionValues.add(value);
+        libraryCollection.add(new Option(`↳ ${heading} (${OWN_COLLECTION})`, value));
+      });
+    }
   }
 
   try {
     const savedCollection = localStorage.getItem(jlabCollectionStorageKey);
-    if (savedCollection && collections.includes(savedCollection)) {
+    if (savedCollection && validCollectionValues.has(savedCollection)) {
       libraryCollection.value = savedCollection;
     }
   } catch {
@@ -4278,7 +4050,7 @@ async function playFromLine(line: number): Promise<void> {
 
 /** One script line with its recognised words coloured, and the rest of a wrong line underlined. */
 function routineLineMarkup(line: string, coloured: boolean, wrong: boolean): string {
-  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const escape = escapeHtml;
   const words = coloured ? routineWords(line) : [];
   let markup = "";
   let at = 0;
@@ -4840,13 +4612,7 @@ function loadSavedRoutines() {
 }
 
 /** A routine name escaped for markup, in option text and attribute alike. */
-function escapePickerText(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+const escapePickerText = escapeHtml;
 
 /**
  * The picker's section for a routine: the object count its build reported, or Other
@@ -5025,7 +4791,7 @@ function setSecondView(view: CameraView | ""): void {
   if (view === "") {
     if (secondRenderer !== undefined) {
       renderer.setMirror(undefined);
-      secondRenderer.endExport();
+      secondRenderer.dispose();
       secondRenderer = undefined;
     }
     stageSecond.hidden = true;
@@ -5036,7 +4802,8 @@ function setSecondView(view: CameraView | ""): void {
     secondRenderer = new JugglingRenderer(stageSecond, renderer.getLocation(), renderer.getCrowdDensity());
     // The picker owns this camera: dragging the stage must keep orbiting the first view.
     secondRenderer.setInteractive(false);
-    secondRenderer.onPropClick = ballId => renderer.toggleHighlight(ballId);
+    secondRenderer.onPropClick = togglePropHighlight;
+    secondRenderer.onPropContextMenu = handlePropContextMenu;
     // The props are the first view's, not this renderer's own default.
     secondRenderer.setPropType(renderer.propType);
     secondRenderer.clubColor = renderer.clubColor;
@@ -7058,13 +6825,4 @@ function preloadWhenIdle(now: number): void {
   preloadProgress.hidden = false;
   const built = renderer.advanceLocationBuild(waiting[0], performance.now() + PRELOAD_SLICE_MS);
   preloadProgressBar.value = 1 - (waiting.length - (built ? 1 : 0)) / LOCATION_IDS.length;
-}
-
-function escapeHtml(value: string): string {
-
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
 }

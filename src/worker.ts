@@ -32,11 +32,19 @@ const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 const DEEPSEEK_MODEL = "deepseek-chat";
 
 const MAX_PROMPT_LENGTH = 1000;
+const MAX_BODY_BYTES = 16_384;
 const MAX_TOKENS = 400;
 const IP_DAILY_LIMIT = 20;
 const GLOBAL_DAILY_LIMIT = 150;
 const DAY_TTL_SECONDS = 86_400;
 const COUNT_ATTEMPTS = 3;
+
+function clientIp(request: Request): string {
+  const cfIp = request.headers.get("CF-Connecting-IP")?.trim();
+  if (cfIp) return cfIp;
+  const forwarded = request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim();
+  return forwarded || "unknown";
+}
 
 function todayUtcKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -176,7 +184,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/ai-status" && request.method === "GET") {
-      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const ip = clientIp(request);
       const quota = await readQuota(env.RATE_LIMIT, ip);
       return json({
         workersAi: Boolean(env.AI),
@@ -187,14 +195,28 @@ export default {
     }
 
     if (url.pathname === "/api/generate-routine" && request.method === "POST") {
-      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin) {
+        return json({ error: "Cross-origin requests are not allowed." }, 403);
+      }
+
+      const ip = clientIp(request);
       if (env.BURST_LIMIT && !(await env.BURST_LIMIT.limit({ key: ip })).success) {
         return json({ error: "Too many requests. Please wait a minute and try again." }, 429);
       }
 
+      const contentLength = Number.parseInt(request.headers.get("Content-Length") ?? "0", 10);
+      if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+        return json({ error: "Request body is too large." }, 413);
+      }
+
       let body: { prompt?: unknown; previousScript?: unknown; compilerError?: unknown; provider?: unknown };
       try {
-        body = await request.json() as typeof body;
+        const rawBody = await request.text();
+        if (rawBody.length > MAX_BODY_BYTES) {
+          return json({ error: "Request body is too large." }, 413);
+        }
+        body = JSON.parse(rawBody) as typeof body;
       } catch {
         return json({ error: "Invalid JSON request body." }, 400);
       }

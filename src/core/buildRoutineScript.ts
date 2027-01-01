@@ -11,9 +11,10 @@ import {
   type TurnPreset,
 } from "./buildFiveUp360";
 import { parseSiteswap } from "./parseSiteswap";
+import { extractThrowOverrides, parseThrowOverrideClauses } from "./throwOverrides";
 import { CHECKED_COMPETENCES, patternFit } from "./patternFit";
 import { validateSiteswap } from "./validateSiteswap";
-import { defaultTempoForSiteswap } from "../simulation/defaultTempo";
+import { defaultTempoForPattern, defaultTempoForSiteswap } from "../simulation/defaultTempo";
 import { effectiveDwellBeats, eventReleasePosition, eventVelocity, isHoldEvent, liveFit } from "../simulation/trajectory";
 import { findFlightCollision } from "../simulation/collisions";
 import type { Hand, ParsedSiteswap, Schedule, PatternFit, ThrowEvent, ThrowStyle } from "./types";
@@ -183,7 +184,7 @@ const COMPETENCE_PATTERN = /^(?:competence|comp|jc)\s*(\d{1,3})\s*%?$/;
 
 /** Strips `# ...` or `// ...` comments from a routine script line. */
 export function stripRoutineComment(line: string): string {
-  return line.replace(/(?:#|\/\/).*$/, "");
+  return line.replace(/(?:#(?!\d+\b)|\/\/).*$/, "");
 }
 
 /**
@@ -363,30 +364,10 @@ function parseLocationLine(rawLine: string): RoutineLocationId | undefined {
   const line = rawLine.trim().toLowerCase();
   if (LOCATION_WORD.test(line)) {
     const rest = line.replace(/^location\s*:?\s*/, "").replace(/\s+/g, " ").trim();
-    return LOCATION_ALIASES[rest];
+    return Object.hasOwn(LOCATION_ALIASES, rest) ? LOCATION_ALIASES[rest] : undefined;
   }
   const normalized = line.replace(/\s+/g, " ");
-  if (
-    normalized === "lawn" ||
-    normalized === "park" ||
-    normalized === "squash court" ||
-    normalized === "squash-court" ||
-    normalized === "gym" ||
-    normalized === "sports hall" ||
-    normalized === "sports-hall" ||
-    normalized === "conference room" ||
-    normalized === "conference-room" ||
-    normalized === "ballroom" ||
-    normalized === "beach" ||
-    normalized === "sunset beach" ||
-    normalized === "rooftop" ||
-    normalized === "studio" ||
-    normalized === "black box" ||
-    normalized === "black-box"
-  ) {
-    return LOCATION_ALIASES[normalized];
-  }
-  return undefined;
+  return Object.hasOwn(LOCATION_ALIASES, normalized) ? LOCATION_ALIASES[normalized] : undefined;
 }
 
 /**
@@ -576,7 +557,9 @@ function parseScript(script: string): {
         ...(inlineLocation === undefined ? {} : { locationSwitch: inlineLocation }),
       };
     };
-    let cleanLine = clauses.rest.replace(/\b(club|clubs|ball|balls|ring|rings|object|objects)\b/g, "");
+    const extractedOverrides = extractThrowOverrides(clauses.rest);
+    const lineWithoutOverrides = extractedOverrides ? extractedOverrides.withoutOverrides : clauses.rest;
+    let cleanLine = lineWithoutOverrides.replace(/\b(club|clubs|ball|balls|ring|rings|object|objects)\b/g, "");
     let spin: number | undefined;
     // A line that names only a look repeats the pattern in force, so a routine
     // reads as sections: 7 / flats / singles / doubles. A prop word on its own is a
@@ -721,6 +704,13 @@ function parseScript(script: string): {
       pattern = parseSiteswap(cleanLine);
     } catch (error) {
       throw new Error(`Line ${lineIndex + 1}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (extractedOverrides) {
+      const overrides = parseThrowOverrideClauses(extractedOverrides.overrideText, pattern);
+      if (!overrides) {
+        throw new Error(`Line ${lineIndex + 1}: Could not read throw settings "${extractedOverrides.overrideText}"`);
+      }
+      pattern.throwOverrides = overrides;
     }
     const validation = validateSiteswap(pattern);
     if (!validation.valid) {
@@ -1411,7 +1401,7 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
       spin: segment.spin,
       tempo: segment.kind === "turn"
         ? segment.tempo
-        : defaultTempoForSiteswap(segment.pattern.values, segment.style),
+        : defaultTempoForPattern(segment.pattern, segment.style),
       location: segment.location,
       ...(segment.camera === undefined ? {} : { camera: segment.camera }),
       ...(segment.cameraSmooth ? { cameraSmooth: true as const } : {}),
@@ -1478,10 +1468,15 @@ function buildRoutineAttempt(script: string, bridgeChoices: number[], fits?: Map
   for (const event of schedule.events) {
     const region = regions.findLast((candidate) => event.beat >= candidate.startBeat) ?? regions[0];
     const inside = region !== undefined && event.beat < region.endBeat;
-    event.style = inside ? region.style : "standard";
-    // Spin words belong to their line: a line that names none keeps auto spins,
-    // which the Club spins selector can still override.
-    event.spin = inside ? region.spin : undefined;
+    if (!inside) {
+      event.style = "standard";
+      event.spin = undefined;
+    } else {
+      if (event.style === undefined) event.style = region.style;
+      // Spin words belong to their line: a line that names none keeps auto spins,
+      // which the Club spins selector can still override.
+      if (event.spin === undefined) event.spin = region.spin;
+    }
     const own = inside ? fits?.get(region.lineIndex) : undefined;
     if (own?.fit) event.fit = own.fit;
     if (own?.perfect) event.perfect = true;

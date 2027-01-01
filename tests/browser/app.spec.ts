@@ -566,7 +566,7 @@ test("groups the app's own patterns under headings that Next and Previous step o
   await expect(headings).toHaveCount(10);
   expect(await headings.evaluateAll(all => all.every(option => (option as HTMLOptionElement).disabled))).toBe(true);
   const chosen = () => list.evaluate((select: HTMLSelectElement) => select.selectedOptions[0].text.split(" · ")[0]);
-  await list.selectOption({ label: "The Leaning Tower of Pizzas · Dave's Remastered Collection" });
+  await list.selectOption({ label: "The Leaning Tower of Pizzas" });
   await page.locator("#jlab-next").click();
   await expect.poll(chosen).toBe("A Piece of Cake");
   await page.locator("#jlab-prev").click();

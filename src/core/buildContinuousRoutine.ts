@@ -1,6 +1,6 @@
 import { fountainThrowValues, handAtBeat, isOutsideSlot } from "./buildSchedule";
 import { buildMixedRoutine } from "./buildMixedRoutine";
-import type { ParsedSiteswap, Schedule, ThrowEvent } from "./types";
+import type { ParsedSiteswap, Schedule, ThrowEvent, ThrowOverride } from "./types";
 import { validateSiteswap } from "./validateSiteswap";
 
 function modulo(value: number, divisor: number): number {
@@ -634,6 +634,9 @@ export function buildContinuousRoutine(
   // Whether each slot is thrown to the outside column, so a routine line keeps
   // the same paths as that pattern on its own (645 throws its 6s outside).
   const outsideSlots: boolean[] = [];
+  const depthOffsetSlots: (number | undefined)[] = [];
+  const slotIndexes: (number | undefined)[] = [];
+  const overrideSlots: (ThrowOverride | undefined)[] = [];
   /** Whether each slot is a fountain line's own throw (see fountainThrowValues). */
   const fountainSlots: boolean[] = [];
   const patternStartBeats: number[] = [];
@@ -681,6 +684,9 @@ export function buildContinuousRoutine(
         showerTurnHolds[patternIndex] = routineValues.length + bridge.holdIndex;
         routineValues.push(...bridge.values);
         outsideSlots.push(...bridge.outside);
+        depthOffsetSlots.push(...bridge.outside.map(() => undefined));
+        slotIndexes.push(...bridge.outside.map(() => undefined));
+        overrideSlots.push(...bridge.outside.map(() => undefined));
         fountainSlots.push(...bridge.values.map(() => false));
       } else {
         const alternatives = bridgeAlternatives(currentState, targetState, maximumThrow, primary);
@@ -688,6 +694,9 @@ export function buildContinuousRoutine(
         const connectionIn = alternatives[Math.min(choice, alternatives.length - 1)];
         routineValues.push(...connectionIn);
         outsideSlots.push(...connectionIn.map(() => false));
+        depthOffsetSlots.push(...connectionIn.map(() => undefined));
+        slotIndexes.push(...connectionIn.map(() => undefined));
+        overrideSlots.push(...connectionIn.map(() => undefined));
         fountainSlots.push(...connectionIn.map(() => false));
       }
     } catch (e) {
@@ -714,6 +723,13 @@ export function buildContinuousRoutine(
     }
     routineValues.push(...block);
     outsideSlots.push(...block.map((value, index) => isOutsideSlot(pattern, index, value)));
+    depthOffsetSlots.push(...block.map((value, index) => {
+      const ov = pattern.throwOverrides?.[index % pattern.values.length];
+      if (ov?.path !== "inside") return undefined;
+      return isOutsideSlot({ ...pattern, throwOverrides: undefined }, index, value) ? 0.11 : undefined;
+    }));
+    slotIndexes.push(...block.map((_, index) => index % pattern.values.length));
+    overrideSlots.push(...block.map((_, index) => pattern.throwOverrides?.[index % pattern.values.length]));
     const fountainValues = fountainThrowValues(pattern);
     fountainSlots.push(...block.map(value => fountainValues.includes(value)));
     // Carry the true landing state across the block. A turn eats some of the next
@@ -731,6 +747,9 @@ export function buildContinuousRoutine(
     const connectionOut = alternatives[Math.min(choice, alternatives.length - 1)];
     routineValues.push(...connectionOut);
     outsideSlots.push(...connectionOut.map(() => false));
+    depthOffsetSlots.push(...connectionOut.map(() => undefined));
+    slotIndexes.push(...connectionOut.map(() => undefined));
+    overrideSlots.push(...connectionOut.map(() => undefined));
     fountainSlots.push(...connectionOut.map(() => false));
   } catch (e) {
     alternativeCounts.push([[]]);
@@ -765,7 +784,10 @@ export function buildContinuousRoutine(
 
     const value = pastEnd ? ballCount : (routineIndex >= 0 ? routineValues[routineIndex] : ballCount);
     const outside = !pastEnd && routineIndex >= 0 && outsideSlots[routineIndex] === true;
+    const depthOffset = !pastEnd && routineIndex >= 0 ? depthOffsetSlots[routineIndex] : undefined;
     const fountain = !pastEnd && routineIndex >= 0 && fountainSlots[routineIndex] === true;
+    const slot = !pastEnd && routineIndex >= 0 ? slotIndexes[routineIndex] : undefined;
+    const override = !pastEnd && routineIndex >= 0 ? overrideSlots[routineIndex] : undefined;
 
     if (value === 0) {
       if (arrivingBall !== undefined) throw new Error(`Internal transition collision on empty beat ${beat}.`);
@@ -782,8 +804,12 @@ export function buildContinuousRoutine(
       destinationHand: handAtBeat(catchBeat),
       ballId,
       catchBeat,
+      ...(slot !== undefined ? { patternSlot: slot } : {}),
       ...(outside ? { outside: true } : {}),
+      ...(depthOffset !== undefined ? { depthOffset } : {}),
       ...(fountain ? { fountain: true } : {}),
+      ...(override?.style ? { style: override.style, customStyle: true as const } : {}),
+      ...(override?.spin !== undefined ? { spin: override.spin } : {}),
     });
   }
 
@@ -836,6 +862,9 @@ export function buildContinuousRoutine(
       ballEvents[index].nextValue = ballEvents[index + 1].value;
       ballEvents[index].nextOutside = ballEvents[index + 1].outside ?? false;
       ballEvents[index].nextDestinationHand = ballEvents[index + 1].destinationHand;
+      if (ballEvents[index].depthOffset !== undefined || ballEvents[index + 1].depthOffset !== undefined) {
+        ballEvents[index].nextDepthOffset = ballEvents[index + 1].depthOffset ?? 0;
+      }
     }
   }
 

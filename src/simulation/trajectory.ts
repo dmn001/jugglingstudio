@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { minimumJerk } from "../core/math";
 import type { MillsDepth, PatternFit, Hand, ThrowEvent, ThrowStyle } from "../core/types";
 import {
   DEFAULT_DWELL_BEATS,
@@ -18,24 +19,48 @@ function getCatchX(hand: Hand, width = catchWidth): number {
 
 export const HAND_Y = 1.17;
 export let currentPropType: "ball" | "club" | "ring" = "ball";
-export function setPropType(type: "ball" | "club" | "ring") { currentPropType = type; }
+export function setPropType(type: "ball" | "club" | "ring") {
+  if (currentPropType !== type) throwBeatCache?.clear();
+  currentPropType = type;
+}
 export let currentThrowStyle: ThrowStyle = "standard";
 export function setThrowStyle(style: ThrowStyle) { currentThrowStyle = style; }
 export let outsideColumnWidth = 0.15;
-export function setOutsideColumnWidth(width: number) { outsideColumnWidth = width; }
+export function setOutsideColumnWidth(width: number) {
+  if (outsideColumnWidth !== width) throwBeatCache?.clear();
+  outsideColumnWidth = width;
+}
 export let patternScale = 0.82;
-export function setPatternScale(scale: number) { patternScale = scale; }
+export function setPatternScale(scale: number) {
+  if (patternScale !== scale) throwBeatCache?.clear();
+  patternScale = scale;
+}
 export let crossingSpacing = 0.010;
-export function setCrossingSpacing(spacing: number) { crossingSpacing = spacing; }
+export function setCrossingSpacing(spacing: number) {
+  if (crossingSpacing !== spacing) throwBeatCache?.clear();
+  crossingSpacing = spacing;
+}
 export let dwellAdjustment = 0.0;
-export function setDwellAdjustment(adj: number) { dwellAdjustment = adj; }
+export function setDwellAdjustment(adj: number) {
+  if (dwellAdjustment !== adj) throwBeatCache?.clear();
+  dwellAdjustment = adj;
+}
 export let releaseWidth = 0.22;
 export let catchWidth = 0.65;
-export function setReleaseWidth(w: number) { releaseWidth = w; }
-export function setCatchWidth(w: number) { catchWidth = w; }
+export function setReleaseWidth(w: number) {
+  if (releaseWidth !== w) throwBeatCache?.clear();
+  releaseWidth = w;
+}
+export function setCatchWidth(w: number) {
+  if (catchWidth !== w) throwBeatCache?.clear();
+  catchWidth = w;
+}
 /** Set for a pattern whose Mills Mess collides in its usual lanes (see patternFit). */
 let millsDepth: MillsDepth | undefined;
-export function setMillsDepth(depth: MillsDepth | undefined) { millsDepth = depth; }
+export function setMillsDepth(depth: MillsDepth | undefined) {
+  if (millsDepth !== depth) throwBeatCache?.clear();
+  millsDepth = depth;
+}
 /** The sliders' defaults. */
 export const USUAL_FIT: Readonly<PatternFit> = {
   patternScale: 0.82, catchWidth: 0.65, releaseWidth: 0.22, crossingSpacing: 0.010, dwell: 0,
@@ -45,6 +70,7 @@ export function liveFit(): PatternFit {
 }
 export function setLiveFit(fit: PatternFit): void {
   ({ patternScale, catchWidth, releaseWidth, crossingSpacing, dwell: dwellAdjustment, millsDepth } = fit);
+  throwBeatCache?.clear();
 }
 /**
  * The catch width, in centimetres, a pattern starts with on the Catch width slider. Balls
@@ -146,26 +172,12 @@ function isFountainThrow(event: ThrowEvent): boolean {
  * apart, and the ball still sits on an upturned palm at the catch.
  */
 const OVERHEAD_RELEASE_X = 0.15;
-/**
- * How far a club's centre rises against the hand as a backcross whips it up in the fingers,
- * from hanging below the handle to standing above it: twice the handle-to-centre distance.
- * The hand's own path is the same as a ball's; the club carries on up from where it is.
- */
-const CLUB_BACKCROSS_LIFT = 0;
 
 /** How far round a club backcross has been whipped, 0 hanging to 1 standing, over its carry. */
 function clubBackcrossTurn(progress: number): number {
   return THREE.MathUtils.smoothstep(minimumJerk(THREE.MathUtils.clamp(progress, 0, 1)), 0.15, 1);
 }
 
-/**
- * How far a club's centre has risen against the hand for that turn, 0 to 1. The forearm only
- * lifts the club late in the carry, so the centre rises late too: risen early, it asked for
- * the hand high behind the back while the club still hung, and the elbow went up behind.
- */
-function clubBackcrossWhip(progress: number): number {
-  return clubBackcrossTurn(progress) ** 2;
-}
 const OVERHEAD_CATCH_X = 0.40;
 
 /**
@@ -491,11 +503,6 @@ function ballCatchPosition(event: ThrowEvent, target = new THREE.Vector3()): THR
   return rotatedByYaw(eventCatchPosition(event, target), event.catchYaw ?? event.yaw);
 }
 
-function minimumJerk(progress: number): number {
-  const t = THREE.MathUtils.clamp(progress, 0, 1);
-  return 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5;
-}
-
 export function effectiveDwellBeats(throwValue: number, adjustment = dwellAdjustment): number {
   if (throwValue === 1) {
     // A 1 is a quick cross-body handoff, but still has visible flight.
@@ -611,13 +618,20 @@ type CachedThrow = {
   velocitySecondsPerBeat?: number;
 };
 let throwBeatCache: ThrowBeatCache | undefined;
+let throwBeatCacheDepth = 0;
 
 export function beginThrowBeatCache(): void {
-  throwBeatCache = new Map();
+  if (throwBeatCacheDepth === 0) throwBeatCache = new Map();
+  throwBeatCacheDepth += 1;
 }
 
 export function endThrowBeatCache(): void {
-  throwBeatCache = undefined;
+  if (throwBeatCacheDepth <= 1) {
+    throwBeatCacheDepth = 0;
+    throwBeatCache = undefined;
+  } else {
+    throwBeatCacheDepth -= 1;
+  }
 }
 
 /** Both beats of one event, worked out together and remembered while a cache is open. */
@@ -1220,13 +1234,8 @@ function sampleCarry(
       : new THREE.Vector3(side * 0.35, 0.95, -0.35);
     const tangent = new THREE.Vector3(-side * 2.0, 0.5, -2.0);
     const split = durationSeconds * 0.55;
-    // The hand follows the same path for a club as for a ball; the club stands up from it.
-    const lift = currentPropType === "club" ? CLUB_BACKCROSS_LIFT : 0;
-    const handRelease = release.clone();
-    handRelease.y -= lift;
     if (elapsedSeconds < split) sampleHermite(catchPosition, waypoint, incomingVelocity, tangent, elapsedSeconds, split, target);
-    else sampleHermite(waypoint, handRelease, tangent, outgoingVelocity, elapsedSeconds - split, durationSeconds - split, target);
-    target.y += lift * clubBackcrossWhip(progress);
+    else sampleHermite(waypoint, release, tangent, outgoingVelocity, elapsedSeconds - split, durationSeconds - split, target);
   } else {
     sampleHermite(catchPosition, release, incomingVelocity, outgoingVelocity, elapsedSeconds, durationSeconds, target);
   }
@@ -1707,12 +1716,6 @@ export function sampleHandTarget(
       ? sampleHermite(release, waypoint, startVelocity, tangent, elapsedSeconds, split, target)
       : sampleHermite(waypoint, catchTarget, tangent, catchVelocity, elapsedSeconds - split, durationSeconds - split, target);
   } else if (recoveringFromBackcross) {
-    // A club left the hand in line with the forearm; the empty hand recovers from where it
-    // was, and eases out of that line on the way.
-    const clubLift = currentPropType === "club" && previousEvent
-      ? CLUB_BACKCROSS_LIFT * clubBackcrossRecovery(previousEvent, incomingEvent, beat)
-      : 0;
-    if (currentPropType === "club") release.y -= CLUB_BACKCROSS_LIFT;
     const side = Math.sign(handPosition(hand).x);
     // The waypoint and its tangent are sized so the hand keeps its speed through
     // the knot: a small tangent there stalls the curve and reverses its z, which
@@ -1724,7 +1727,6 @@ export function sampleHandTarget(
     hermitePosition = elapsedSeconds < split
       ? sampleHermite(release, waypoint, new THREE.Vector3(), tangent, elapsedSeconds, split, target)
       : sampleHermite(waypoint, catchTarget, tangent, catchVelocity, elapsedSeconds - split, durationSeconds - split, target);
-    hermitePosition.y += clubLift;
   } else {
     hermitePosition = sampleHermite(
       release,
@@ -1960,6 +1962,7 @@ export function applyThrowStyle(
   style: ThrowStyle,
 ): void {
   for (const event of events) {
+    if (event.customStyle) continue;
     if (beat >= throwReleaseBeat(event) - eventDwellBeats(event)) continue;
     event.style = style;
   }

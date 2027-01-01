@@ -1,0 +1,137 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const LINE = "645 (6 inside single, 5 backcross)";
+const tiles = (page: Page) => page.locator("#throw-overrides-input");
+
+async function run(page: Page, pattern: string): Promise<void> {
+  await page.locator("#pattern").fill(pattern);
+  await page.locator("#pattern").press("Enter");
+  await expect(page.locator("#message")).toHaveClass(/success/);
+}
+
+async function openApp(page: Page): Promise<void> {
+  await page.goto("/?pattern=3&prop=club");
+  const beat = await page.locator("#beat").textContent();
+  await expect(page.locator("#beat")).not.toHaveText(beat!);
+}
+
+/** The style of each throw in the first 20 beats of the run on the stage. */
+const openingStyles = (page: Page) => page.evaluate(async () => {
+  const { JugglingRenderer } = await import(/* @vite-ignore */ `${location.origin}/src/scene/JugglingRenderer.ts`);
+  const stage = await new Promise<{ schedule: { events: { beat: number; style?: string }[] } }>(resolve => {
+    const render = JugglingRenderer.prototype.render;
+    JugglingRenderer.prototype.render = function (...args: unknown[]) {
+      JugglingRenderer.prototype.render = render;
+      resolve(this);
+      return render.apply(this, args);
+    };
+  });
+  return [...new Set(stage.schedule.events.filter(event => event.beat >= 2 && event.beat < 20).map(event => event.style))];
+});
+
+test("keeps throw settings when the prop, spins or movement change", async ({ page }) => {
+  await openApp(page);
+  await run(page, LINE);
+  for (const [control, value] of [["#prop-type", "ball"], ["#prop-type", "club"], ["#club-spin", "2"], ["#movement", "adjust"]]) {
+    await page.locator(control).selectOption(value);
+    await expect(tiles(page), `${control} ${value}`).toHaveText(LINE);
+  }
+  // Importing settings reloads the pattern too.
+  await page.locator("#import-tempos").setInputFiles({ name: "tempos.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await expect(page.locator("#message")).toHaveText(/pattern|imported/);
+  await expect(tiles(page)).toHaveText(LINE);
+});
+
+test("keeps throw settings through Split and Unsplit", async ({ page }) => {
+  await openApp(page);
+  await run(page, "744 (#2 backcross)");
+  await page.locator(".throw-tile-split").click();
+  await expect(tiles(page)).toHaveText("744744 (#2 backcross, #5 backcross)");
+  await page.locator(".throw-tile-split").click();
+  await expect(tiles(page)).toHaveText("744 (#2 backcross)");
+});
+
+test("saves every pattern of a chain, and takes up patterns saved in another tab", async ({ page, context }) => {
+  await openApp(page);
+  const other = await context.newPage();
+  await openApp(other);
+  await run(page, "5, 645");
+  await page.locator("#save-pattern-btn").click();
+  await expect(other.locator(".saved-pattern-load")).toHaveCount(1);
+  await run(other, "744");
+  await other.locator("#save-pattern-btn").click();
+  const saved = await other.evaluate(() => JSON.parse(localStorage.getItem("juggling-studio-saved-patterns")!));
+  expect(saved.map((entry: { pattern: string }) => entry.pattern)).toEqual(["744", "5, 645"]);
+});
+
+test("Restart plays a live throw edit from the first throw", async ({ page }) => {
+  await openApp(page);
+  await run(page, "3");
+  await expect.poll(async () => Number(await page.locator("#beat").textContent())).toBeGreaterThan(8);
+  await page.locator(".throw-tile").first().click();
+  await page.locator("#throw-popover select").selectOption("backcross");
+  await page.locator("#restart").click();
+  expect(await openingStyles(page)).toEqual(["backcross"]);
+});
+
+test("right-clicking a club after a turn opens its throw", async ({ page }) => {
+  await openApp(page);
+  await run(page, "5");
+  await page.locator("#run-turn").click();
+  await expect(page.locator("#message")).toContainText("queued");
+  await expect.poll(async () => Number(await page.locator("#beat").textContent()), { timeout: 60_000 }).toBeGreaterThan(40);
+  await page.locator("#play-pause").click();
+  expect(await rightClickClub(page)).toMatch(/^Throw 5 \(#[1-5]\)$/);
+});
+
+test("right-clicking a club in a chain leaves the chain alone", async ({ page }) => {
+  await openApp(page);
+  await run(page, "5, 645");
+  await page.locator("#play-pause").click();
+  expect(await rightClickClub(page)).toBe("Throw settings work on one pattern at a time, not on a chain.");
+  await expect(page.locator("#pattern")).toHaveValue("5, 645");
+});
+
+/** Feels its way over the stage until it meets a club, and says what the right click brought up. */
+function rightClickClub(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const message = document.querySelector("#message")!;
+    const canvas = document.querySelector("#stage canvas")!;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const popover = document.querySelector<HTMLElement>("#throw-popover")!;
+    for (let y = top + 4; y < top + height; y += 6) {
+      for (let x = left + 4; x < left + width; x += 6) {
+        const at = { clientX: x, clientY: y, button: 2, bubbles: true, cancelable: true };
+        canvas.dispatchEvent(new PointerEvent("pointerdown", at));
+        canvas.dispatchEvent(new MouseEvent("contextmenu", at));
+        if (!popover.hidden) return popover.querySelector("strong")!.textContent;
+        if (message.textContent!.startsWith("Throw settings")) return message.textContent;
+      }
+    }
+    return "no club found";
+  });
+}
+
+test("a closed second view stops listening for window resizes", async ({ page }) => {
+  await page.addInitScript(() => {
+    const counted = window as unknown as { resizeListeners: number };
+    counted.resizeListeners = 0;
+    const { addEventListener, removeEventListener } = window;
+    window.addEventListener = function (this: Window, ...args: Parameters<typeof addEventListener>) {
+      if (args[0] === "resize") counted.resizeListeners += 1;
+      addEventListener.apply(window, args);
+    } as typeof addEventListener;
+    window.removeEventListener = function (this: Window, ...args: Parameters<typeof removeEventListener>) {
+      if (args[0] === "resize") counted.resizeListeners -= 1;
+      removeEventListener.apply(window, args);
+    } as typeof removeEventListener;
+  });
+  await openApp(page);
+  const listeners = () => page.evaluate(() => (window as unknown as { resizeListeners: number }).resizeListeners);
+  const before = await listeners();
+  // The picker sits in a folded section, hence the force.
+  await page.locator("#second-view").selectOption("side", { force: true });
+  await expect.poll(listeners).toBe(before + 1);
+  await page.locator("#second-view").selectOption("", { force: true });
+  await expect.poll(listeners).toBe(before);
+});

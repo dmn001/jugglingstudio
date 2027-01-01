@@ -1,3 +1,4 @@
+import { lcgRandom as seededRandom } from "../core/math";
 import { createBirds } from "./skyBirds";
 import * as THREE from "three";
 import { buildSchedule } from "../core/buildSchedule";
@@ -8421,10 +8422,4 @@ function woodTone(colour: [number, number, number], factor: number): string {
 }
 
 /** The same small deterministic generator the rest of the scenery uses. */
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
+

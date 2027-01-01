@@ -20,8 +20,15 @@ export function isClear(
     for (const event of schedule.events) {
       event.competence = competence;
       event.patternBallCount = schedule.ballCount;
-      if (style !== undefined) event.style = event.nextStyle = style;
+      if (style !== undefined && event.style === undefined) event.style = style;
       if (!isHoldEvent(event) && event.beat >= 0) event.throwIndex = throwIndex++;
+    }
+    for (const ballEvents of schedule.eventsByBall.values()) {
+      for (let i = 0; i < ballEvents.length - 1; i++) {
+        if (ballEvents[i + 1].style !== undefined || style !== undefined) {
+          ballEvents[i].nextStyle = ballEvents[i + 1].style ?? style;
+        }
+      }
     }
     if (findFlightCollision(schedule, 0, 160, secondsPerBeat, false)) return false;
   }

@@ -1,6 +1,14 @@
 import type { FiveUp360 } from "./buildFiveUp360";
 export type ThrowStyle = "standard" | "backcross" | "overhead" | "millsMess" | "albert" | "trebla";
 export type Hand = "left" | "right";
+export type ThrowPath = "inside" | "outside";
+
+/** Per-slot throw customization (style, club spin, or inside/outside path). */
+export type ThrowOverride = {
+  style?: Exclude<ThrowStyle, "millsMess">;
+  spin?: number;
+  path?: ThrowPath;
+};
 
 export type SynchronousThrow = {
   value: number;
@@ -22,6 +30,11 @@ export type ParsedSiteswap = {
    * hand's throws over the top. Unset, the values decide (see outsideThrowValues).
    */
   outsideIndexes?: number[];
+  /**
+   * Per-slot overrides keyed by 0-based throw slot index (async: index into `values`;
+   * sync: `2 * pairIndex` for left, `2 * pairIndex + 1` for right).
+   */
+  throwOverrides?: Record<number, ThrowOverride>;
 };
 
 export type ValidationResult =
@@ -30,6 +43,8 @@ export type ValidationResult =
 
 export type ThrowEvent = {
   style?: ThrowStyle;
+  /** True when `style` came from a per-slot throw override and should not be overwritten by the pattern-wide style picker. */
+  customStyle?: true;
   nextStyle?: ThrowStyle;
   /** A notated short hold, such as mixed async/sync 1x, that never leaves the hand. */
   hold?: boolean;
@@ -93,6 +108,10 @@ export type ThrowEvent = {
   tempoChanges?: { beat: number; secondsPerBeat: number }[];
   /** Zero-based physical throw count in the current run. */
   throwIndex?: number;
+  /** Zero-based slot index within the pattern that produced this throw. */
+  patternSlot?: number;
+  /** Which throw of the run this is, counted through every repeat of the pattern. A turn moves its beat, not this. */
+  patternIndex?: number;
   /** Facing (yaw, radians) of the throw frame at release. */
   yaw?: number;
   /** Facing (yaw, radians) of the throw frame at the catch; defaults to `yaw`. */
