@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { playInSimulatedTime } from "./simulatedTime";
 
 const LINE = "645 (6 normal single, 5 backcross)";
 const tiles = (page: Page) => page.locator("#throw-overrides-input");
@@ -10,10 +11,30 @@ async function run(page: Page, pattern: string): Promise<void> {
 }
 
 async function openApp(page: Page): Promise<void> {
+  await playInSimulatedTime(page);
   await page.goto("/?pattern=3&prop=club");
   const beat = await page.locator("#beat").textContent();
   await expect(page.locator("#beat")).not.toHaveText(beat!);
 }
+
+/**
+ * Plays on by this many beats in simulated time and without drawing, as without a graphics card a few beats
+ * take a minute. Stops early if the run ends in an error, such as a drop, and gives back what it says: the app
+ * picks the props up and carries on, so the message is soon gone.
+ */
+const playOn = (page: Page, beats: number) => page.evaluate(async beats => {
+  const { renderer, clock } = (window as unknown as { __jugglingStudio: {
+    renderer: { drawFrame?: () => void }; clock: { beat: number };
+  } }).__jugglingStudio;
+  const until = clock.beat + beats;
+  const message = document.querySelector("#message")!;
+  renderer.drawFrame = () => {};
+  document.documentElement.dataset.fast = "yes";
+  while (clock.beat < until && !message.classList.contains("error")) await new Promise(requestAnimationFrame);
+  delete document.documentElement.dataset.fast;
+  delete renderer.drawFrame;
+  return message.classList.contains("error") ? message.textContent : undefined;
+}, beats);
 
 /** The style of each throw in the first 20 beats of the run on the stage. */
 const openingStyles = (page: Page) => page.evaluate(async () => {
@@ -79,7 +100,7 @@ test("saves every pattern of a chain, and takes up patterns saved in another tab
 test("Restart plays a live throw edit from the first throw", async ({ page }) => {
   await openApp(page);
   await run(page, "3");
-  await expect.poll(async () => Number(await page.locator("#beat").textContent())).toBeGreaterThan(8);
+  await playOn(page, 8);
   await page.locator(".throw-tile").first().click();
   await page.locator("#throw-popover select").selectOption("backcross");
   await page.locator("#restart").click();
@@ -89,15 +110,11 @@ test("Restart plays a live throw edit from the first throw", async ({ page }) =>
 test("an 8 of 867 sent up a column while it runs does not end in a drop", async ({ page }) => {
   await openApp(page);
   await run(page, "867");
-  await page.locator("#speed").selectOption("2");
-  const beat = async () => Number(await page.locator("#beat").textContent());
-  await expect.poll(beat).toBeGreaterThan(8);
+  await playOn(page, 8);
   await page.locator(".throw-tile").first().click();
   await page.locator("#throw-popover").getByRole("button", { name: "Column" }).click();
   await expect(tiles(page)).toHaveText("867 (8 column)");
-  const edited = await beat();
-  await expect.poll(beat, { timeout: 60_000 }).toBeGreaterThan(edited + 60);
-  await expect(page.locator("#message")).not.toHaveClass(/error/);
+  expect(await playOn(page, 60)).toBeUndefined();
 });
 
 test("right-clicking a club after a turn opens its throw", async ({ page }) => {
@@ -105,7 +122,7 @@ test("right-clicking a club after a turn opens its throw", async ({ page }) => {
   await run(page, "5");
   await page.locator("#run-turn").click();
   await expect(page.locator("#message")).toContainText("queued");
-  await expect.poll(async () => Number(await page.locator("#beat").textContent()), { timeout: 60_000 }).toBeGreaterThan(40);
+  await playOn(page, 40);
   await page.locator("#play-pause").click();
   expect(await rightClickClub(page)).toMatch(/^Throw 5 \(#[1-5]\)$/);
 });

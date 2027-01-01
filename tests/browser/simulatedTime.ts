@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test";
 
 /**
- * Lets a page play at 60 frames a second of made-up time, as fast as it can, for as long as its root
+ * Lets a page play at 60 frames a second of simulated time, as fast as it can, for as long as its root
  * element has `data-fast`. Call it before the page is opened.
  */
-export async function playInMadeUpTime(page: Page): Promise<void> {
+export async function playInSimulatedTime(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const real = requestAnimationFrame.bind(window);
     let time = 0;

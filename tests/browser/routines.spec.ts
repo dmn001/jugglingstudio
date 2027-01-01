@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type { Schedule, ThrowEvent } from "../../src/core/types";
 import type { Camera, Object3D, Vector3 } from "three";
-import { playInMadeUpTime } from "./madeUpTime";
+import { playInSimulatedTime } from "./simulatedTime";
 import type * as Trajectory from "../../src/simulation/trajectory";
 
 /**
@@ -19,7 +19,7 @@ const SHARES = 12;
 for (let share = 0; share < SHARES; share++) {
   test(`plays the built-in routines without a collision, a bent flight or a lost prop, part ${share + 1} of ${SHARES}`, async ({ page }) => {
     test.setTimeout(300_000);
-    await playInMadeUpTime(page);
+    await playInSimulatedTime(page);
     await page.goto("/");
     await page.waitForFunction(() => "__jugglingStudio" in window);
     for (const name of names.filter((_, index) => index % SHARES === share)) {

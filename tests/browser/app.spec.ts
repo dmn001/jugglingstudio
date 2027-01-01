@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { isTrickLine } from "../../src/core/routineWords";
-import { playInMadeUpTime } from "./madeUpTime";
+import { playInSimulatedTime } from "./simulatedTime";
 
 let pageErrors: string[];
 
@@ -367,7 +367,7 @@ test("draws each colour of line on the gym floor in front of the one below it", 
 });
 
 test("zooms out an orbiting camera far enough to keep an 8-up 360 in frame", async ({ page }) => {
-  await playInMadeUpTime(page);
+  await playInSimulatedTime(page);
   await page.goto("/");
   await page.waitForFunction(() => "__jugglingStudio" in window);
   await page.locator("#routine-select").selectOption("");
@@ -425,7 +425,7 @@ test("zooms out an orbiting camera far enough to keep an 8-up 360 in frame", asy
 });
 
 test("films from the side a turn line's camera names, once the juggler has turned", async ({ page }) => {
-  await playInMadeUpTime(page);
+  await playInSimulatedTime(page);
   await page.goto("/");
   await page.waitForFunction(() => "__jugglingStudio" in window);
   await page.locator("#routine-select").selectOption("");

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { playInMadeUpTime } from "./madeUpTime";
+import { playInSimulatedTime } from "./simulatedTime";
 import type { Schedule, ThrowEvent } from "../../src/core/types";
 import type * as Trajectory from "../../src/simulation/trajectory";
 
@@ -19,7 +19,7 @@ const cases: { name: string; query: string; routine?: string; changes: Change[];
 
 for (const { name, query, routine, changes, tempo } of cases) {
   test(`keeps gravity steady when ${name}`, async ({ page }) => {
-    await playInMadeUpTime(page);
+    await playInSimulatedTime(page);
     await page.goto(`/${query}`);
     await page.waitForFunction(() => "__jugglingStudio" in window);
     if (routine) await page.locator("#routine-select").selectOption(routine);
