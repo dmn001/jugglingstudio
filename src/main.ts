@@ -882,7 +882,7 @@ function applyLiveThrowOverrides(
   applyStyleDefaultTempo(baseStyle);
   setRoutineCompetence(undefined);
   applyPatternFit([editPattern]);
-  applyThrowSettings(clock.beat);
+  applyThrowSettings(clock.beat, true);
   // The new paths can meet props still flying the old ones.
   renderer.keepStyleSwitchApart(clock.beat, 60 / clock.targetTempo);
 
@@ -1702,7 +1702,7 @@ function loadPattern(source: string, options: { keepCamera?: boolean; keepPlayba
     }
     setMillsDepth(undefined);
     if (throwStyle === "millsMess" && parsedPatterns.length === 1 && !isFiveUp) applyMillsDepth(firstParsed);
-    if (firstParsed.throwOverrides) applyThrowSettings(-Infinity);
+    if (parsedPatterns.length === 1) applyThrowSettings(-Infinity);
     // The sliders leave throws already made alone, but a new pattern opens with props in the
     // air, and those still had the last pattern's width and competence.
     renderer.setPatternScale(Number(settingValue("pattern-scale")) / 100, -Infinity);
@@ -1749,6 +1749,8 @@ document.querySelector<HTMLButtonElement>("#run-turn")!.addEventListener("click"
       ?? (document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle);
     renderer.replaceFutureSchedule(updated);
     renderer.adoptRunStyle(runStyle, clock.beat);
+    const landed = Math.max(...scheduledTurns(updated).map(move => move.resumeBeat)) + 20;
+    renderer.keepStyleSwitchApart(clock.beat, 60 / clock.targetTempo, landed - clock.beat);
     schedule = updated;
     routinePhase.hidden = !debugPhaseOverlay;
     const info = document.querySelector<HTMLElement>("#turn-info")!;
@@ -1853,7 +1855,7 @@ document.querySelector<HTMLSelectElement>("#throw-style")!.addEventListener("cha
   renderer.setThrowStyle(style, clock.beat);
   applyStyleDefaultTempo(style);
   applyStyleDefaultPatternWidth(style);
-  if (currentPattern?.throwOverrides) applyThrowSettings(clock.beat);
+  applyThrowSettings(clock.beat);
   // With the style, width and tempo in place, the new style's first throws are kept clear
   // of the old style's still in the air.
   renderer.keepStyleSwitchApart(clock.beat, 60 / clock.targetTempo);
@@ -2645,8 +2647,7 @@ const applySlider = (id: string, val: string) => {
 /**
  * Puts the sliders where a pattern juggles clear: its usual settings, with the count's own
  * catch width or the narrowest clear one, or a preset for a pattern that still collides.
- * One that only perfect throws clear is played at 100 % until another pattern loads, unless
- * the skill is set below the usual 95 %. Chained patterns share the widest catch any needs.
+ * What still collides at 95 % is left to applyThrowSettings. Chained patterns share the widest catch any needs.
  */
 function applyPatternFit(patterns: ParsedSiteswap[]): void {
   // Throws with settings of their own are kept apart another way (applyThrowSettings).
@@ -2654,9 +2655,9 @@ function applyPatternFit(patterns: ParsedSiteswap[]): void {
   const width = Math.max(...patterns.map(pattern => patternCatchWidthCm(pattern, currentProp())));
   const usual = { ...USUAL_FIT, catchWidth: width / 100 };
   const style = document.querySelector<HTMLSelectElement>("#throw-style")!.value;
-  const { fit, perfect } = patterns.length === 1 && style === "standard"
+  const { fit } = patterns.length === 1 && style === "standard"
     ? patternFit(patterns[0], usual, Number(competence.value) === 100 ? [1] : CHECKED_COMPETENCES)
-    : { fit: usual, perfect: false };
+    : { fit: usual };
   if (fit !== usual) {
     lastDefaultPatternWidth = Math.round(fit.patternScale * 100);
     applySlider("pattern-scale", String(lastDefaultPatternWidth));
@@ -2665,20 +2666,24 @@ function applyPatternFit(patterns: ParsedSiteswap[]): void {
   applySlider("release-width", String(Math.round(fit.releaseWidth * 100)));
   applySlider("crossing-spacing", String(Math.round(fit.crossingSpacing * 1000)));
   applySlider("dwell-adjustment", String(Math.round(fit.dwell * 100)));
-  if (perfect && Number(competence.value) >= 95) setRoutineCompetence(100);
 }
 
-/** Keeps throws with settings of their own clear of the others, and gives the run's throws after `beat` the result. */
-function applyThrowSettings(beat: number): void {
+/**
+ * Keeps the pattern's throws clear of each other (see settleThrowLanes), and gives the run's throws after `beat` the
+ * result. One that only perfect throws clear is played at 100 % until another pattern loads, unless the skill is
+ * set below the usual 95 %. A plain pattern that is clear as it is stays exactly as it was built, unless an `edit` has just made it plain.
+ */
+function applyThrowSettings(beat: number, edit = false): void {
   if (!schedule || !currentPattern || loadedTurnPreset) return;
   const style = document.querySelector<HTMLSelectElement>("#throw-style")!.value as ThrowStyle;
   const settled = (competences: readonly number[]) =>
     settleThrowLanes(currentPattern!, competences, 60 / clock.targetTempo, style);
   const perfectOnly = Number(competence.value) === 100;
-  if (currentPattern.throwOverrides && !settled(perfectOnly ? [1] : CHECKED_COMPETENCES) && !perfectOnly && settled([1]) && Number(competence.value) >= 95) {
+  const hadLanes = currentPattern.throwLanes !== undefined;
+  if (!settled(perfectOnly ? [1] : CHECKED_COMPETENCES) && !perfectOnly && settled([1]) && Number(competence.value) >= 95) {
     setRoutineCompetence(100);
   }
-  if (!currentPattern.throwOverrides) currentPattern.throwLanes = undefined;
+  if (!edit && !currentPattern.throwOverrides && !currentPattern.throwLanes && !hadLanes) return;
   stampThrowOverrides(schedule, currentPattern, style, beat);
   if (beat > -Infinity) throwEditBeat = beat;
 }
@@ -2702,7 +2707,7 @@ if (resetSettingsBtn) {
     applySlider("pattern-scale", String(defaultWidth));
     applySlider("pattern-width", "15"); // outside column width
     if (currentPattern) applyPatternFit([currentPattern]);
-    if (currentPattern?.throwOverrides) applyThrowSettings(clock.beat);
+    applyThrowSettings(clock.beat);
     message.textContent = "Sliders reset to defaults.";
     message.className = "message success";
   });

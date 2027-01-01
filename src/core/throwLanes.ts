@@ -43,9 +43,10 @@ function findLayout(order: readonly number[], clashing: ReadonlySet<string>): nu
 }
 
 /**
- * Sets the lanes that keep a pattern's throws clear of each other once some have been given a style or
- * a path of their own, at the live settings. The usual paths are chosen so that each siteswap juggles
- * clear; an 8 of 867 sent outside goes up the column another is coming down. Throws that collide are
+ * Sets the lanes that keep a pattern's throws clear of each other, at the live settings, if its usual paths
+ * do not. Those are chosen to be clear for a while, but a few siteswaps (7571, a8) still collide in the end at
+ * 95 %, and so do many with a style or a path given to one throw: an 8 of 867 sent outside goes up the
+ * column another is coming down. A pattern that is clear is left exactly as it is. Throws that collide are
  * moved apart in depth, the ones nobody changed last, and same-hand throws made to circle if that is
  * not enough. Returns whether the pattern now juggles clear, if only for a while; one that cannot keeps
  * its usual paths.
@@ -74,7 +75,6 @@ function searchLanes(pattern: ParsedSiteswap, competences: readonly number[],
     ? findClash(candidate, [Math.min(...competences)], secondsPerBeat, style, beats) : undefined;
   const usualClash = shortClash(pattern);
   if (!usualClash && !longClash(pattern)) return { clear: true };
-  if (!pattern.throwOverrides) return { clear: false };
   const length = pattern.values.length;
   // Of an odd length, each throw is made by one hand and then the other.
   const round = length % 2 === 0 ? length : length * 2;

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { turnPresetsForBallCount } from "../src/core/buildFiveUp360";
 import { buildRoutineScript } from "../src/core/buildRoutineScript";
 import { buildSchedule } from "../src/core/buildSchedule";
+import { insertTurn } from "../src/core/insertTurn";
 import { patternCatchWidthCm } from "../src/core/patternCatchWidth";
 import { CHECKED_COMPETENCES, patternFit, withoutOverrides } from "../src/core/patternFit";
 import { settleThrowLanes, stampThrowOverrides, WHOLE_RUN_BEATS } from "../src/core/throwLanes";
@@ -8,7 +10,7 @@ import { parseSiteswapWithOverrides } from "../src/core/throwOverrides";
 import type { ParsedSiteswap, Schedule } from "../src/core/types";
 import { findFlightCollision, separateStyleSwitch } from "../src/simulation/collisions";
 import { defaultTempoForPattern } from "../src/simulation/defaultTempo";
-import { eventAtBeat, isBallInHand, isHoldEvent, refreshNextStyles, sampleThrow, setLiveFit, setPropType, USUAL_FIT } from "../src/simulation/trajectory";
+import { eventAtBeat, isBallInHand, isHoldEvent, refreshNextStyles, sampleThrow, setLiveFit, setPropType, styleNewThrows, USUAL_FIT } from "../src/simulation/trajectory";
 
 type Prop = "ball" | "club" | "ring";
 
@@ -24,6 +26,11 @@ function settle(pattern: ParsedSiteswap, prop: Prop): { clear: boolean; secondsP
   setLiveFit(patternFit(plain, { ...USUAL_FIT, catchWidth: patternCatchWidthCm(plain, prop) / 100 }).fit);
   const secondsPerBeat = 60 / defaultTempoForPattern(pattern);
   return { clear: settleThrowLanes(pattern, CHECKED_COMPETENCES, secondsPerBeat, "standard"), secondsPerBeat };
+}
+
+/** The first beat a pattern collides on in a whole run, if it does. */
+function dropBeat(pattern: ParsedSiteswap, secondsPerBeat: number): number | undefined {
+  return findFlightCollision(runOf(pattern, WHOLE_RUN_BEATS + 20), 0, WHOLE_RUN_BEATS, secondsPerBeat, false)?.beat;
 }
 
 /** A run of a pattern in the standard style, at 95 %. */
@@ -53,8 +60,37 @@ describe("throws with settings of their own", () => {
       const pattern = parseSiteswapWithOverrides(line);
       const { clear, secondsPerBeat } = settle(pattern, prop);
       expect(clear).toBe(true);
-      expect(findFlightCollision(runOf(pattern, WHOLE_RUN_BEATS + 20), 0, WHOLE_RUN_BEATS, secondsPerBeat, false)).toBeUndefined();
+      expect(dropBeat(pattern, secondsPerBeat)).toBeUndefined();
     });
+
+  it.each((["ball", "club", "ring"] as const).flatMap(prop => ["7571", "a8", "a6", "960", "(a,8)"].map(siteswap => ({ prop, siteswap }))))(
+    "juggles plain $siteswap clear with $prop props, which its usual paths do not", ({ prop, siteswap }) => {
+      const pattern = parseSiteswapWithOverrides(siteswap);
+      const { clear, secondsPerBeat } = settle(pattern, prop);
+      expect(clear).toBe(true);
+      expect(dropBeat({ ...pattern, throwLanes: undefined }, secondsPerBeat)).toBeDefined();
+      expect(dropBeat(pattern, secondsPerBeat)).toBeUndefined();
+    });
+
+  it.each(["3", "5", "7", "441", "531", "645", "744", "867", "97531", "b97531", "(6x,4)*"])("leaves plain %s exactly as it was", siteswap => {
+    const pattern = parseSiteswapWithOverrides(siteswap);
+    expect(settle(pattern, "club").clear).toBe(true);
+    expect(pattern.throwLanes).toBeUndefined();
+  });
+
+  it.each(["a8", "a6", "8", "978", "978 (8 outside)", "5 (5 outside)", "7 (7 outside)"])("turns in the middle of %s without a drop", line => {
+    const pattern = parseSiteswapWithOverrides(line);
+    const { secondsPerBeat } = settle(pattern, "ball");
+    const count = pattern.values.reduce((sum, value) => sum + value, 0) / pattern.values.length;
+    for (const { id } of turnPresetsForBallCount(count)) {
+      const running = insertTurn(runOf(pattern, 300), id, 20.3, 60 / secondsPerBeat);
+      styleNewThrows(running.events, "standard");
+      refreshNextStyles(running.eventsByBall);
+      const landed = Math.max(...running.turns!.map(turn => turn.resumeBeat)) + 20;
+      separateStyleSwitch(running, 20.3, secondsPerBeat, false, landed - 20.3);
+      expect(findFlightCollision(running, 20.3, 250, secondsPerBeat, false), id).toBeUndefined();
+    }
+  });
 
   it.each(LINES.slice(0, 8))("changes a run to %s without moving a prop in the air or a drop", line => {
     const pattern = parseSiteswapWithOverrides(line);

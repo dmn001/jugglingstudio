@@ -2122,11 +2122,12 @@ export class JugglingRenderer {
 
   /**
    * Keeps a live style switch's first throws clear of the old style's flights still in the
-   * air (see separateStyleSwitch), planned at the tempo the switch is heading to.
+   * air (see separateStyleSwitch), planned at the tempo the switch is heading to. A turn put into
+   * the run is kept clear of it in the same way, over the `beats` it takes.
    */
-  keepStyleSwitchApart(beat: number, secondsPerBeat: number): void {
+  keepStyleSwitchApart(beat: number, secondsPerBeat: number, beats?: number): void {
     const schedule = this.schedule;
-    if (schedule) this.withoutStrays(beat, () => separateStyleSwitch(schedule, beat, secondsPerBeat, this.walking));
+    if (schedule) this.withoutStrays(beat, () => separateStyleSwitch(schedule, beat, secondsPerBeat, this.walking, beats));
   }
 
   /** The tempo changes the viewer has set going, and what the throws planned for them had before. */
