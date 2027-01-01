@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(981);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(981);
+  expect(catalogue.entries).toHaveLength(991);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(991);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -115,6 +115,16 @@ it.each([
   ["Opposites Attract", 16, 48],
   ["Entropy Isn't What It Used to Be", 18, 54],
   ["Node Problem", 13, 13],
+  ["Check, Mate", 32, 78],
+  ["Chomp", 35, 82],
+  ["Falling Into Place", 24, 72],
+  ["Pong Way Round", 17, 7],
+  ["Tilt", 20, 39],
+  ["Domino Defect", 20, 40],
+  ["Rock, Paper, Scissors", 24, 72],
+  ["Behind You", 7, 23],
+  ["Why Did the Juggler Cross the Road?", 19, 57],
+  ["Hit and Miss", 24, 24],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -216,6 +226,16 @@ it.each([
   "Opposites Attract",
   "Entropy Isn't What It Used to Be",
   "Node Problem",
+  "Check, Mate",
+  "Chomp",
+  "Falling Into Place",
+  "Pong Way Round",
+  "Tilt",
+  "Domino Defect",
+  "Rock, Paper, Scissors",
+  "Behind You",
+  "Why Did the Juggler Cross the Road?",
+  "Hit and Miss",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {

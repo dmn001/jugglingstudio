@@ -25,7 +25,7 @@ const GROUPS: readonly { heading: string; patterns: readonly string[] | RegExp }
     "Snake, Rattle and Roll", "Tentacle Difficulties", "The Centipede Hustle", "The Emperor's New Throws", "Winging It",
   ] },
   { heading: "Space and sport", patterns: [
-    "Beam Me Up", "Invade My Space", "It's Just Not Cricket", "Jugglenaut", "New Balls, Please", "Oar-some", "Saturn Day Night Fever", "Scrum Together",
+    "Beam Me Up", "It's Just Not Cricket", "Jugglenaut", "New Balls, Please", "Oar-some", "Saturn Day Night Fever", "Scrum Together",
     "Solar System", "Ten-Pin Bowling", "Volley Good Show",
   ] },
   { heading: "Everyday life", patterns: [
@@ -41,9 +41,14 @@ const GROUPS: readonly { heading: string; patterns: readonly string[] | RegExp }
     "Opposites Attract", "Prism Break", "Quantum Leap", "Schrödinger's Cascade", "Slit Decision",
     "Swing States", "The Gravity of the Situation",
   ] },
+  { heading: "Games", patterns: [
+    "Behind You", "Check, Mate", "Chomp", "Domino Defect", "Falling Into Place",
+    "Hit and Miss", "Invade My Space", "Pong Way Round", "Rock, Paper, Scissors", "Tilt",
+    "Whack-a-Mole", "Why Did the Juggler Cross the Road?",
+  ] },
   { heading: "Juggling jugglers", patterns: /Juggling Jugglers|^(Human Resources|It's Raining Men|Mills Mess of People|Passing the Buck|Pyramid Scheme: Phase Two)$/ },
   { heading: "Big numbers and jokes", patterns: [
-    "Ball Pit", "Dodge This", "Everybody Panic", "Group Project", "Reply All", "Whack-a-Mole", "12 people", "12 people but 6 dont know how to juggle", "24-Ball Mills Mess", "36-Ball Shower",
+    "Ball Pit", "Dodge This", "Everybody Panic", "Group Project", "Reply All", "12 people", "12 people but 6 dont know how to juggle", "24-Ball Mills Mess", "36-Ball Shower",
     "6 people but 3 people who dont know how to juggle (15-high)", "69-Ball Cascade",
     "\"STOP GIVING ME THE BALLS\" -juggler 2 (69-high)",
   ] },
