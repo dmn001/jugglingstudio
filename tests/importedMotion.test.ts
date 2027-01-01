@@ -13,8 +13,8 @@ function load(id: string): ImportedClip {
 const basic423 = catalogue.entries.find(e => e.name === "423 (basis of many tricks)")!;
 
 it("includes every playable entry in the supplied catalogue without compile failures", () => {
-  expect(catalogue.entries).toHaveLength(971);
-  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(971);
+  expect(catalogue.entries).toHaveLength(981);
+  expect(new Set(catalogue.entries.map(e => e.id)).size).toBe(981);
   expect(catalogue.entries.filter(e => e.status !== "ready")).toEqual([]);
 });
 
@@ -105,6 +105,16 @@ it.each([
   ["Beam Me Up", 10, 32],
   ["The Floor Is Lava", 10, 30],
   ["Flash Mob (may lag your phone)", 100, 100],
+  ["Slit Decision", 21, 16],
+  ["Knock-On Effect", 9, 39],
+  ["Prism Break", 22, 66],
+  ["Quantum Leap", 9, 35],
+  ["Going Critical", 31, 63],
+  ["Schrödinger's Cascade", 25, 63],
+  ["Swing States", 12, 36],
+  ["Opposites Attract", 16, 48],
+  ["Entropy Isn't What It Used to Be", 18, 54],
+  ["Node Problem", 13, 13],
 ] as const)("%s keeps its balls apart in the air and its people out of each other's way", (name, jugglers, props) => {
   const entry = catalogue.entries.find(e => e.name === name && e.collection === "Dave's Remastered Collection")!;
   expect([entry.jugglers, entry.props]).toEqual([jugglers, props]);
@@ -196,6 +206,16 @@ it.each([
   "Gasket Case",
   "Black Hole",
   "Flash Mob (may lag your phone)",
+  "Slit Decision",
+  "Knock-On Effect",
+  "Prism Break",
+  "Quantum Leap",
+  "Going Critical",
+  "Schrödinger's Cascade",
+  "Swing States",
+  "Opposites Attract",
+  "Entropy Isn't What It Used to Be",
+  "Node Problem",
 ])("%s keeps everyone on the ground or on somebody's shoulders", name => {
   const { jugglers, times } = load(catalogue.entries.find(e => e.name === name)!.id);
   for (let s = 0; s < times.length; s += 6) {

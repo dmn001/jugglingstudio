@@ -15,6 +15,7 @@ it.each([
   ["Cat's Cradle", "cats-cradle"],
   ["Are We There Yet?", "are-we-there-yet"],
   ["Flash Mob (may lag your phone)", "flash-mob"],
+  ["Schrödinger's Cascade", "schrodingers-cascade"],
   ["London Bridge Is Throwing Down", "london-bridge-is-throwing-down"],
 ])("links to %s as %s", (name, link) => {
   expect(patternLinkName(named(name))).toBe(link);
